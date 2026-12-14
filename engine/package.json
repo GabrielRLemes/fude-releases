@@ -1,0 +1,99 @@
+{
+  "name": "vn-node-engine",
+  "private": true,
+  "version": "0.6.0",
+  "productName": "Fude VN Engine",
+  "main": "dist-electron/main.cjs",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "build:electron": "node tools/build-desktop.mjs",
+    "app": "npm run build && npm run build:electron && electron .",
+    "dist": "npm run typecheck && npm run package:edition",
+    "package:edition": "vite build && node tools/build-desktop.mjs --dist",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "build": {
+    "appId": "com.t3.vnstudio",
+    "directories": {
+      "output": "release/full"
+    },
+    "files": [
+      "dist/**",
+      "dist-electron/*.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      "LICENCAS-TERCEIROS.md",
+      {
+        "from": "dist-electron/edition.json",
+        "to": "edition.json"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Fude VN Engine"
+    },
+    "portable": {
+      "artifactName": "Fude VN Engine ${version}.exe"
+    },
+    "fileAssociations": [
+      {
+        "ext": "feng",
+        "name": "Projeto Fude VN Engine",
+        "description": "Projeto Fude VN Engine",
+        "icon": "arquivo-t3vn.ico",
+        "role": "Editor"
+      }
+    ]
+  },
+  "devDependencies": {
+    "@fontsource/inter": "^5.3.2",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/nunito": "^5.3.1",
+    "@phosphor-icons/react": "^2.1.10",
+    "@types/node": "22.19.1",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "5.2.0",
+    "@xyflow/react": "12.12.1",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "fflate": "^0.8.4",
+    "immer": "^10.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "3.2.7",
+    "zustand": "5.0.16"
+  },
+  "dependencies": {
+    "react-resizable-panels": "^4.27.3"
+  }
+}

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <title>Fude Launcher</title>
+  <link rel="stylesheet" href="launcher.css" />
+</head>
+<body>
+  <main class="launcher">
+    <header class="brand">
+      <img src="icone.png" alt="" width="56" height="56" draggable="false" />
+      <div>
+        <h1>Fude VN Engine</h1>
+        <p class="sub">Launcher <span id="lver"></span></p>
+      </div>
+    </header>
+
+    <section class="banner" id="selfUpdate" hidden>
+      <span id="selfUpdateText"></span>
+      <button id="selfUpdateBtn" type="button">Atualizar launcher</button>
+    </section>
+
+    <section class="card">
+      <dl class="facts">
+        <div><dt>Instalado</dt><dd id="installed">…</dd></div>
+        <div><dt>Mais recente</dt><dd id="latest">…</dd></div>
+      </dl>
+      <p class="status" id="status" role="status" aria-live="polite">Procurando atualizações…</p>
+      <div class="progress" id="progress" hidden><div class="bar" id="bar"></div></div>
+      <p class="note" id="note" hidden></p>
+      <div class="actions">
+        <button id="primary" class="primary" type="button" disabled>…</button>
+        <button id="secondary" type="button" hidden></button>
+        <button id="recheck" class="ghost" type="button" title="Procurar de novo">Verificar de novo</button>
+      </div>
+      <details class="detail" id="detailBox" hidden>
+        <summary>Detalhes técnicos</summary>
+        <pre id="detail"></pre>
+      </details>
+    </section>
+
+    <section class="notes" id="notesBox" hidden>
+      <h2>Novidades da versão <span id="notesVer"></span></h2>
+      <pre id="notes"></pre>
+    </section>
+  </main>
+  <script src="launcher.js"></script>
+</body>
+</html>

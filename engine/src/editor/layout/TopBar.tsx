@@ -1,0 +1,333 @@
+// Barra de cima: marca, menus Arquivo/Editar/Exibir/Ajuda, projeto + estado do salvamento, desfazer/refazer,
+// espacos de trabalho, problemas, Gerar e Jogar.
+
+import { useCallback, useState } from 'react';
+import { BRAND } from '../../brand';
+import { desktop } from '../../desktopApi';
+import { askConfirm, askText, notify } from '../dialogs';
+import { usePrefs, UI_SCALE, type EdgeAnim, type EdgeShape, type GridStyle, type NodeShape } from '../prefs';
+import { FudeArt } from '../fude';
+import { PanelIcon } from '../icons';
+import { ArrowUUpLeftIcon, ArrowUUpRightIcon, CheckCircleIcon, PlayIcon, SparkleIcon, WarningIcon, XCircleIcon } from '@phosphor-icons/react';
+import { useEditor } from '../store';
+import { Menu, type MenuEntry } from './Menu';
+import { openPanel, closePanel, areaOf, PANEL_IDS, PANELS, WORKSPACES } from './model';
+import { commandList } from '../commands';
+import { EDITION, HAS_GENERATOR } from '../../edition';
+import type { ProjectEntry } from '../projectStore';
+import { useModal, useUi } from './uiStore';
+
+const HOME = '\u0000home';
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+
+/** acoes de projeto que o App implementa (tela inicial, .feng, pacote) */
+export interface FileActions {
+  entries: ProjectEntry[];
+  goHome: () => void;
+  newProject: (where?: 'default' | 'pick') => Promise<void>;
+  openFile: () => Promise<void>;
+  open: (ref: string) => void;
+  duplicate: () => Promise<void>;
+  exportPackage: () => Promise<void>;
+  importPackage: () => Promise<void>;
+  reveal: (ref?: string) => void;
+}
+
+export function TopBar({ file, errorCount, warnCount }: {
+  file: FileActions;
+  errorCount: number;
+  warnCount: number;
+}) {
+  const s = useEditor();
+  const prefs = usePrefs();
+  const ui = useUi();
+  const [about, setAbout] = useState<{ version: string; electron: string; projectsDir: string } | null>(null);
+  useModal(!!about, useCallback(() => setAbout(null), []));
+  const total = errorCount + warnCount;
+
+  const recent = file.entries.filter((e) => !e.missing).slice(0, 8);
+  const arquivo = (): MenuEntry[] => [
+    { label: 'Tela inicial', onClick: file.goHome },
+    { sep: true },
+    { label: 'Novo projeto…', onClick: () => void file.newProject() },
+    { label: 'Novo em outra pasta…', disabled: !s.store.desktop, onClick: () => void file.newProject('pick') },
+    { label: `Abrir .${BRAND.projectExt}…`, disabled: !s.store.desktop, onClick: () => void file.openFile() },
+    { heading: 'Recentes' },
+    ...recent.map((e) => ({ label: e.title, title: e.location, checked: e.ref === s.projectName, onClick: () => file.open(e.ref) })),
+    { sep: true },
+    { label: 'Salvar', kbd: 'Ctrl+S', disabled: s.saving, onClick: () => void s.saveNow() },
+    { label: 'Duplicar projeto…', onClick: () => void file.duplicate() },
+    { label: 'Exportar pacote (.zip)…', disabled: !s.store.desktop, onClick: () => void file.exportPackage() },
+    { label: 'Importar pacote (.zip)…', disabled: !s.store.desktop, onClick: () => void file.importPackage() },
+    { label: 'Mostrar na pasta', disabled: !s.store.desktop, onClick: () => file.reveal() },
+    { label: 'Abrir pasta de projetos', disabled: !desktop.isDesktop, onClick: () => void desktop.openProjectsFolder() },
+    { sep: true },
+    { label: 'Recarregar', kbd: 'Ctrl+R', onClick: () => void desktop.reload() },
+    { label: 'Sair', disabled: !desktop.isDesktop, onClick: () => void desktop.quit() },
+  ];
+
+  const editar = (): MenuEntry[] => {
+    const cmds = new Map(commandList().map((c) => [c.id, c]));
+    const item = (id: string): MenuEntry => {
+      const c = cmds.get(id)!;
+      return { label: c.label, kbd: c.kbd, disabled: c.enabled ? !c.enabled() : false, onClick: c.run };
+    };
+    return [
+      item('undo'),
+      item('redo'),
+      { sep: true },
+      item('cut'),
+      item('copy'),
+      item('paste'),
+      item('dup'),
+      item('del'),
+      { sep: true },
+      item('all'),
+      item('frame'),
+      { sep: true },
+      { label: 'Adicionar node…', kbd: 'Espaço', onClick: () => ui.openQuickAdd(null) },
+      { label: 'Buscar tudo…', kbd: 'Ctrl+K', onClick: () => ui.openQuickAdd(null, { full: true }) },
+    ];
+  };
+
+  const setScale = (v: number) => prefs.set({ uiScale: Math.round(Math.min(UI_SCALE.max, Math.max(UI_SCALE.min, v)) * 100) / 100 });
+  const choice = <T extends string>(cur: T, opts: [T, string][], apply: (v: T) => void): MenuEntry[] =>
+    opts.map(([v, label]) => ({ label, checked: cur === v, onClick: () => apply(v) }));
+
+  const exibir = (): MenuEntry[] => [
+    { heading: 'Espaço de trabalho' },
+    ...Object.entries(WORKSPACES).map(([id, w]) => ({ label: w.label, title: w.hint, checked: prefs.workspace === id, onClick: () => prefs.useWorkspace(id) })),
+    ...Object.keys(prefs.custom).map((id) => ({ label: `★ ${id}`, checked: prefs.workspace === id, onClick: () => prefs.useWorkspace(id) })),
+    {
+      label: 'Salvar layout atual como…',
+      onClick: async () => {
+        const n = (await askText('Nome do espaço de trabalho:', 'Meu layout'))?.trim();
+        if (!n) return;
+        if (WORKSPACES[n]) return void notify('Esse nome é de um espaço pronto. Escolha outro.');
+        prefs.saveWorkspace(n);
+      },
+    },
+    ...(prefs.custom[prefs.workspace]
+      ? [{ label: `Apagar "${prefs.workspace}"`, onClick: async () => (await askConfirm(`Apagar o espaço "${prefs.workspace}"?`, 'Apagar')) && prefs.deleteWorkspace(prefs.workspace) }]
+      : []),
+    { label: 'Restaurar layout do espaço', onClick: () => prefs.resetLayout() },
+    { sep: true },
+    { heading: 'Painéis' },
+    ...PANEL_IDS.map((p) => {
+      const at = areaOf(prefs.layout, p);
+      return { label: PANELS[p].label, icon: <PanelIcon id={p} />, checked: !!at, onClick: () => prefs.setLayout((l) => (at ? closePanel(l, p) : openPanel(l, p, DEFAULT_AREA[p]))) };
+    }),
+    { sep: true },
+    { heading: 'Escala da interface' },
+    {
+      custom: (
+        <>
+          <button className="icon" title="Diminuir (Ctrl+-)" onClick={() => setScale(prefs.uiScale - UI_SCALE.step)}>
+            −
+          </button>
+          <input type="range" min={UI_SCALE.min} max={UI_SCALE.max} step={0.05} value={prefs.uiScale} onChange={(e) => setScale(Number(e.target.value))} style={{ flex: 1 }} />
+          <button className="icon" title="Aumentar (Ctrl+=)" onClick={() => setScale(prefs.uiScale + UI_SCALE.step)}>
+            +
+          </button>
+          <button className="icon" title="100% (Ctrl+0)" onClick={() => setScale(1)} style={{ minWidth: 48 }}>
+            {pct(prefs.uiScale)}
+          </button>
+        </>
+      ),
+    },
+    { heading: 'Densidade' },
+    ...choice(prefs.density, [['comfortable', 'Confortável'], ['compact', 'Compacta']], (v) => prefs.set({ density: v })),
+    { heading: 'Formato dos nodes' },
+    ...choice<NodeShape>(prefs.nodeShape, [['square', 'Cantos retos'], ['soft', 'Levemente arredondados'], ['round', 'Bem arredondados']], (v) => prefs.set({ nodeShape: v })),
+    { heading: 'Fios' },
+    ...choice<EdgeShape>(prefs.edgeShape, [['smoothstep', 'Degrau com cantos suaves'], ['step', 'Degrau'], ['bezier', 'Curvos'], ['straight', 'Retos']], (v) => prefs.set({ edgeShape: v })),
+    { heading: 'Animação dos fios' },
+    ...choice<EdgeAnim>(prefs.edgeAnim, [['active', 'Só o caminho tocando na prévia'], ['all', 'Todos os fios'], ['none', 'Nenhuma']], (v) => prefs.set({ edgeAnim: v })),
+    { heading: 'Fundo do grafo' },
+    ...choice<GridStyle>(prefs.grid, [['lines', 'Linhas de grade'], ['dots', 'Pontos'], ['none', 'Liso']], (v) => prefs.set({ grid: v })),
+    { heading: 'Cor de destaque' },
+    {
+      custom: (
+        <>
+          <input type="color" value={prefs.accent} onChange={(e) => prefs.set({ accent: e.target.value })} />
+          <button onClick={() => prefs.set({ accent: BRAND.accent })}>Padrão</button>
+        </>
+      ),
+    },
+    { label: 'Reduzir animações', checked: prefs.reducedMotion, onClick: () => prefs.set({ reducedMotion: !prefs.reducedMotion }) },
+    { sep: true },
+    { label: 'Tela cheia', kbd: 'F11', onClick: () => void desktop.toggleFullscreen() },
+    { label: 'Ferramentas de desenvolvedor', disabled: !desktop.isDesktop, onClick: () => void desktop.toggleDevTools() },
+    { label: 'Restaurar todas as preferências', onClick: async () => (await askConfirm('Voltar escala, aparência e layouts ao padrão? (seus espaços salvos serão apagados)', 'Restaurar')) && prefs.resetAll() },
+  ];
+
+  const ajuda = (): MenuEntry[] => [
+    { label: 'Atalhos de teclado', onClick: () => void notify(SHORTCUTS) },
+    {
+      label: `Sobre o ${BRAND.name}`,
+      onClick: async () => setAbout(await desktop.about()),
+    },
+  ];
+
+  const custom = Object.keys(prefs.custom);
+  return (
+    <header className="topbar">
+      <span className="brand" title={BRAND.name}>
+        <span className="brand-mark">{BRAND.logo ? <img src={BRAND.logo} alt="" width={22} height={22} /> : 'T3'}</span>
+        <span className="brand-name">{BRAND.short}</span>
+      </span>
+      <nav className="menubar">
+        <Menu label="Arquivo" items={arquivo} />
+        <Menu label="Editar" items={editar} />
+        <Menu label="Exibir" items={exibir} />
+        <Menu label="Ajuda" items={ajuda} />
+      </nav>
+      <span className="sep" />
+      <span className="project">
+        <select
+          value={s.projectName ?? ''}
+          title="Projeto aberto"
+          onChange={(e) => (e.target.value === HOME ? file.goHome() : file.open(e.target.value))}
+        >
+          {!recent.some((e) => e.ref === s.projectName) && <option value={s.projectName ?? ''}>{s.project?.meta.title}</option>}
+          {recent.map((e) => (
+            <option key={e.ref} value={e.ref}>{e.title}</option>
+          ))}
+          <option value={HOME}>Tela inicial…</option>
+        </select>
+        <button
+          className={`ghost save-state ${s.saving ? 'saving' : s.dirty ? 'dirty' : ''}`}
+          title="Salvar agora (Ctrl+S). O projeto também salva sozinho 2 s depois de cada mudança."
+          onClick={() => void s.saveNow()}
+        >
+          <span className="lbl">{s.saving ? 'Salvando…' : s.dirty ? 'Alterações pendentes' : 'Salvo'}</span>
+        </button>
+      </span>
+      <span className="sep" />
+      <button
+        className="ghost icon undo"
+        disabled={!s.canUndo}
+        title={s.undoLabel ? `Desfazer: ${s.undoLabel} (Ctrl+Z)` : 'Nada para desfazer (Ctrl+Z)'}
+        aria-label={s.undoLabel ? `Desfazer: ${s.undoLabel}` : 'Desfazer'}
+        onClick={() => s.undo()}
+      >
+        <ArrowUUpLeftIcon size={16} />
+      </button>
+      <button
+        className="ghost icon undo"
+        disabled={!s.canRedo}
+        title={s.redoLabel ? `Refazer: ${s.redoLabel} (Ctrl+Y)` : 'Nada para refazer (Ctrl+Y)'}
+        aria-label={s.redoLabel ? `Refazer: ${s.redoLabel}` : 'Refazer'}
+        onClick={() => s.redo()}
+      >
+        <ArrowUUpRightIcon size={16} />
+      </button>
+      <span className="grow" />
+      <div className="ws-tabs" role="tablist" title="Espaços de trabalho">
+        {Object.entries(WORKSPACES).map(([id, w]) => (
+          <button key={id} className={`ws-tab ${prefs.workspace === id ? 'on' : ''}`} title={w.hint} onClick={() => prefs.useWorkspace(id)}>
+            {w.label}
+          </button>
+        ))}
+        {custom.length > 0 && (
+          <select className={`ws-custom ${prefs.custom[prefs.workspace] ? 'on' : ''}`} value={prefs.custom[prefs.workspace] ? prefs.workspace : ''} onChange={(e) => e.target.value && prefs.useWorkspace(e.target.value)}>
+            <option value="">★ meus…</option>
+            {custom.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <span className="grow" />
+      <button
+        className={`problems-badge ${total ? 'bad' : 'ok'}`}
+        title="Abrir o painel Problemas"
+        onClick={() => prefs.setLayout((l) => openPanel(l, 'problems', areaOf(l, 'problems') ?? 'bottomA'))}
+      >
+        {errorCount ? (
+          <span className="pb err">
+            <XCircleIcon size={15} weight="fill" /> {errorCount}
+          </span>
+        ) : null}
+        {warnCount ? (
+          <span className="pb warn">
+            <WarningIcon size={15} weight="fill" /> {warnCount}
+          </span>
+        ) : null}
+        {!total ? (
+          <span className="pb ok">
+            <CheckCircleIcon size={15} weight="fill" /> <span className="lbl">sem problemas</span>
+          </span>
+        ) : null}
+      </button>
+      {HAS_GENERATOR && (
+        <button
+          title="Gerar personagens, expressões, variações, cenários e itens com o ComfyUI"
+          onClick={() => prefs.setLayout((l) => openPanel(l, 'generator', areaOf(l, 'generator') ?? 'rightTop'))}
+        >
+          <SparkleIcon size={15} weight="fill" /> <span className="lbl">Gerar</span>
+        </button>
+      )}
+      <button className="primary" title="Jogar o projeto em tela cheia" onClick={() => s.setPlayerOpen(true)}>
+        <PlayIcon size={14} weight="fill" /> Jogar
+      </button>
+      {about && (
+        <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && setAbout(null)}>
+          <div className="dialog about" role="dialog" aria-label={`Sobre o ${BRAND.name}`}>
+            <FudeArt kind="sobre" size={150} lines />
+            <h2 className="brand-title">{BRAND.name}</h2>
+            <p className="muted">
+              versão {about.version}{EDITION === 'lite' ? ' · edição sem gerador' : ''}
+              {about.electron ? ` · Electron ${about.electron}` : ''}
+            </p>
+            {about.projectsDir && <p className="muted small">Projetos: {about.projectsDir}</p>}
+            <div className="dialog-actions">
+              <button className="primary" autoFocus onClick={() => setAbout(null)}>
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </header>
+  );
+}
+
+/** onde cada painel abre quando ligado pelo menu Exibir */
+export const DEFAULT_AREA = {
+  graph: 'main',
+  inspector: 'rightBottom',
+  preview: 'rightTop',
+  palette: 'left',
+  chapters: 'left',
+  characters: 'left',
+  variables: 'left',
+  assets: 'left',
+  gameUi: 'left',
+  problems: 'bottomA',
+  script: 'bottomB',
+  generator: 'rightTop',
+} as const;
+
+const SHORTCUTS = `Atalhos
+Espaço / Tab — adicionar node (no grafo)
+Ctrl+K — buscar tudo: adicionar node, ir para um node, comandos
+Ctrl+Z / Ctrl+Y (ou Ctrl+Shift+Z) — desfazer / refazer
+Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+D — copiar / recortar / colar / duplicar
+Ctrl+A — selecionar tudo · Ctrl+G — emoldurar a seleção
+Delete — apagar a seleção (nodes, fios e molduras)
+Arrastar no vazio — selecionar (retângulo, ou laço com L) · Shift soma à seleção
+Botão do meio ou direito arrastando — mover a vista
+Ctrl+arrastar no vazio — faca: corta os fios que cruzar
+Fio solto no vazio — busca só os nodes que encaixam
+Alt+clique no fio, ou arrastar a ponta para o vazio — desligar
+Node sem fios solto sobre um fio — insere no meio
+Arrastar imagem ou som do computador para o grafo — cria o node
+Ctrl+Espaço — maximizar / restaurar o painel sob o mouse
+Ctrl+S — salvar
+Ctrl+= / Ctrl+- / Ctrl+0 — escala da interface
+Duplo-clique no fio — criar ponto de dobra (arraste para mover; duplo-clique ou botão direito remove)
+Duplo-clique no título do node — recolher / expandir
+F11 — tela cheia`;

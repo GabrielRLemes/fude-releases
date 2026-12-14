@@ -1,0 +1,346 @@
+// Renderizador do jogo (D9). Usado pelo preview do editor e pelo modo jogador.
+// Resolucao virtual 1280x720 escalada para o container.
+
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { Blocker, EffectValue, Frame, GraphRef, Project, ScreenEffect, StageCharacter } from '../core/types';
+import type { StageMotion } from '../core/interpreter';
+import { configOf } from '../core/graph';
+import { DEFAULT_HUD_CONFIG } from '../core/systems/api';
+import { dialogBoxClass, dialogBoxStyle, dialogTextStyle, hudBarStyle, hudButtonVars, HudMock } from './dialogBox';
+import { TypingText } from './TypingText';
+import './stage.css';
+
+export const VW = 1280;
+export const VH = 720;
+
+export interface StageProps {
+  project: Project;
+  frame: Frame & { motion?: StageMotion };
+  /** muda para reproduzir as animacoes de entrada/digitacao */
+  animKey: number;
+  /** efeitos de tela a tocar (reproduz quando effectsKey muda) */
+  screenEffects: ScreenEffect[];
+  effectsKey: number;
+  cps: number;
+  assetUrl: (assetId: string | null | undefined) => string | null;
+  editable?: boolean;
+  /** id do node selecionado no editor (destaca o personagem de origem) */
+  highlight?: GraphRef | null;
+  onCharacterMove?: (source: GraphRef, x: number, y: number) => void;
+  onCharacterClick?: (source: GraphRef) => void;
+  /** clique para avancar (fala/fim/espera) */
+  onAdvance?: () => void;
+  onChoose?: (optionId: string) => void;
+  onScreen?: (result: string) => void;
+  onTypingDone?: () => void;
+  /** desenho customizado de telas de sistema (modo jogador) */
+  renderScreen?: (b: Extract<Blocker, { kind: 'screen' }>) => ReactNode;
+  overlay?: ReactNode;
+  /** botoes do HUD (modo jogador); o Stage decide onde ficam conforme o Config: HUD */
+  hud?: ReactNode;
+  /** editor: mostra botoes de mentira para ver o layout */
+  hudMock?: boolean;
+}
+
+const sameRef = (a?: GraphRef | null, b?: GraphRef | null) => !!a && !!b && a.graphId === b.graphId && a.nodeId === b.nodeId;
+
+/** Empilha um wrapper por efeito para as transformacoes se somarem (R1.3: ordem importa). */
+function EffectStack({ effects, children }: { effects: EffectValue[]; children: ReactNode }) {
+  return effects.reduceRight<ReactNode>((inner, fx, i) => {
+    if (fx.kind === 'tint' || fx.kind === 'flash') return inner;
+    const vars = { '--i': fx.intensity, '--s': fx.speed, '--c': fx.color ?? '#ffffff' } as React.CSSProperties;
+    return (
+      <div key={i} className={`fx fx-${fx.kind}`} style={vars}>
+        {inner}
+      </div>
+    );
+  }, children);
+}
+
+interface DragState {
+  source: GraphRef;
+  characterId: string;
+  dx: number;
+  dy: number;
+  x: number;
+  y: number;
+  moved: boolean;
+}
+
+export function Stage(props: StageProps) {
+  const { frame, project, assetUrl, editable } = props;
+  const hud = configOf(project, 'hudConfig', DEFAULT_HUD_CONFIG);
+  const boxStyle = dialogBoxStyle(hud);
+  const hudButtons = props.hud ?? (props.hudMock ? <HudMock hud={hud} /> : null);
+  const outer = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.5);
+  const [completedKey, setCompletedKey] = useState<number | null>(null);
+  const typingDone = completedKey === props.animKey;
+  const [skipKey, setSkipKey] = useState(0);
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const { motion } = frame;
+  const seen = useRef(new WeakSet<StageMotion>());
+  const current = useRef<StageMotion | undefined>(undefined);
+  const [screen, setScreen] = useState({ effects: props.screenEffects, key: props.effectsKey });
+  const [exits, setExits] = useState<StageMotion['exiting']>([]);
+  const [entries, setEntries] = useState(new Map<string, number>());
+  const [backdrop, setBackdrop] = useState<{ key: number; under: Frame['background'] } | null>(null);
+  const content = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    // O historico do editor reutiliza snapshots. Voltar nao deve repetir a saida.
+    const restore = !motion || (current.current !== motion && seen.current.has(motion));
+    current.current = motion;
+    if (motion) seen.current.add(motion);
+    if (restore || props.screenEffects.length) {
+      setScreen(old => {
+        const effects = restore && motion ? [] : props.screenEffects;
+        return old.key === props.effectsKey && old.effects === effects ? old : { effects, key: props.effectsKey };
+      });
+    }
+    // Uma fala curta nao interrompe a saida. Reaparecer ou restaurar cancela a copia.
+    if (restore || motion.background !== undefined) {
+      setBackdrop(!restore ? { key: props.animKey, under: motion.background ?? null } : null);
+    }
+    setEntries(old => {
+      if (restore) return new Map();
+      const next = new Map(old);
+      for (const id of motion?.entering ?? []) next.set(id, props.animKey);
+      for (const e of motion?.exiting ?? []) next.delete(e.character.characterId);
+      return next;
+    });
+    setExits(old => !restore ? [
+      ...old.filter(e => !motion.entering.includes(e.character.characterId)
+        && !motion.exiting.some(n => n.character.characterId === e.character.characterId)),
+      ...motion.exiting,
+    ] : []);
+  }, [motion, props.animKey, props.effectsKey]);
+
+  // Animacoes independentes evitam que o desfoque sobrescreva o tremor.
+  useLayoutEffect(() => {
+    const el = content.current!;
+    const animations = screen.effects.flatMap(({ kind, duration, intensity }) => {
+      if (duration <= 0) return [];
+      const options = { duration: duration * 1000, composite: 'add' as const };
+      if (kind === 'blur') return [el.animate({ filter: ['blur(0px)', `blur(${14 * intensity}px)`, 'blur(0px)'] }, options)];
+      if (kind !== 'shake') return [];
+      return [el.animate([0, -1, 1, -1, 1, -1, 0].map(n => ({
+        transform: `translate(${24 * intensity * n}px, ${-10 * intensity * n}px)`,
+      })), options)];
+    });
+    return () => animations.forEach(a => a.cancel());
+  }, [screen]);
+
+  useLayoutEffect(() => {
+    const el = outer.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setScale(el.clientWidth / VW));
+    ro.observe(el);
+    setScale(el.clientWidth / VW);
+    return () => ro.disconnect();
+  }, []);
+
+  const toPct = (clientX: number, clientY: number) => {
+    const r = inner.current!.getBoundingClientRect();
+    return { x: ((clientX - r.left) / r.width) * 100, y: ((clientY - r.top) / r.height) * 100 };
+  };
+
+  const onCharDown = (e: React.PointerEvent, c: StageCharacter) => {
+    e.stopPropagation();
+    if (!editable) return;
+    (e.target as Element).setPointerCapture(e.pointerId);
+    const p = toPct(e.clientX, e.clientY);
+    setDrag({ source: c.source, characterId: c.characterId, dx: c.x - p.x, dy: c.y - p.y, x: c.x, y: c.y, moved: false });
+  };
+  const onCharMove = (e: React.PointerEvent) => {
+    if (!drag) return;
+    const p = toPct(e.clientX, e.clientY);
+    const x = Math.round((p.x + drag.dx) * 10) / 10;
+    const y = Math.round((p.y + drag.dy) * 10) / 10;
+    setDrag({ ...drag, x, y, moved: drag.moved || Math.abs(x - drag.x) + Math.abs(y - drag.y) > 0.3 });
+  };
+  const onCharUp = (c: StageCharacter) => {
+    if (drag?.moved) props.onCharacterMove?.(drag.source, drag.x, drag.y);
+    else props.onCharacterClick?.(c.source);
+    setDrag(null);
+  };
+
+  const b = frame.blocker;
+  const clickAdvance = () => {
+    if (!b) return;
+    if (b.kind === 'dialogue' && !typingDone) {
+      setSkipKey((k) => k + 1);
+      setCompletedKey(props.animKey);
+      return;
+    }
+    if (b.kind === 'dialogue' || b.kind === 'end' || b.kind === 'wait') props.onAdvance?.();
+  };
+
+  const background = frame.background;
+  const change = backdrop && background && background.transition.kind !== 'none' && background.transition.duration > 0;
+  const tintLayers = (effects: EffectValue[]) => effects.map((fx, index) =>
+    fx.kind === 'tint' || fx.kind === 'flash' ? (
+      <div key={index} className={`fx-${fx.kind}`} style={{
+        '--i': fx.intensity, '--s': fx.speed, '--c': fx.color ?? '#ffffff',
+      } as React.CSSProperties}><div className="tint-layer" /></div>
+    ) : null);
+  const bgLayer = (bg: NonNullable<Frame['background']>, under: boolean) => {
+    const url = assetUrl(bg.assetId);
+    const anim = !under && change ? { animation: `stage-${bg.transition.kind} ${bg.transition.duration}s ease both` } : undefined;
+    return (
+      <div className={`bg ${under ? 'bg-under' : ''}`} style={anim}>
+        {url ? <img src={url} alt="" draggable={false} /> : <div className="bg-placeholder">{under ? '' : bg.name || 'Fundo'}</div>}
+      </div>
+    );
+  };
+
+  return (
+    <div className="stage-outer" ref={outer}>
+      <div
+        className="stage"
+        ref={inner}
+        style={{ width: VW, height: VH, transform: `scale(${scale})` }}
+        onClick={clickAdvance}
+      >
+        <div ref={content} className="stage-content">
+          {screen.effects.map((fx, i) => fx.duration > 0 && fx.kind !== 'shake' && fx.kind !== 'blur' && (
+            <div key={`${screen.key}-${i}`} className={`scr-${fx.kind}`} style={{
+              [`--${fx.kind}-d`]: `${fx.duration}s`, [`--${fx.kind}-i`]: fx.intensity, [`--${fx.kind}-c`]: fx.color,
+            } as React.CSSProperties} />
+          ))}
+          {change && backdrop?.under && bgLayer(backdrop.under, true)}
+          {background && <div key={`bg${backdrop?.key}`}>{bgLayer(background, false)}</div>}
+
+          {[...frame.characters, ...exits.map(e => e.character)].map((c) => {
+            const ch = project.characters.find((x) => x.id === c.characterId);
+            const expr = ch?.expressions.find((e) => e.id === c.expressionId);
+            const url = assetUrl(expr?.assetId);
+            const isDrag = drag?.characterId === c.characterId;
+            const x = isDrag ? drag!.x : c.x;
+            const y = isDrag ? drag!.y : c.y;
+            const exit = exits.find(e => e.character === c);
+            const transition = exit?.transition ?? (entries.has(c.characterId) ? c.enter : null);
+            const animation = transition && transition.kind !== 'none' && transition.duration > 0
+              ? `stage-${transition.kind} ${transition.duration}s ease ${exit ? 'reverse' : 'normal'} both` : undefined;
+            return (
+              <div
+                key={`${c.characterId}:${exit ? 'exit' : animation ? entries.get(c.characterId) : 0}`}
+                onAnimationEnd={exit ? e => {
+                  if (e.target === e.currentTarget) setExits(old => old.filter(item => item !== exit));
+                } : undefined}
+                className={`char ${editable ? 'char-editable' : ''} ${sameRef(props.highlight, c.source) ? 'char-hl' : ''}`}
+                style={{ left: `${x}%`, top: `${y}%`, animation, pointerEvents: exit ? 'none' : undefined }}
+                onPointerDown={(e) => onCharDown(e, c)}
+                onPointerMove={onCharMove}
+                onPointerUp={() => onCharUp(c)}
+                  onClick={(e) => { if (editable) e.stopPropagation(); }}
+                title={editable ? 'Arraste para mover; clique para abrir o node' : undefined}
+              >
+                <div style={{ transform: `scale(${c.scale}) scaleX(${c.flip ? -1 : 1})`, transformOrigin: '50% 100%' }}>
+                  <EffectStack effects={c.effects}>
+                    {url ? (
+                      <div className="char-img" style={{ '--mask': `url("${url}")` } as React.CSSProperties}>
+                        <img src={url} alt={ch?.name ?? ''} draggable={false} />
+                        {tintLayers(c.effects)}
+                      </div>
+                    ) : (
+                      <div className="char-silhouette" style={{ background: ch?.color ?? '#888' }}>
+                        {tintLayers(c.effects)}
+                        <span>{ch?.name ?? '?'}</span>
+                        <small>{expr?.name ?? ''}</small>
+                      </div>
+                    )}
+                  </EffectStack>
+                </div>
+              </div>
+            );
+          })}
+
+          {b?.kind === 'dialogue' && (
+            <div className={dialogBoxClass(hud)} style={boxStyle}>
+              {b.speakerName && (
+                <div className="speaker" style={{ background: project.characters.find((c) => c.id === b.speakerId)?.color ?? '#555' }}>
+                  {b.speakerName}
+                </div>
+              )}
+              <div className="dialogue-text" style={dialogTextStyle(hud)}>
+                <TypingText
+                  key={`${props.animKey}:${skipKey}`}
+                  text={b.text}
+                  cps={props.cps}
+                  nodeSpeed={b.speed}
+                  style={b.style}
+                  playKey={props.animKey}
+                  complete={typingDone}
+                  onDone={() => {
+                    setCompletedKey(props.animKey);
+                    props.onTypingDone?.();
+                  }}
+                />
+                {typingDone && <span className="next-arrow">▼</span>}
+              </div>
+              {hudButtons && hud.hudPosition === 'box' && (
+                <div className="dialogue-hud" style={hudButtonVars(hud)} onClick={(e) => e.stopPropagation()}>
+                  {hudButtons}
+                </div>
+              )}
+            </div>
+          )}
+
+          {b?.kind === 'choice' && (
+            <div className="choices" onClick={(e) => e.stopPropagation()}>
+              {b.options.map((o) => (
+                <button key={o.id} className="choice-btn" onClick={() => props.onChoose?.(o.id)}>
+                  {o.text}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {b?.kind === 'end' && (
+            <div className="end-card">
+              <div>FIM</div>
+              <small>{b.endingName}</small>
+            </div>
+          )}
+
+          {b?.kind === 'wait' && editable && <div className="wait-indicator">⏳ {b.seconds}s</div>}
+
+          {b?.kind === 'error' && (
+            <div className="error-card" onClick={(e) => e.stopPropagation()}>
+              ⚠ {b.message}
+            </div>
+          )}
+
+          {b?.kind === 'screen' &&
+            (props.renderScreen ? (
+              <div className="screen-layer" onClick={(e) => e.stopPropagation()}>
+                {props.renderScreen(b)}
+              </div>
+            ) : (
+              <div className="screen-layer screen-default" onClick={(e) => e.stopPropagation()}>
+                <h2>{b.screen === 'mainMenu' ? String(b.data.title ?? 'Menu') : `Tela: ${b.screen}`}</h2>
+                {b.screen !== 'mainMenu' && <p className="muted">Esta tela funciona de verdade no modo Jogar.</p>}
+                {b.results.map((r) => (
+                  <button key={r.id} className="menu-btn" onClick={() => props.onScreen?.(r.id)}>
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+            ))}
+        </div>
+        {hudButtons && (hud.hudPosition !== 'box' || b?.kind !== 'dialogue') && (
+          <div className={`hud hud-${hud.hudPosition === 'box' ? 'bottom-right' : hud.hudPosition}`} style={hudBarStyle(hud.hudPosition === 'box' ? { ...hud, hudPosition: 'bottom-right' } : hud)} onClick={(e) => e.stopPropagation()}>
+            {hudButtons}
+          </div>
+        )}
+        {props.overlay && (
+          <div className="stage-overlay" onClick={(e) => e.stopPropagation()}>
+            {props.overlay}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

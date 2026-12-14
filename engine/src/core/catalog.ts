@@ -1,0 +1,729 @@
+// Catalogo declarativo de nodes (D5 + R1). Define sockets, campos editaveis e defaults.
+// A execucao fica em interpreter.ts; o calculo de nodes de dados em data.ts.
+
+import {
+  DEFAULT_HUD_CONFIG,
+  DEFAULT_PROGRESS_CONFIG,
+  DEFAULT_REWIND_CONFIG,
+  DEFAULT_SAVE_CONFIG,
+} from './systems/api';
+import { newId } from './ids';
+import type { DataType, EffectKind, GraphKind } from './types';
+
+export interface SocketDef {
+  id: string;
+  label: string;
+  kind: 'flow' | 'data';
+  dataType?: DataType;
+  /** entrada que aceita varias arestas, com ordem persistida (R1.3) */
+  multi?: boolean;
+}
+
+export type FieldType =
+  | 'text'
+  | 'richtext'
+  | 'number'
+  | 'bool'
+  | 'select'
+  | 'color'
+  | 'asset'
+  | 'character'
+  | 'expression'
+  | 'variable'
+  | 'varValue'
+  | 'cond'
+  | 'graphRef'
+  | 'items'
+  | 'transition';
+
+export interface FieldDef {
+  key: string;
+  label: string;
+  type: FieldType;
+  options?: { value: string; label: string }[];
+  min?: number;
+  max?: number;
+  step?: number;
+  assetKind?: 'image' | 'audio' | 'video';
+  /** para graphRef: tipo de node alvo */
+  refType?: 'start' | 'scene';
+  /** para variable: so memorias */
+  memoryOnly?: boolean;
+  /** para expression/varValue: campo irmao que define o personagem/variavel */
+  dependsOn?: string;
+  /** para items: campos de cada item (cada item recebe `id` estavel automaticamente) */
+  itemFields?: FieldDef[];
+  itemLabel?: string;
+  /** para items: o item gera uma saida flow `out:<id>` */
+  itemOutputs?: boolean;
+}
+
+export type Category = 'Estrutura' | 'Cena' | 'Texto' | 'Lógica' | 'Efeitos' | 'Áudio' | 'Sistema' | 'Configuração';
+
+export interface NodeDef {
+  type: string;
+  label: string;
+  category: Category;
+  graphKinds: GraphKind[];
+  /** 'project' = no maximo 1 no projeto; 'graph' = no maximo 1 por grafo */
+  singleton?: 'project' | 'graph';
+  /** node que interrompe a execucao esperando o jogador/host */
+  blocking?: boolean;
+  /** node de dados puro (sem flow) */
+  pure?: boolean;
+  /** node de configuracao lido pelo runtime (sem sockets) */
+  config?: boolean;
+  inputs: (data: Record<string, unknown>) => SocketDef[];
+  outputs: (data: Record<string, unknown>) => SocketDef[];
+  fields: FieldDef[];
+  defaults: () => Record<string, unknown>;
+}
+
+const FLOW_IN: SocketDef = { id: 'in', label: '', kind: 'flow' };
+const FLOW_OUT: SocketDef = { id: 'out', label: '', kind: 'flow' };
+const none = (): SocketDef[] => [];
+const flowIn = (): SocketDef[] => [FLOW_IN];
+const flowOut = (): SocketDef[] => [FLOW_OUT];
+
+const TRANSITION_DEFAULT = { kind: 'fade', duration: 0.4 };
+const SCREEN_FX_OPTIONS = [
+  { value: 'shake', label: 'Tremer' },
+  { value: 'flash', label: 'Flash' },
+  { value: 'fade', label: 'Fade para cor e volta' },
+  { value: 'fadeIn', label: 'Surgir da cor' },
+  { value: 'wipe', label: 'Cortina (varrer)' },
+  { value: 'blur', label: 'Desfocar' },
+];
+const QUICK_FX_OPTIONS = [
+  { value: 'none', label: 'Nenhum' },
+  { value: 'shake', label: 'Tremer' },
+  { value: 'pulse', label: 'Pulsar' },
+  { value: 'float', label: 'Flutuar' },
+  { value: 'glow', label: 'Brilhar' },
+  { value: 'blur', label: 'Desfocar' },
+];
+
+type Item = { id: string; [k: string]: unknown };
+const items = (data: Record<string, unknown>, key: string): Item[] =>
+  Array.isArray(data[key]) ? (data[key] as Item[]).filter((i) => i && typeof i.id === 'string') : [];
+
+const fxNode = (type: string, kind: EffectKind, label: string, withColor = false): NodeDef => ({
+  type,
+  label,
+  category: 'Efeitos',
+  graphKinds: ['story', 'system'],
+  pure: true,
+  inputs: none,
+  outputs: () => [{ id: 'value', label: 'efeito', kind: 'data', dataType: 'effect' }],
+  fields: [
+    { key: 'intensity', label: 'Intensidade', type: 'number', min: 0, max: 1, step: 0.05 },
+    { key: 'speed', label: 'Velocidade', type: 'number', min: 0.1, max: 5, step: 0.1 },
+    ...(withColor ? [{ key: 'color', label: 'Cor', type: 'color' as const }] : []),
+  ],
+  defaults: () => ({ kind, intensity: 0.5, speed: 1, ...(withColor ? { color: '#ffffff' } : {}) }),
+});
+
+const DEFS: NodeDef[] = [
+  // ------------------------------------------------------------ estrutura
+  {
+    type: 'start',
+    label: 'Início',
+    category: 'Estrutura',
+    graphKinds: ['story'],
+    singleton: 'graph',
+    inputs: none,
+    outputs: flowOut,
+    fields: [],
+    defaults: () => ({}),
+  },
+  {
+    type: 'scene',
+    label: 'Cena',
+    category: 'Estrutura',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      { key: 'name', label: 'Nome da cena', type: 'text' },
+      { key: 'bgAssetId', label: 'Fundo (opcional)', type: 'asset' },
+      { key: 'enterFx', label: 'Transição de entrada', type: 'select', options: [{ value: 'none', label: 'Nenhuma' }, ...SCREEN_FX_OPTIONS] },
+      { key: 'enterDuration', label: 'Duração (s)', type: 'number', min: 0.05, max: 10, step: 0.05 },
+      { key: 'enterIntensity', label: 'Intensidade', type: 'number', min: 0, max: 1, step: 0.05 },
+      { key: 'enterColor', label: 'Cor da transição', type: 'color' },
+      { key: 'waitTransition', label: 'Esperar a transição terminar', type: 'bool' },
+      { key: 'startDelay', label: 'Espera extra antes de começar (s)', type: 'number', min: 0, max: 30, step: 0.1 },
+    ],
+    defaults: () => ({
+      name: 'Nova cena',
+      bgAssetId: null,
+      enterFx: 'fadeIn',
+      enterDuration: 0.8,
+      enterIntensity: 1,
+      enterColor: '#000000',
+      waitTransition: true,
+      startDelay: 0,
+    }),
+  },
+  {
+    type: 'jump',
+    label: 'Ir para cena',
+    category: 'Estrutura',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: none,
+    fields: [{ key: 'target', label: 'Cena destino', type: 'graphRef', refType: 'scene' }],
+    defaults: () => ({ target: null }),
+  },
+  {
+    type: 'end',
+    label: 'Fim',
+    category: 'Estrutura',
+    graphKinds: ['story'],
+    blocking: true,
+    inputs: flowIn,
+    outputs: none,
+    fields: [{ key: 'name', label: 'Nome do final', type: 'text' }],
+    defaults: () => ({ name: 'Final' }),
+  },
+  // ------------------------------------------------------------ cena
+  {
+    type: 'background',
+    label: 'Fundo',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      { key: 'assetId', label: 'Imagem', type: 'asset', assetKind: 'image' },
+      { key: 'name', label: 'Nome (placeholder)', type: 'text' },
+      { key: 'transition', label: 'Transição', type: 'transition' },
+    ],
+    defaults: () => ({ assetId: null, name: 'Fundo', transition: { ...TRANSITION_DEFAULT } }),
+  },
+  {
+    type: 'showCharacter',
+    label: 'Mostrar personagem',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: () => [FLOW_IN, { id: 'effects', label: 'efeitos', kind: 'data', dataType: 'effect', multi: true }],
+    outputs: flowOut,
+    fields: [
+      { key: 'characterId', label: 'Personagem', type: 'character' },
+      { key: 'expressionId', label: 'Expressão', type: 'expression', dependsOn: 'characterId' },
+      { key: 'x', label: 'X (%)', type: 'number', min: -50, max: 150, step: 1 },
+      { key: 'y', label: 'Y (%)', type: 'number', min: -50, max: 150, step: 1 },
+      { key: 'scale', label: 'Escala', type: 'number', min: 0.1, max: 4, step: 0.05 },
+      { key: 'flip', label: 'Espelhar', type: 'bool' },
+      { key: 'transition', label: 'Entrada', type: 'transition' },
+      { key: 'quickFx', label: 'Efeito rápido (sem ligar node)', type: 'select', options: QUICK_FX_OPTIONS },
+      { key: 'quickIntensity', label: 'Intensidade do efeito', type: 'number', min: 0, max: 1, step: 0.05 },
+      { key: 'quickSpeed', label: 'Velocidade do efeito', type: 'number', min: 0.1, max: 5, step: 0.1 },
+    ],
+    defaults: () => ({
+      characterId: null,
+      expressionId: null,
+      x: 50,
+      y: 100,
+      scale: 1,
+      flip: false,
+      transition: { ...TRANSITION_DEFAULT },
+      quickFx: 'none',
+      quickIntensity: 0.5,
+      quickSpeed: 1,
+    }),
+  },
+  {
+    type: 'hideCharacter',
+    label: 'Esconder personagem',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      { key: 'characterId', label: 'Personagem', type: 'character' },
+      { key: 'transition', label: 'Saída', type: 'transition' },
+    ],
+    defaults: () => ({ characterId: null, transition: { ...TRANSITION_DEFAULT } }),
+  },
+  {
+    type: 'expression',
+    label: 'Trocar expressão',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      { key: 'characterId', label: 'Personagem', type: 'character' },
+      { key: 'expressionId', label: 'Expressão', type: 'expression', dependsOn: 'characterId' },
+    ],
+    defaults: () => ({ characterId: null, expressionId: null }),
+  },
+  {
+    type: 'screenEffect',
+    label: 'Efeito de tela',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      {
+        key: 'kind',
+        label: 'Tipo',
+        type: 'select',
+        options: SCREEN_FX_OPTIONS,
+      },
+      { key: 'intensity', label: 'Intensidade', type: 'number', min: 0, max: 1, step: 0.05 },
+      { key: 'duration', label: 'Duração (s)', type: 'number', min: 0, max: 10, step: 0.1 },
+      { key: 'color', label: 'Cor', type: 'color' },
+    ],
+    defaults: () => ({ kind: 'shake', intensity: 0.5, duration: 0.5, color: '#ffffff' }),
+  },
+  // ------------------------------------------------------------ texto
+  {
+    type: 'dialogue',
+    label: 'Fala',
+    category: 'Texto',
+    graphKinds: ['story'],
+    blocking: true,
+    inputs: () => [FLOW_IN, { id: 'style', label: 'estilo', kind: 'data', dataType: 'textStyle' }],
+    outputs: flowOut,
+    fields: [
+      { key: 'speakerId', label: 'Quem fala (vazio = narrador)', type: 'character' },
+      { key: 'text', label: 'Texto', type: 'richtext' },
+      { key: 'speed', label: 'Velocidade (x)', type: 'number', min: 0.1, max: 10, step: 0.1 },
+      { key: 'delayBefore', label: 'Atraso antes da fala (s) — caixa some', type: 'number', min: 0, max: 30, step: 0.1 },
+    ],
+    defaults: () => ({ speakerId: null, text: '', speed: 1, delayBefore: 0 }),
+  },
+  {
+    type: 'choice',
+    label: 'Escolha',
+    category: 'Texto',
+    graphKinds: ['story'],
+    blocking: true,
+    inputs: flowIn,
+    outputs: (data) => [
+      ...items(data, 'options').map((o) => ({ id: `out:${o.id}`, label: String(o.text ?? ''), kind: 'flow' as const })),
+      { id: 'fallback', label: 'nenhuma visível', kind: 'flow' },
+    ],
+    fields: [
+      {
+        key: 'options',
+        label: 'Opções',
+        type: 'items',
+        itemLabel: 'Opção',
+        itemOutputs: true,
+        itemFields: [
+          { key: 'text', label: 'Texto', type: 'text' },
+          { key: 'cond', label: 'Visível se', type: 'cond' },
+        ],
+      },
+    ],
+    defaults: () => ({
+      options: [
+        { id: newId('opt'), text: 'Opção A', cond: null },
+        { id: newId('opt'), text: 'Opção B', cond: null },
+      ],
+    }),
+  },
+  {
+    type: 'textStyle',
+    label: 'Estilo de texto',
+    category: 'Texto',
+    graphKinds: ['story', 'system'],
+    pure: true,
+    inputs: none,
+    outputs: () => [{ id: 'value', label: 'estilo', kind: 'data', dataType: 'textStyle' }],
+    fields: [
+      { key: 'font', label: 'Fonte', type: 'text' },
+      { key: 'size', label: 'Tamanho (x)', type: 'number', min: 0.25, max: 4, step: 0.05 },
+      { key: 'color', label: 'Cor', type: 'color' },
+      { key: 'outline', label: 'Contorno', type: 'color' },
+    ],
+    defaults: () => ({ font: '', size: 1, color: '#ffffff', outline: '' }),
+  },
+  // ------------------------------------------------------------ logica
+  {
+    type: 'setVariable',
+    label: 'Definir variável',
+    category: 'Lógica',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      { key: 'varId', label: 'Variável', type: 'variable' },
+      {
+        key: 'op',
+        label: 'Operação',
+        type: 'select',
+        options: [
+          { value: 'set', label: 'definir' },
+          { value: 'toggle', label: 'inverter (bool)' },
+          { value: 'add', label: 'somar (número)' },
+          { value: 'sub', label: 'subtrair (número)' },
+        ],
+      },
+      { key: 'value', label: 'Valor', type: 'varValue', dependsOn: 'varId' },
+    ],
+    defaults: () => ({ varId: null, op: 'set', value: true }),
+  },
+  {
+    type: 'remember',
+    label: 'Lembrar (memória)',
+    category: 'Lógica',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      { key: 'varId', label: 'Memória', type: 'variable', memoryOnly: true },
+      { key: 'text', label: 'O que foi lembrado', type: 'text' },
+    ],
+    defaults: () => ({ varId: null, text: '' }),
+  },
+  {
+    type: 'forget',
+    label: 'Esquecer (memória)',
+    category: 'Lógica',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [{ key: 'varId', label: 'Memória', type: 'variable', memoryOnly: true }],
+    defaults: () => ({ varId: null }),
+  },
+  {
+    type: 'condition',
+    label: 'Condição',
+    category: 'Lógica',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: () => [
+      { id: 'true', label: 'sim', kind: 'flow' },
+      { id: 'false', label: 'não', kind: 'flow' },
+    ],
+    fields: [{ key: 'cond', label: 'Se', type: 'cond' }],
+    defaults: () => ({ cond: { all: [] } }),
+  },
+  {
+    type: 'switch',
+    label: 'Casos (switch)',
+    category: 'Lógica',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: (data) => [
+      ...items(data, 'cases').map((c) => ({ id: `out:${c.id}`, label: `= ${String(c.value ?? '')}`, kind: 'flow' as const })),
+      { id: 'default', label: 'outro', kind: 'flow' },
+    ],
+    fields: [
+      { key: 'varId', label: 'Variável', type: 'variable' },
+      {
+        key: 'cases',
+        label: 'Casos',
+        type: 'items',
+        itemLabel: 'Caso',
+        itemOutputs: true,
+        itemFields: [{ key: 'value', label: 'Valor', type: 'varValue', dependsOn: 'varId' }],
+      },
+    ],
+    defaults: () => ({ varId: null, cases: [] }),
+  },
+  {
+    type: 'wait',
+    label: 'Esperar',
+    category: 'Lógica',
+    graphKinds: ['story'],
+    blocking: true,
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [{ key: 'seconds', label: 'Segundos', type: 'number', min: 0, max: 60, step: 0.1 }],
+    defaults: () => ({ seconds: 1 }),
+  },
+  // ------------------------------------------------------------ audio
+  {
+    type: 'playAudio',
+    label: 'Tocar áudio',
+    category: 'Áudio',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      {
+        key: 'channel',
+        label: 'Canal',
+        type: 'select',
+        options: [
+          { value: 'music', label: 'Música' },
+          { value: 'sfx', label: 'Efeito sonoro' },
+          { value: 'voice', label: 'Voz' },
+        ],
+      },
+      { key: 'assetId', label: 'Áudio', type: 'asset', assetKind: 'audio' },
+      { key: 'volume', label: 'Volume', type: 'number', min: 0, max: 1, step: 0.05 },
+      { key: 'loop', label: 'Repetir', type: 'bool' },
+    ],
+    defaults: () => ({ channel: 'music', assetId: null, volume: 1, loop: true }),
+  },
+  {
+    type: 'stopAudio',
+    label: 'Parar áudio',
+    category: 'Áudio',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      {
+        key: 'channel',
+        label: 'Canal',
+        type: 'select',
+        options: [
+          { value: 'music', label: 'Música' },
+          { value: 'sfx', label: 'Efeito sonoro' },
+          { value: 'voice', label: 'Voz' },
+        ],
+      },
+    ],
+    defaults: () => ({ channel: 'music' }),
+  },
+  // ------------------------------------------------------------ efeitos (dados)
+  fxNode('fxShake', 'shake', 'Efeito: tremer'),
+  fxNode('fxPulse', 'pulse', 'Efeito: pulsar'),
+  fxNode('fxBlur', 'blur', 'Efeito: desfocar'),
+  fxNode('fxFloat', 'float', 'Efeito: flutuar'),
+  fxNode('fxGlow', 'glow', 'Efeito: brilho', true),
+  fxNode('fxTint', 'tint', 'Efeito: tingir', true),
+  fxNode('fxFlash', 'flash', 'Efeito: piscar', true),
+  // ------------------------------------------------------------ sistema
+  {
+    type: 'gameBoot',
+    label: 'Início do jogo',
+    category: 'Sistema',
+    graphKinds: ['system'],
+    singleton: 'project',
+    inputs: none,
+    outputs: flowOut,
+    fields: [],
+    defaults: () => ({}),
+  },
+  {
+    type: 'mainMenu',
+    label: 'Menu principal',
+    category: 'Sistema',
+    graphKinds: ['system'],
+    blocking: true,
+    inputs: flowIn,
+    outputs: (data) =>
+      items(data, 'buttons').map((b) => ({ id: `out:${b.id}`, label: String(b.label ?? ''), kind: 'flow' as const })),
+    fields: [
+      { key: 'title', label: 'Título', type: 'text' },
+      { key: 'backgroundAssetId', label: 'Fundo', type: 'asset', assetKind: 'image' },
+      {
+        key: 'buttons',
+        label: 'Botões',
+        type: 'items',
+        itemLabel: 'Botão',
+        itemOutputs: true,
+        itemFields: [{ key: 'label', label: 'Texto', type: 'text' }],
+      },
+    ],
+    defaults: () => ({
+      title: 'Meu Visual Novel',
+      backgroundAssetId: null,
+      buttons: [
+        { id: newId('btn'), label: 'Novo jogo' },
+        { id: newId('btn'), label: 'Continuar' },
+        { id: newId('btn'), label: 'Carregar' },
+        { id: newId('btn'), label: 'Configurações' },
+        { id: newId('btn'), label: 'Sair' },
+      ],
+    }),
+  },
+  {
+    type: 'newGame',
+    label: 'Novo jogo',
+    category: 'Sistema',
+    graphKinds: ['system'],
+    inputs: flowIn,
+    outputs: none,
+    fields: [{ key: 'target', label: 'História (Início)', type: 'graphRef', refType: 'start' }],
+    defaults: () => ({ target: null }),
+  },
+  {
+    type: 'continueGame',
+    label: 'Continuar',
+    category: 'Sistema',
+    graphKinds: ['system'],
+    blocking: true,
+    inputs: flowIn,
+    outputs: () => [{ id: 'none', label: 'sem save', kind: 'flow' }],
+    fields: [],
+    defaults: () => ({}),
+  },
+  {
+    type: 'loadScreen',
+    label: 'Tela de carregar',
+    category: 'Sistema',
+    graphKinds: ['system'],
+    blocking: true,
+    inputs: flowIn,
+    outputs: () => [{ id: 'back', label: 'voltar', kind: 'flow' }],
+    fields: [],
+    defaults: () => ({}),
+  },
+  {
+    type: 'saveScreen',
+    label: 'Tela de salvar',
+    category: 'Sistema',
+    graphKinds: ['system'],
+    blocking: true,
+    inputs: flowIn,
+    outputs: () => [{ id: 'back', label: 'voltar', kind: 'flow' }],
+    fields: [],
+    defaults: () => ({}),
+  },
+  {
+    type: 'settingsScreen',
+    label: 'Tela de configurações',
+    category: 'Sistema',
+    graphKinds: ['system'],
+    blocking: true,
+    inputs: flowIn,
+    outputs: () => [{ id: 'back', label: 'voltar', kind: 'flow' }],
+    fields: [
+      { key: 'showTextSpeed', label: 'Velocidade do texto', type: 'bool' },
+      { key: 'showAutoDelay', label: 'Tempo do auto', type: 'bool' },
+      { key: 'showVolumes', label: 'Volumes', type: 'bool' },
+    ],
+    defaults: () => ({ showTextSpeed: true, showAutoDelay: true, showVolumes: true }),
+  },
+  {
+    type: 'quitGame',
+    label: 'Sair do jogo',
+    category: 'Sistema',
+    graphKinds: ['system'],
+    blocking: true,
+    inputs: flowIn,
+    outputs: none,
+    fields: [],
+    defaults: () => ({}),
+  },
+  // ------------------------------------------------------------ configuracao (singletons)
+  {
+    type: 'saveConfig',
+    label: 'Config: saves',
+    category: 'Configuração',
+    graphKinds: ['system'],
+    singleton: 'project',
+    config: true,
+    inputs: none,
+    outputs: none,
+    fields: [
+      { key: 'slots', label: 'Slots manuais', type: 'number', min: 0, max: 100, step: 1 },
+      { key: 'autosaveSlots', label: 'Slots de autosave', type: 'number', min: 0, max: 20, step: 1 },
+      { key: 'autosaveOnSceneStart', label: 'Autosave ao entrar em cena', type: 'bool' },
+      { key: 'autosaveOnChoice', label: 'Autosave ao escolher', type: 'bool' },
+      { key: 'autosaveEveryNDialogues', label: 'Autosave a cada N falas (0 = não)', type: 'number', min: 0, max: 500, step: 1 },
+      { key: 'quicksave', label: 'Quicksave', type: 'bool' },
+    ],
+    defaults: () => ({ ...DEFAULT_SAVE_CONFIG }),
+  },
+  {
+    type: 'rewindConfig',
+    label: 'Config: rewind',
+    category: 'Configuração',
+    graphKinds: ['system'],
+    singleton: 'project',
+    config: true,
+    inputs: none,
+    outputs: none,
+    fields: [
+      { key: 'enabled', label: 'Ligado', type: 'bool' },
+      { key: 'maxSteps', label: 'Máximo de passos', type: 'number', min: 1, max: 1000, step: 1 },
+      { key: 'choiceBarrier', label: 'Não voltar além de escolhas', type: 'bool' },
+    ],
+    defaults: () => ({ ...DEFAULT_REWIND_CONFIG }),
+  },
+  {
+    type: 'progressConfig',
+    label: 'Config: progresso',
+    category: 'Configuração',
+    graphKinds: ['system'],
+    singleton: 'project',
+    config: true,
+    inputs: none,
+    outputs: none,
+    fields: [{ key: 'showInMenu', label: 'Mostrar % no menu', type: 'bool' }],
+    defaults: () => ({ ...DEFAULT_PROGRESS_CONFIG }),
+  },
+  {
+    type: 'hudConfig',
+    label: 'Config: HUD',
+    category: 'Configuração',
+    graphKinds: ['system'],
+    singleton: 'project',
+    config: true,
+    inputs: none,
+    outputs: none,
+    fields: [
+      ...(
+        [
+          ['save', 'Salvar'],
+          ['load', 'Carregar'],
+          ['quicksave', 'Quicksave/Quickload'],
+          ['rewind', 'Voltar (rewind)'],
+          ['auto', 'Auto'],
+          ['skip', 'Skip'],
+          ['log', 'Histórico'],
+          ['settings', 'Configurações'],
+        ] as const
+      ).map(([key, label]) => ({ key, label: `Botão ${label}`, type: 'bool' as const })),
+      {
+        key: 'dialogPosition',
+        label: 'Caixa de diálogo: posição',
+        type: 'select',
+        options: [
+          { value: 'bottom', label: 'Embaixo' },
+          { value: 'middle', label: 'Meio' },
+          { value: 'top', label: 'Em cima' },
+          { value: 'custom', label: 'Livre (aba Interface)' },
+        ],
+      },
+      { key: 'dialogWidth', label: 'Caixa de diálogo: largura (%)', type: 'number', min: 30, max: 100, step: 1 },
+      { key: 'dialogOpacity', label: 'Caixa de diálogo: opacidade do fundo', type: 'number', min: 0, max: 1, step: 0.05 },
+      { key: 'dialogHeight', label: 'Caixa de diálogo: altura mínima', type: 'number', min: 60, max: 600, step: 5 },
+      { key: 'dialogBg', label: 'Caixa de diálogo: cor do fundo', type: 'color' },
+      { key: 'dialogBorderColor', label: 'Caixa de diálogo: cor da borda', type: 'color' },
+      { key: 'dialogBorderWidth', label: 'Caixa de diálogo: espessura da borda', type: 'number', min: 0, max: 12, step: 1 },
+      { key: 'dialogRadius', label: 'Caixa de diálogo: arredondamento', type: 'number', min: 0, max: 60, step: 1 },
+      { key: 'textColor', label: 'Texto: cor', type: 'color' },
+      { key: 'textSize', label: 'Texto: tamanho', type: 'number', min: 12, max: 72, step: 1 },
+      {
+        key: 'hudPosition',
+        label: 'Botões: posição',
+        type: 'select',
+        options: [
+          { value: 'box', label: 'Dentro da caixa de diálogo' },
+          { value: 'bottom-right', label: 'Embaixo à direita' },
+          { value: 'bottom-left', label: 'Embaixo à esquerda' },
+          { value: 'top-right', label: 'Em cima à direita' },
+          { value: 'top-left', label: 'Em cima à esquerda' },
+          { value: 'custom', label: 'Livre (aba Interface)' },
+        ],
+      },
+    ],
+    defaults: () => ({ ...DEFAULT_HUD_CONFIG }),
+  },
+];
+
+export const CATALOG: ReadonlyMap<string, NodeDef> = new Map(DEFS.map((d) => [d.type, d]));
+export const NODE_DEFS: readonly NodeDef[] = DEFS;
+
+export function getDef(type: string): NodeDef | undefined {
+  return CATALOG.get(type);
+}
+
+export function socketOf(type: string, data: Record<string, unknown>, side: 'in' | 'out', id: string): SocketDef | undefined {
+  const def = getDef(type);
+  if (!def) return undefined;
+  return (side === 'in' ? def.inputs(data) : def.outputs(data)).find((s) => s.id === id);
+}
+
+export const FX_TYPES = DEFS.filter((d) => d.category === 'Efeitos').map((d) => d.type);

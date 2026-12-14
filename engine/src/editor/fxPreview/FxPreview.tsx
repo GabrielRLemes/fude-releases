@@ -1,0 +1,161 @@
+/**
+ * FxPreview recebe nodeType e data do catálogo, width em px (240 por padrão),
+ * assetUrl resolvida para playAudio e reducedMotion para forçar a amostra estática.
+ * hasFxPreview(nodeType) indica suporte. Não lê o projeto nem executa o grafo.
+ */
+import { memo, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import corpo from '../../assets/fude/corpo.webp';
+import { getDef } from '../../core/catalog';
+import { parseMarkup, typingDuration } from '../../core/text/markup';
+import type { EffectValue, Project, ScreenEffect, StageCharacter, Transition } from '../../core/types';
+import { Stage, type StageProps } from '../../preview/Stage';
+import { TypingText } from '../../preview/TypingText';
+import './fxPreview.css';
+
+export interface FxPreviewProps {
+  nodeType: string;
+  data: Record<string, unknown>;
+  width?: number;
+  assetUrl?: string;
+  reducedMotion?: boolean;
+}
+
+const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'screenEffect', 'dialogue', 'textStyle', 'playAudio'];
+export function hasFxPreview(nodeType: string): boolean {
+  const def = getDef(nodeType);
+  return supported.includes(nodeType) || (def?.category === 'Efeitos' && def.pure === true);
+}
+
+const project: Project = {
+  formatVersion: 1, meta: { projectId: '', title: '', resolution: { w: 1280, h: 720 }, revision: 0 },
+  graphs: [], variables: [], assets: [],
+  characters: [{
+    id: 'sample', name: '', color: '#bfd6de',
+    expressions: [{ id: 'neutral', name: '', assetId: 'mascote' }], defaultExpressionId: 'neutral',
+  }],
+};
+const still: Transition = { kind: 'none', duration: 0 };
+const phrase = '[wave]O mar[/wave] [shake]treme[/shake]…[pause=0.45] [neon=#6cfff2]A luz[/neon] [rainbow]dança[/rainbow] [glow]e[/glow] [bounce]salta[/bounce] [speed=2][size=1.3]no céu![/size][/speed]';
+const query = '(prefers-reduced-motion: reduce)';
+function subscribe(change: () => void) {
+  const media = window.matchMedia(query);
+  media.addEventListener('change', change);
+  return () => media.removeEventListener('change', change);
+}
+
+function AudioSample({ url, volume }: { url?: string; volume: number }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    const el = audio.current!;
+    return () => el.pause();
+  }, []);
+  useEffect(() => { audio.current!.volume = Math.max(0, Math.min(1, volume)); }, [volume]);
+  return <>
+    <audio ref={audio} preload="none" src={url || undefined} onEnded={() => setPlaying(false)} onPause={() => setPlaying(false)} />
+    <button type="button" disabled={!url} onClick={e => {
+      e.stopPropagation();
+      const el = audio.current!;
+      if (!el.paused) { el.pause(); return; }
+      setError(false);
+      el.currentTime = 0;
+      void el.play().then(() => setPlaying(true), () => setError(true));
+    }}>{playing ? '■ Parar' : url ? '▶ Ouvir' : 'Selecione um áudio'}</button>
+    {error && <span>Falha ao tocar áudio.</span>}
+  </>;
+}
+
+export function FxPreview({ nodeType, data, width = 240, assetUrl, reducedMotion }: FxPreviewProps) {
+  const system = useSyncExternalStore(subscribe, () => window.matchMedia(query).matches, () => true);
+  if (!hasFxPreview(nodeType)) return null;
+  const d = { ...getDef(nodeType)?.defaults(), ...data };
+  const reduced = !!reducedMotion || system;
+  const signature = JSON.stringify([nodeType, d, reduced]);
+  return <div className={nodeType === 'background' ? 'fxp-root fxp-background' : 'fxp-root'} style={{ width }}>
+    {nodeType === 'playAudio'
+      ? <AudioSample key={assetUrl} url={assetUrl} volume={Number(d.volume)} />
+      : <Sample key={signature} type={nodeType} d={d} reduced={reduced} />}
+  </div>;
+}
+
+const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Record<string, unknown>; reduced: boolean }) {
+  const [cycle, setCycle] = useState(0);
+  const playing = !reduced || cycle > 0;
+  const show = type === 'showCharacter';
+  const hide = type === 'hideCharacter';
+  const scene = type === 'scene';
+  const bg = type === 'background';
+  const text = type === 'textStyle' || type === 'dialogue';
+  const transition = (d.transition ?? still) as Transition;
+  const effects: EffectValue[] = [];
+  if (getDef(type)?.category === 'Efeitos') effects.push({
+    kind: d.kind as EffectValue['kind'], speed: Number(d.speed), intensity: Number(d.intensity), color: d.color as string,
+  });
+  if (show && d.quickFx !== 'none') effects.push({
+    kind: d.quickFx as EffectValue['kind'], speed: Number(d.quickSpeed), intensity: Number(d.quickIntensity),
+  });
+  const screen: ScreenEffect[] = [];
+  if (type === 'screenEffect' || (scene && d.enterFx !== 'none')) screen.push({
+    kind: (scene ? d.enterFx : d.kind) as ScreenEffect['kind'],
+    duration: Number(scene ? d.enterDuration : d.duration),
+    intensity: Number(scene ? d.enterIntensity : d.intensity),
+    color: String(scene ? d.enterColor : d.color),
+  });
+  const line = type === 'dialogue' ? String(d.text || phrase) : Number(d.size) > 2 ? 'Luz' : 'A noite chegou.';
+  const speed = Number(d.speed ?? 1);
+  const duration = text ? typingDuration(parseMarkup(line), 14, speed)
+    : screen[0]?.duration ?? (transition.kind === 'none' ? 0 : transition.duration);
+  const continuous = effects.length > 0 && !show;
+  const period = Math.max(2.2, duration + 1, ...effects.map(f => (f.kind === 'flash' ? 2 + .5 / f.speed : 2.4 / f.speed)));
+  useEffect(() => {
+    if (!playing || (continuous && !reduced)) return;
+    const timer = window.setTimeout(() => setCycle(reduced ? 0 : cycle + 1), period * 1000);
+    return () => window.clearTimeout(timer);
+  }, [playing, continuous, reduced, cycle, period]);
+
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (playing) return;
+    // Congela o efeito no ponto representativo, inclusive animacoes da Web Animations API.
+    for (const a of root.current!.getAnimations({ subtree: true })) {
+      a.pause();
+      const duration = Number(a.effect?.getTiming().duration ?? 0);
+      const flash = type === 'fxFlash' || screen[0]?.kind === 'flash' || screen[0]?.kind === 'fadeIn';
+      a.currentTime = duration * (flash ? .04 : .5);
+    }
+  });
+
+  function render(before: boolean) {
+    const character: StageCharacter = {
+      characterId: 'sample', expressionId: show || hide || continuous ? 'neutral' : null, source: { graphId: '', nodeId: '' },
+      x: 50, y: 100, flip: false, scale: 1, enter: show ? transition : still, effects: before ? [] : effects,
+    };
+    const old = { assetId: null, name: '', transition: still };
+    const frame: StageProps['frame'] = {
+      background: { ...old, transition: bg ? transition : still },
+      characters: (hide && !before) || (show && before) || text ? [] : [character],
+      blocker: null, music: null,
+      motion: playing ? {
+        background: bg ? old : undefined, entering: show ? ['sample'] : [],
+        exiting: hide && transition.kind !== 'none' && transition.duration > 0 ? [{ character, transition }] : [],
+      } : undefined,
+    };
+    return <div className={before ? 'fxp-before' : 'fxp-after'}>
+      <Stage key={cycle} project={project} frame={frame} animKey={cycle} effectsKey={cycle}
+        screenEffects={before ? [] : screen} cps={0} assetUrl={id => id === 'mascote' ? corpo : null}
+        overlay={text && <div className="fxp-text">
+          <TypingText text={line} cps={14} nodeSpeed={speed} style={type === 'textStyle' && !before ? d : null}
+            playKey={cycle} complete={!playing} />
+        </div>} />
+    </div>;
+  }
+  return <div ref={root} className={playing ? reduced ? 'fxp-once' : 'fxp-live' : 'fxp-static'}>
+    {!playing && render(true)}
+    {render(false)}
+    {!playing && <button type="button" aria-label="Reproduzir uma vez" onClick={e => {
+      e.stopPropagation();
+      setCycle(1);
+    }}>▶</button>}
+  </div>;
+}, () => true); // A chave inclui todos os parametros. Render externo nao reinicia o efeito.

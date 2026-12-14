@@ -1,0 +1,583 @@
+// Interpretador puro (D7 + R1.4/R1.6/R1.9). Nao toca armazenamento nem DOM.
+// advance() resolve o bloqueante atual com a entrada do host e executa ate o proximo bloqueante.
+
+import { pullInputs } from './data';
+import { bootRef, findNode, graphById, nextOf, variableById } from './graph';
+import type {
+  AdvanceInput,
+  AdvanceResult,
+  AudioChannel,
+  Blocker,
+  Clause,
+  Cond,
+  EffectValue,
+  Frame,
+  GameEvent,
+  GNode,
+  Graph,
+  GraphRef,
+  Project,
+  RunState,
+  ScreenEffect,
+  StageCharacter,
+  TextStyleValue,
+  Transition,
+  VarValue,
+} from './types';
+import { refKey } from './types';
+
+const SCREEN_FX: ScreenEffect['kind'][] = ['shake', 'flash', 'fade', 'blur', 'fadeIn', 'wipe'];
+const QUICK_FX: EffectValue['kind'][] = ['shake', 'pulse', 'float', 'glow', 'blur'];
+
+export const DEFAULT_MAX_STEPS = 5000;
+
+export interface AdvanceOptions {
+  /** limite de nodes executados neste advance (protecao contra loop sem bloqueante) */
+  maxSteps?: number;
+  /** para quando ESTE node for executado (usado pelo replay do preview) */
+  stopAt?: GraphRef;
+}
+
+export interface AdvanceOutcome extends AdvanceResult {
+  /** Nodes executados nesta chamada, inclusive o bloqueante final. */
+  path: GraphRef[];
+  /** true se parou por stopAt */
+  stopped: boolean;
+  /** estado imediatamente antes de executar stopAt (para animar so o alvo) */
+  beforeTarget: RunState | null;
+  /** quantos nodes foram executados */
+  steps: number;
+}
+
+// ---------------------------------------------------------------- estado
+
+export function defaultVars(project: Project): Record<string, VarValue> {
+  const vars: Record<string, VarValue> = {};
+  for (const v of project.variables) vars[v.id] = v.default;
+  return vars;
+}
+
+export function newRunState(project: Project, cursor: GraphRef | null = bootRef(project)): RunState {
+  return {
+    v: 1,
+    cursor,
+    blocker: null,
+    vars: defaultVars(project),
+    background: null,
+    characters: [],
+    music: null,
+    log: [],
+    memories: [],
+    seenInRun: [],
+    sceneName: null,
+    dialogueCount: 0,
+  };
+}
+
+// Eventos visuais de um unico advance. A associacao nao passa para clones nem saves.
+export interface StageMotion {
+  background?: Frame['background'];
+  entering: string[];
+  exiting: { character: StageCharacter; transition: Transition }[];
+}
+const motions = new WeakMap<RunState, StageMotion>();
+
+/** Frame desenhavel a partir do estado (restore nao reexecuta efeitos: R1.9). */
+export function frameOf(state: RunState): Frame & { motion?: StageMotion } {
+  const frame: Frame = {
+    background: state.background,
+    characters: state.characters,
+    blocker: state.blocker,
+    music: state.music,
+  };
+  // O quadro canonico continua identico apos restore (R1.9). Apenas o Stage
+  // consulta a animacao associada, fora da enumeracao e da serializacao.
+  return Object.defineProperty(frame, 'motion', { value: motions.get(state) });
+}
+
+const clone = <T>(v: T): T => structuredClone(v);
+
+// ---------------------------------------------------------------- condicoes (R1.4)
+
+function evalClause(project: Project, vars: Record<string, VarValue>, c: Clause): boolean {
+  const def = variableById(project, c.varId);
+  if (!def) return false;
+  const cur = vars[c.varId] ?? def.default;
+  switch (def.type) {
+    case 'bool': {
+      const want = c.value === true || c.value === 'true';
+      if (c.op === 'is') return cur === want;
+      if (c.op === 'isNot') return cur !== want;
+      return false;
+    }
+    case 'number': {
+      const a = Number(cur);
+      const b = Number(c.value);
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+      switch (c.op) {
+        case '==': return a === b;
+        case '!=': return a !== b;
+        case '<': return a < b;
+        case '<=': return a <= b;
+        case '>': return a > b;
+        case '>=': return a >= b;
+        default: return false;
+      }
+    }
+    case 'string': {
+      const a = String(cur);
+      const b = String(c.value);
+      if (c.op === '==') return a === b;
+      if (c.op === '!=') return a !== b;
+      if (c.op === 'contains') return a.includes(b);
+      return false;
+    }
+  }
+}
+
+export function evalCond(project: Project, vars: Record<string, VarValue>, cond: unknown): boolean {
+  if (!cond || typeof cond !== 'object') return true;
+  const c = cond as Partial<{ all: Clause[]; any: Clause[] }>;
+  if (Array.isArray(c.all)) return c.all.every((cl) => evalClause(project, vars, cl));
+  if (Array.isArray(c.any)) return c.any.length === 0 || c.any.some((cl) => evalClause(project, vars, cl));
+  return true;
+}
+
+// ---------------------------------------------------------------- helpers
+
+const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+
+function transitionOf(v: unknown): Transition {
+  const t = (v ?? {}) as Partial<Transition>;
+  const kind = t.kind === 'fade' || t.kind === 'dissolve' || t.kind === 'slide' ? t.kind : 'none';
+  return { kind, duration: Math.max(0, num(t.duration, 0.4)) };
+}
+
+/** Substitui {nomeDaVariavel} pelo valor atual. Chaves desconhecidas ficam como estao. */
+export function interpolate(project: Project, vars: Record<string, VarValue>, text: string): string {
+  return text.replace(/\{([A-Za-z_][\w]*)\}/g, (whole, name: string) => {
+    const def = project.variables.find((v) => v.name === name);
+    return def ? String(vars[def.id] ?? def.default) : whole;
+  });
+}
+
+type Items = { id: string; [k: string]: unknown }[];
+const itemsOf = (node: GNode, key: string): Items =>
+  Array.isArray(node.data[key]) ? (node.data[key] as Items).filter((i) => i && typeof i.id === 'string') : [];
+
+function visibleOptions(project: Project, state: RunState, node: GNode): { id: string; text: string }[] {
+  return itemsOf(node, 'options')
+    .filter((o) => evalCond(project, state.vars, o.cond))
+    .map((o) => ({ id: o.id, text: interpolate(project, state.vars, String(o.text ?? '')) }));
+}
+
+function coerce(type: 'bool' | 'number' | 'string', v: unknown): VarValue {
+  if (type === 'bool') return v === true || v === 'true';
+  if (type === 'number') {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : 0;
+  }
+  return String(v ?? '');
+}
+
+function errorBlocker(ref: GraphRef | null, message: string): Blocker {
+  return { kind: 'error', ref, message };
+}
+
+// ---------------------------------------------------------------- execucao de um node
+
+type StepResult = { next: GraphRef | null; block?: undefined } | { block: Blocker; next?: undefined };
+
+function execNode(project: Project, graph: Graph, node: GNode, state: RunState, events: GameEvent[], motion: StageMotion, resumed = false): StepResult {
+  const ref: GraphRef = { graphId: graph.id, nodeId: node.id };
+  const out = (handle = 'out') => nextOf(graph, node.id, handle);
+  const d = node.data;
+
+  switch (node.type) {
+    case 'start':
+    case 'gameBoot':
+      return { next: out() };
+
+    case 'scene': {
+      const name = String(d.name ?? '');
+      state.sceneName = name;
+      events.push({ type: 'sceneEnter', ref, name });
+      // atalhos no proprio node: fundo e transicao de entrada
+      const bg = strOrNull(d.bgAssetId);
+      if (bg) {
+        motion.background = state.background;
+        state.background = { assetId: bg, name, transition: { kind: 'none', duration: 0 } };
+      }
+      const enter = String(d.enterFx ?? 'none');
+      let hold = Math.max(0, num(d.startDelay, 0));
+      if (SCREEN_FX.includes(enter as ScreenEffect['kind'])) {
+        const effect: ScreenEffect = {
+          kind: enter as ScreenEffect['kind'],
+          intensity: Math.min(1, Math.max(0, num(d.enterIntensity, 1))),
+          duration: Math.max(0.05, num(d.enterDuration, 0.8)),
+        };
+        const color = strOrNull(d.enterColor);
+        if (color) effect.color = color;
+        events.push({ type: 'screenEffect', effect });
+        if (d.waitTransition === true) hold += effect.duration;
+      }
+      // a cena so comeca de fato depois da transicao/espera (caixa de dialogo some)
+      if (hold > 0) return { block: { kind: 'wait', ref, seconds: Math.round(hold * 100) / 100 } };
+      return { next: out() };
+    }
+
+    case 'jump': {
+      const target = d.target as GraphRef | null;
+      if (!target || !findNode(project, target)) return { block: errorBlocker(ref, 'Ir para cena: destino inexistente.') };
+      return { next: target };
+    }
+
+    case 'end': {
+      const name = String(d.name ?? '');
+      events.push({ type: 'endingReached', ref, name });
+      return { block: { kind: 'end', ref, endingName: name } };
+    }
+
+    case 'background': {
+      motion.background = state.background;
+      state.background = {
+        assetId: strOrNull(d.assetId),
+        name: String(d.name ?? ''),
+        transition: transitionOf(d.transition),
+      };
+      return { next: out() };
+    }
+
+    case 'showCharacter': {
+      const characterId = strOrNull(d.characterId);
+      const ch = project.characters.find((c) => c.id === characterId);
+      if (!ch) {
+        events.push({ type: 'error', ref, message: 'Mostrar personagem: personagem não definido.' });
+        return { next: out() };
+      }
+      const effects = pullInputs(graph, node, 'effects') as EffectValue[];
+      const quick = String(d.quickFx ?? 'none');
+      if (QUICK_FX.includes(quick as EffectValue['kind']))
+        effects.push({ kind: quick as EffectValue['kind'], intensity: Math.min(1, Math.max(0, num(d.quickIntensity, 0.5))), speed: Math.max(0.1, num(d.quickSpeed, 1)) });
+      const sc: StageCharacter = {
+        characterId: ch.id,
+        expressionId: strOrNull(d.expressionId) ?? ch.defaultExpressionId,
+        x: num(d.x, 50),
+        y: num(d.y, 100),
+        scale: num(d.scale, 1),
+        flip: d.flip === true,
+        effects,
+        enter: transitionOf(d.transition),
+        source: ref,
+      };
+      if (!motion.entering.includes(ch.id)) motion.entering.push(ch.id);
+      motion.exiting = motion.exiting.filter(e => e.character.characterId !== ch.id);
+      const i = state.characters.findIndex((c) => c.characterId === ch.id);
+      if (i >= 0) state.characters[i] = sc;
+      else state.characters.push(sc);
+      return { next: out() };
+    }
+
+    case 'hideCharacter': {
+      const characterId = strOrNull(d.characterId);
+      const character = state.characters.find(c => c.characterId === characterId);
+      const transition = transitionOf(d.transition);
+      if (character && transition.kind !== 'none' && transition.duration > 0) {
+        motion.exiting.push({ character, transition });
+      }
+      state.characters = state.characters.filter((c) => c.characterId !== characterId);
+      return { next: out() };
+    }
+
+    case 'expression': {
+      const characterId = strOrNull(d.characterId);
+      const sc = state.characters.find((c) => c.characterId === characterId);
+      if (!sc) {
+        events.push({ type: 'error', ref, message: 'Trocar expressão: personagem não está em cena.' });
+        return { next: out() };
+      }
+      sc.expressionId = strOrNull(d.expressionId);
+      // source continua sendo o showCharacter: posicao e efeitos moram la (drag/clique no preview editam esse node)
+      if (!motion.entering.includes(sc.characterId)) sc.enter = { kind: 'none', duration: 0 };
+      return { next: out() };
+    }
+
+    case 'screenEffect': {
+      const kind = SCREEN_FX.includes(d.kind as ScreenEffect['kind']) ? (d.kind as ScreenEffect['kind']) : 'shake';
+      const effect: ScreenEffect = {
+        kind,
+        intensity: Math.min(1, Math.max(0, num(d.intensity, 0.5))),
+        duration: Math.max(0, num(d.duration, 0.5)),
+      };
+      const color = strOrNull(d.color);
+      if (color) effect.color = color;
+      events.push({ type: 'screenEffect', effect });
+      return { next: out() };
+    }
+
+    case 'dialogue': {
+      const delay = Math.max(0, num(d.delayBefore, 0));
+      if (delay > 0 && !resumed) return { block: { kind: 'wait', ref, seconds: delay, resume: 'self' } };
+      const speaker = project.characters.find((c) => c.id === d.speakerId) ?? null;
+      const style = (pullInputs(graph, node, 'style')[0] as TextStyleValue | undefined) ?? null;
+      const text = interpolate(project, state.vars, String(d.text ?? ''));
+      const key = refKey(ref);
+      if (!state.seenInRun.includes(key)) state.seenInRun.push(key);
+      state.dialogueCount += 1;
+      state.log.push({ speakerName: speaker?.name ?? null, text, ref });
+      events.push({ type: 'dialogueShown', ref });
+      return {
+        block: {
+          kind: 'dialogue',
+          ref,
+          speakerId: speaker?.id ?? null,
+          speakerName: speaker?.name ?? null,
+          text,
+          style,
+          speed: Math.max(0.1, num(d.speed, 1)),
+        },
+      };
+    }
+
+    case 'choice': {
+      const options = visibleOptions(project, state, node);
+      if (options.length === 0) {
+        const fb = out('fallback');
+        if (fb) return { next: fb };
+        events.push({ type: 'error', ref, message: 'Escolha sem opções visíveis e sem saída "nenhuma visível".' });
+        return { block: errorBlocker(ref, 'Escolha sem opções visíveis.') };
+      }
+      return { block: { kind: 'choice', ref, options } };
+    }
+
+    case 'setVariable': {
+      const def = variableById(project, d.varId);
+      if (!def) {
+        events.push({ type: 'error', ref, message: 'Definir variável: variável inexistente.' });
+        return { next: out() };
+      }
+      const cur = state.vars[def.id] ?? def.default;
+      let value: VarValue = cur;
+      const op = String(d.op ?? 'set');
+      if (def.type === 'bool') value = op === 'toggle' ? !cur : coerce('bool', d.value);
+      else if (def.type === 'number') {
+        const v = Number(coerce('number', d.value));
+        value = op === 'add' ? Number(cur) + v : op === 'sub' ? Number(cur) - v : v;
+      } else value = coerce('string', d.value);
+      state.vars[def.id] = value;
+      events.push({ type: 'variableChanged', varId: def.id, value });
+      return { next: out() };
+    }
+
+    case 'remember': {
+      const def = variableById(project, d.varId);
+      if (!def) {
+        events.push({ type: 'error', ref, message: 'Lembrar: memória inexistente.' });
+        return { next: out() };
+      }
+      const text = interpolate(project, state.vars, String(d.text ?? ''));
+      state.vars[def.id] = true;
+      if (!state.memories.some((m) => m.varId === def.id)) state.memories.push({ varId: def.id, text, ref });
+      events.push({ type: 'memoryAdded', varId: def.id, text, ref });
+      return { next: out() };
+    }
+
+    case 'forget': {
+      const def = variableById(project, d.varId);
+      if (def) {
+        state.vars[def.id] = false;
+        state.memories = state.memories.filter((m) => m.varId !== def.id);
+        events.push({ type: 'memoryRemoved', varId: def.id, ref });
+      }
+      return { next: out() };
+    }
+
+    case 'condition':
+      return { next: out(evalCond(project, state.vars, d.cond) ? 'true' : 'false') };
+
+    case 'switch': {
+      const def = variableById(project, d.varId);
+      if (!def) return { next: out('default') };
+      const cur = state.vars[def.id] ?? def.default;
+      const hit = itemsOf(node, 'cases').find((c) => coerce(def.type, c.value) === cur);
+      return { next: out(hit ? `out:${hit.id}` : 'default') };
+    }
+
+    case 'wait':
+      return { block: { kind: 'wait', ref, seconds: Math.max(0, num(d.seconds, 1)) } };
+
+    case 'playAudio': {
+      const channel = (['music', 'sfx', 'voice'].includes(String(d.channel)) ? d.channel : 'music') as AudioChannel;
+      const assetId = strOrNull(d.assetId);
+      const volume = Math.min(1, Math.max(0, num(d.volume, 1)));
+      const loop = d.loop === true;
+      if (assetId) {
+        if (channel === 'music') state.music = { assetId, volume, loop };
+        events.push({ type: 'audio', action: 'play', channel, assetId, volume, loop });
+      }
+      return { next: out() };
+    }
+
+    case 'stopAudio': {
+      const channel = (['music', 'sfx', 'voice'].includes(String(d.channel)) ? d.channel : 'music') as AudioChannel;
+      if (channel === 'music') state.music = null;
+      events.push({ type: 'audio', action: 'stop', channel });
+      return { next: out() };
+    }
+
+    // ------------------------------------------------ sistema
+    case 'mainMenu':
+      return {
+        block: {
+          kind: 'screen',
+          ref,
+          screen: 'mainMenu',
+          results: itemsOf(node, 'buttons').map((b) => ({ id: b.id, label: String(b.label ?? '') })),
+          data: { title: String(d.title ?? ''), backgroundAssetId: strOrNull(d.backgroundAssetId) },
+        },
+      };
+
+    case 'newGame': {
+      const target = d.target as GraphRef | null;
+      if (!target || findNode(project, target)?.node.type !== 'start')
+        return { block: errorBlocker(ref, 'Novo jogo: história (Início) não definida.') };
+      const fresh = newRunState(project, null);
+      Object.assign(state, fresh);
+      events.push({ type: 'newGame', ref: target });
+      return { next: target };
+    }
+
+    case 'continueGame':
+      return { block: { kind: 'screen', ref, screen: 'continue', results: [{ id: 'none', label: 'Sem save' }], data: {} } };
+    case 'loadScreen':
+      return { block: { kind: 'screen', ref, screen: 'load', results: [{ id: 'back', label: 'Voltar' }], data: {} } };
+    case 'saveScreen':
+      return { block: { kind: 'screen', ref, screen: 'save', results: [{ id: 'back', label: 'Voltar' }], data: {} } };
+    case 'settingsScreen':
+      return {
+        block: {
+          kind: 'screen',
+          ref,
+          screen: 'settings',
+          results: [{ id: 'back', label: 'Voltar' }],
+          data: { showTextSpeed: d.showTextSpeed !== false, showAutoDelay: d.showAutoDelay !== false, showVolumes: d.showVolumes !== false },
+        },
+      };
+    case 'quitGame':
+      return { block: { kind: 'screen', ref, screen: 'quit', results: [], data: {} } };
+
+    default:
+      return { block: errorBlocker(ref, `Node "${node.type}" não pode ser executado no fluxo.`) };
+  }
+}
+
+// ---------------------------------------------------------------- resolucao do bloqueante
+
+function resolveBlocker(project: Project, state: RunState, input: AdvanceInput, events: GameEvent[]): GraphRef | null | Blocker {
+  const b = state.blocker;
+  if (!b) return state.cursor;
+  const ref = b.ref;
+  if (!ref) return null;
+  const graph = graphById(project, ref.graphId);
+  if (!graph) return errorBlocker(ref, 'Grafo do bloqueante não existe mais.');
+
+  switch (b.kind) {
+    case 'dialogue':
+      return nextOf(graph, ref.nodeId, 'out');
+    case 'wait':
+      return b.resume === 'self' ? { ...ref } : nextOf(graph, ref.nodeId, 'out');
+    case 'choice': {
+      if (input.kind !== 'choose') return b; // continua esperando
+      const node = graph.nodes.find((n) => n.id === ref.nodeId);
+      if (!node) return errorBlocker(ref, 'Escolha não existe mais.');
+      const visible = visibleOptions(project, state, node);
+      if (!visible.some((o) => o.id === input.optionId)) return b;
+      events.push({ type: 'choiceMade', ref, optionId: input.optionId });
+      return nextOf(graph, ref.nodeId, `out:${input.optionId}`);
+    }
+    case 'end':
+      return bootRef(project);
+    case 'screen': {
+      if (input.kind !== 'screen') return b;
+      if (!b.results.some((r) => r.id === input.result)) return b;
+      const handle = b.screen === 'mainMenu' ? `out:${input.result}` : input.result;
+      return nextOf(graph, ref.nodeId, handle);
+    }
+    case 'error':
+      return b;
+  }
+}
+
+const isBlocker = (v: unknown): v is Blocker => !!v && typeof v === 'object' && 'kind' in v;
+
+// ---------------------------------------------------------------- advance
+
+export function advance(project: Project, prev: RunState, input: AdvanceInput, opts: AdvanceOptions = {}): AdvanceOutcome {
+  const state = clone(prev);
+  const motion: StageMotion = { entering: [], exiting: [] };
+  motions.set(state, motion);
+  const events: GameEvent[] = [];
+  const path: GraphRef[] = [];
+  const maxSteps = opts.maxSteps ?? DEFAULT_MAX_STEPS;
+  let beforeTarget: RunState | null = null;
+
+  const resolved = resolveBlocker(project, state, input, events);
+  if (isBlocker(resolved)) {
+    // bloqueante continua (entrada invalida) ou erro
+    state.blocker = resolved;
+    return { state, events, path, stopped: false, beforeTarget, steps: 0 };
+  }
+  // atraso antes da fala terminou: o mesmo node roda de novo, agora sem esperar
+  const resumeSelf = prev.blocker?.kind === 'wait' && prev.blocker.resume === 'self' && resolved ? refKey(resolved) === refKey(prev.blocker.ref) : false;
+  state.blocker = null;
+  let cursor: GraphRef | null = resolved;
+  let steps = 0;
+
+  while (cursor) {
+    if (steps >= maxSteps) {
+      const msg = `Mais de ${maxSteps} nodes sem pausa: provável loop sem fala/escolha.`;
+      events.push({ type: 'error', ref: cursor, message: msg });
+      state.blocker = errorBlocker(cursor, msg);
+      state.cursor = cursor;
+      return { state, events, path, stopped: false, beforeTarget, steps };
+    }
+    const found = findNode(project, cursor);
+    if (!found) {
+      state.blocker = errorBlocker(cursor, 'Node de destino não existe.');
+      state.cursor = cursor;
+      return { state, events, path, stopped: false, beforeTarget, steps };
+    }
+    const isTarget = !!opts.stopAt && opts.stopAt.graphId === cursor.graphId && opts.stopAt.nodeId === cursor.nodeId;
+    if (isTarget) beforeTarget = clone({ ...state, cursor });
+
+    path.push(cursor);
+    steps += 1;
+    const r = execNode(project, found.graph, found.node, state, events, motion, resumeSelf && steps === 1);
+    if (r.block) {
+      state.blocker = r.block;
+      state.cursor = r.block.ref;
+      return { state, events, path, stopped: isTarget, beforeTarget, steps };
+    }
+    cursor = r.next;
+    if (isTarget) {
+      state.cursor = cursor;
+      return { state, events, path, stopped: true, beforeTarget, steps };
+    }
+    if (!cursor) {
+      const msg = `O fluxo termina em "${found.node.type}" sem um node Fim.`;
+      state.blocker = errorBlocker({ graphId: found.graph.id, nodeId: found.node.id }, msg);
+      state.cursor = null;
+      return { state, events, path, stopped: false, beforeTarget, steps };
+    }
+  }
+  state.cursor = null;
+  return { state, events, path, stopped: false, beforeTarget, steps };
+}
+
+/** Inicia o jogo pelo gameBoot (modo jogador). */
+export function startGame(project: Project): AdvanceOutcome {
+  return advance(project, newRunState(project), { kind: 'continue' });
+}
+
+export type { Cond };

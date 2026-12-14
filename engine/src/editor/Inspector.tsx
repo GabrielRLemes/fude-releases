@@ -1,0 +1,636 @@
+import { useCallback, useRef, useState } from 'react';
+import { FX_TYPES, getDef, type FieldDef } from '../core/catalog';
+import { findNode, incoming, refTargets, variableById } from '../core/graph';
+import { newId } from '../core/ids';
+import { wrapSelection } from '../core/text/markup';
+import type { Clause, Cond, GraphRef, Project, ValidationIssue, VarType } from '../core/types';
+import { OPS_BY_TYPE } from '../core/types';
+import { TypingText } from '../preview/TypingText';
+import { FudeEmpty } from './fude';
+import { FxPreview, hasFxPreview } from './fxPreview';
+import { fold, helpOf } from './nodeHelp';
+import { usePrefs } from './prefs';
+import { useEditor } from './store';
+
+type Data = Record<string, unknown>;
+
+// ------------------------------------------------------------------ editores basicos
+
+function NumberInput({ value, onChange, f }: { value: unknown; onChange: (v: number) => void; f: FieldDef }) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      value={text ?? String(value ?? 0)}
+      min={f.min}
+      max={f.max}
+      step={f.step ?? 1}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        if (text === null) return;
+        const n = Number(text);
+        if (Number.isFinite(n)) onChange(Math.min(f.max ?? Infinity, Math.max(f.min ?? -Infinity, n)));
+        setText(null);
+      }}
+      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+    />
+  );
+}
+
+function VarValueInput({ type, value, onChange }: { type: VarType | undefined; value: unknown; onChange: (v: unknown) => void }) {
+  if (type === 'bool')
+    return (
+      <select value={String(value === true || value === 'true')} onChange={(e) => onChange(e.target.value === 'true')}>
+        <option value="true">verdadeiro</option>
+        <option value="false">falso</option>
+      </select>
+    );
+  if (type === 'number') return <input type="number" value={Number(value ?? 0)} onChange={(e) => onChange(Number(e.target.value))} />;
+  return <input type="text" value={String(value ?? '')} onChange={(e) => onChange(e.target.value)} />;
+}
+
+function VariableSelect({ project, value, onChange, memoryOnly }: { project: Project; value: unknown; onChange: (v: string | null) => void; memoryOnly?: boolean }) {
+  return (
+    <select value={String(value ?? '')} onChange={(e) => onChange(e.target.value || null)}>
+      <option value="">— escolher —</option>
+      {project.variables
+        .filter((v) => !memoryOnly || v.isMemory)
+        .map((v) => (
+          <option key={v.id} value={v.id}>
+            {v.isMemory ? '🧠 ' : ''}
+            {v.name} ({v.type})
+          </option>
+        ))}
+    </select>
+  );
+}
+
+function CondEditor({ project, value, onChange }: { project: Project; value: unknown; onChange: (c: Cond | null) => void }) {
+  const cond = (value ?? null) as Cond | null;
+  const mode: 'all' | 'any' = cond && 'any' in cond ? 'any' : 'all';
+  const clauses: Clause[] = cond ? ('any' in cond ? cond.any : cond.all) : [];
+  const emit = (m: 'all' | 'any', cl: Clause[]) => onChange(cl.length === 0 && value === null ? null : m === 'all' ? { all: cl } : { any: cl });
+  return (
+    <div className="cond">
+      <select value={mode} onChange={(e) => emit(e.target.value as 'all' | 'any', clauses)}>
+        <option value="all">todas verdadeiras (E)</option>
+        <option value="any">alguma verdadeira (OU)</option>
+      </select>
+      {clauses.map((c, i) => {
+        const v = variableById(project, c.varId);
+        const ops = v ? OPS_BY_TYPE[v.type] : [];
+        const set = (patch: Partial<Clause>) => emit(mode, clauses.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+        return (
+          <div key={i} className="clause">
+            <VariableSelect
+              project={project}
+              value={c.varId}
+              onChange={(id) => {
+                const nv = variableById(project, id);
+                set({ varId: id ?? '', op: nv ? OPS_BY_TYPE[nv.type][0]! : c.op, value: nv?.default ?? c.value });
+              }}
+            />
+            <select value={c.op} onChange={(e) => set({ op: e.target.value as Clause['op'] })}>
+              {ops.map((o) => (
+                <option key={o} value={o}>
+                  {o === 'is' ? 'é' : o === 'isNot' ? 'não é' : o === 'contains' ? 'contém' : o}
+                </option>
+              ))}
+            </select>
+            <VarValueInput type={v?.type} value={c.value} onChange={(val) => set({ value: val as Clause['value'] })} />
+            <button className="icon" onClick={() => emit(mode, clauses.filter((_, j) => j !== i))}>
+              ✕
+            </button>
+          </div>
+        );
+      })}
+      <button
+        onClick={() => {
+          const v = project.variables[0];
+          emit(mode, [...clauses, { varId: v?.id ?? '', op: v ? OPS_BY_TYPE[v.type][0]! : 'is', value: v?.default ?? true }]);
+        }}
+        disabled={project.variables.length === 0}
+      >
+        + condição
+      </button>
+      {cond && (
+        <button className="link" onClick={() => onChange(null)}>
+          remover condição
+        </button>
+      )}
+    </div>
+  );
+}
+
+const RICH_BUTTONS: { tag: string; label: string; value?: string; title: string }[] = [
+  { tag: 'b', label: 'B', title: 'Negrito' },
+  { tag: 'i', label: 'I', title: 'Itálico' },
+  { tag: 'u', label: 'U', title: 'Sublinhado' },
+  { tag: 's', label: 'S', title: 'Riscado' },
+  { tag: 'wave', label: '〰', title: 'Onda' },
+  { tag: 'shake', label: '≋', title: 'Tremer' },
+  { tag: 'bounce', label: '⤒', title: 'Pular' },
+  { tag: 'rainbow', label: '🌈', title: 'Arco-íris' },
+  { tag: 'glow', label: '✦', title: 'Brilho' },
+  { tag: 'size', label: 'A+', value: '1.5', title: 'Maior' },
+  { tag: 'size', label: 'a-', value: '0.75', title: 'Menor' },
+  { tag: 'speed', label: '⏩', value: '2', title: 'Digitar mais rápido' },
+  { tag: 'speed', label: '⏪', value: '0.4', title: 'Digitar mais devagar' },
+  { tag: 'pause', label: '⏸', value: '0.5', title: 'Pausa de 0,5s' },
+];
+
+// ---- parametros de efeito de texto editaveis com o cursor dentro da tag
+type ParamDef = { label: string; min: number; max: number; step: number; def: number };
+const FX_PARAMS: Record<string, ParamDef[]> = {
+  wave: [
+    { label: 'Altura', min: 0, max: 40, step: 1, def: 8 },
+    { label: 'Velocidade', min: 0.1, max: 5, step: 0.1, def: 1 },
+  ],
+  bounce: [
+    { label: 'Altura', min: 0, max: 40, step: 1, def: 10 },
+    { label: 'Velocidade', min: 0.1, max: 5, step: 0.1, def: 1 },
+  ],
+  shake: [{ label: 'Intensidade', min: 0, max: 10, step: 0.5, def: 1.5 }],
+  rainbow: [{ label: 'Velocidade', min: 0.1, max: 5, step: 0.1, def: 1 }],
+  glow: [{ label: 'Intensidade', min: 0, max: 3, step: 0.1, def: 1 }],
+  neon: [{ label: 'Intensidade', min: 0, max: 3, step: 0.1, def: 1 }],
+};
+interface TagAt {
+  name: string;
+  start: number; // indice do '['
+  end: number; // indice depois do ']'
+  value: string | undefined;
+}
+/** tag de efeito mais interna que contem o cursor (entre a abertura e o fechamento) */
+function fxTagAt(text: string, pos: number): TagAt | null {
+  const re = /\[(wave|bounce|shake|rainbow|glow|neon)(?:=([^\]]*))?\]/g;
+  let best: TagAt | null = null;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const name = m[1]!;
+    const start = m.index;
+    const end = start + m[0].length;
+    const closeIdx = text.indexOf(`[/${name}]`, end);
+    const until = closeIdx === -1 ? text.length : closeIdx + name.length + 3;
+    if (pos >= start && pos <= until) best = { name, start, end, value: m[2] };
+  }
+  return best;
+}
+
+function FxParamPanel({ text, tag, onChange }: { text: string; tag: TagAt; onChange: (t: string, delta: number) => void }) {
+  const defs = FX_PARAMS[tag.name]!;
+  const parts = (tag.value ?? '').split(',');
+  const isNeon = tag.name === 'neon';
+  const color = isNeon ? parts[0] || '#00ffff' : '';
+  const nums = isNeon ? parts.slice(1) : parts;
+  const vals = defs.map((d, k) => {
+    const n = Number(nums[k]);
+    return nums[k] !== undefined && nums[k] !== '' && Number.isFinite(n) ? n : d.def;
+  });
+  const write = (newVals: number[], newColor = color) => {
+    const v = (isNeon ? [newColor, ...newVals] : newVals).join(',');
+    const open = `[${tag.name}=${v}]`;
+    onChange(text.slice(0, tag.start) + open + text.slice(tag.end), open.length - (tag.end - tag.start));
+  };
+  return (
+    <div className="fx-params">
+      <strong>[{tag.name}]</strong>
+      {isNeon && <input type="color" value={/^#[0-9a-f]{6}$/i.test(color) ? color : '#00ffff'} onChange={(e) => write(vals, e.target.value)} />}
+      {defs.map((d, k) => (
+        <label key={d.label}>
+          {d.label} {vals[k]}
+          <input
+            type="range"
+            min={d.min}
+            max={d.max}
+            step={d.step}
+            value={vals[k]}
+            onChange={(e) => write(vals.map((x, j) => (j === k ? Number(e.target.value) : x)))}
+          />
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function RichTextEditor({ project, value, onChange }: { project: Project; value: unknown; onChange: (v: string) => void }) {
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const [color, setColor] = useState('#ffcc00');
+  const [neon, setNeon] = useState('#ff66cc');
+  const [k, setK] = useState(0);
+  const [cursor, setCursor] = useState(-1);
+  const text = String(value ?? '');
+  const tagAt = cursor >= 0 ? fxTagAt(text, cursor) : null;
+  const apply = (tag: string, v?: string) => {
+    const el = ta.current;
+    if (!el) return;
+    const r = wrapSelection(text, el.selectionStart, el.selectionEnd, tag, v);
+    onChange(r.text);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(r.cursor, r.cursor);
+    });
+  };
+  const insert = (s: string) => {
+    const el = ta.current;
+    if (!el) return;
+    const a = el.selectionStart;
+    onChange(text.slice(0, a) + s + text.slice(el.selectionEnd));
+  };
+  return (
+    <div className="rich">
+      <div className="rich-bar">
+        {RICH_BUTTONS.map((b, i) => (
+          <button key={i} title={b.title} onMouseDown={(e) => e.preventDefault()} onClick={() => apply(b.tag, b.value)}>
+            {b.label}
+          </button>
+        ))}
+        <span className="rich-color">
+          <input type="color" value={color} onChange={(e) => setColor(e.target.value)} title="Cor do texto" />
+          <button onMouseDown={(e) => e.preventDefault()} onClick={() => apply('color', color)}>
+            Cor
+          </button>
+        </span>
+        <span className="rich-color">
+          <input type="color" value={neon} onChange={(e) => setNeon(e.target.value)} title="Cor do neon" />
+          <button onMouseDown={(e) => e.preventDefault()} onClick={() => apply('neon', neon)}>
+            Neon
+          </button>
+        </span>
+        {project.variables.length > 0 && (
+          <select value="" onChange={(e) => e.target.value && insert(`{${e.target.value}}`)} title="Inserir variável">
+            <option value="">{'{var}'}</option>
+            {project.variables.map((v) => (
+              <option key={v.id} value={v.name}>
+                {v.name}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <textarea
+        ref={ta}
+        rows={4}
+        value={text}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setCursor(e.target.selectionStart);
+        }}
+        onSelect={(e) => setCursor(e.currentTarget.selectionStart)}
+      />
+      {tagAt && (
+        <FxParamPanel
+          text={text}
+          tag={tagAt}
+          onChange={(t, delta) => {
+            onChange(t);
+            // a tag mudou de tamanho: mantem o cursor no mesmo efeito
+            setCursor((c) => (c > tagAt.start ? c + delta : c));
+          }}
+        />
+      )}
+      <div className="rich-preview" onClick={() => setK((x) => x + 1)} title="Clique para digitar de novo">
+        <TypingText text={text} cps={45} nodeSpeed={1} style={null} playKey={k} complete={false} />
+      </div>
+      <small className="hint">Selecione um trecho e clique num botão. Cursor dentro de um efeito mostra os ajustes dele. Tags: [b] [color=#hex] [neon=#hex,intens.] [wave=altura,veloc.] [shake=intens.] [bounce=altura,veloc.] [rainbow=veloc.] [glow=intens.] [size=1.5] [speed=2] [pause=0.5]</small>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ campo generico
+
+function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch: Data) => void; project: Project }) {
+  const v = data[f.key];
+  const put = (val: unknown) => set({ [f.key]: val });
+  switch (f.type) {
+    case 'text':
+      return <input type="text" value={String(v ?? '')} onChange={(e) => put(e.target.value)} />;
+    case 'richtext':
+      return <RichTextEditor project={project} value={v} onChange={put} />;
+    case 'number':
+      return <NumberInput value={v} onChange={put} f={f} />;
+    case 'bool':
+      return <input type="checkbox" checked={v === true} onChange={(e) => put(e.target.checked)} />;
+    case 'select':
+      return (
+        <select value={String(v ?? '')} onChange={(e) => put(e.target.value)}>
+          {f.options?.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      );
+    case 'color':
+      return (
+        <span className="color-field">
+          <input type="color" value={/^#[0-9a-f]{6}$/i.test(String(v)) ? String(v) : '#ffffff'} onChange={(e) => put(e.target.value)} />
+          {v ? (
+            <button className="link" onClick={() => put('')}>
+              limpar
+            </button>
+          ) : null}
+        </span>
+      );
+    case 'asset':
+      return (
+        <select value={String(v ?? '')} onChange={(e) => put(e.target.value || null)}>
+          <option value="">— nenhum (placeholder) —</option>
+          {project.assets
+            .filter((a) => !f.assetKind || a.kind === f.assetKind)
+            .map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+        </select>
+      );
+    case 'character':
+      return (
+        <select
+          value={String(v ?? '')}
+          onChange={(e) => {
+            const ch = project.characters.find((c) => c.id === e.target.value);
+            const patch: Data = { [f.key]: e.target.value || null };
+            if ('expressionId' in data) patch.expressionId = ch?.defaultExpressionId ?? null;
+            set(patch);
+          }}
+        >
+          <option value="">{f.key === 'speakerId' ? 'Narrador' : '— escolher —'}</option>
+          {project.characters.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      );
+    case 'expression': {
+      const ch = project.characters.find((c) => c.id === data[f.dependsOn ?? 'characterId']);
+      return (
+        <select value={String(v ?? '')} onChange={(e) => put(e.target.value || null)} disabled={!ch}>
+          <option value="">— padrão —</option>
+          {ch?.expressions.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.name}
+            </option>
+          ))}
+        </select>
+      );
+    }
+    case 'variable':
+      return (
+        <VariableSelect
+          project={project}
+          value={v}
+          memoryOnly={f.memoryOnly}
+          onChange={(id) => {
+            const def = variableById(project, id);
+            const patch: Data = { [f.key]: id };
+            if ('value' in data && def) patch.value = def.default;
+            if ('op' in data && def) patch.op = 'set';
+            set(patch);
+          }}
+        />
+      );
+    case 'varValue': {
+      const def = variableById(project, data[f.dependsOn ?? 'varId']);
+      return <VarValueInput type={def?.type} value={v} onChange={put} />;
+    }
+    case 'cond':
+      return <CondEditor project={project} value={v} onChange={put} />;
+    case 'graphRef': {
+      const opts = refTargets(project, f.refType ?? 'scene');
+      const cur = v as GraphRef | null;
+      return (
+        <select
+          value={cur ? `${cur.graphId}|${cur.nodeId}` : ''}
+          onChange={(e) => {
+            const [graphId, nodeId] = e.target.value.split('|');
+            put(graphId && nodeId ? { graphId, nodeId } : null);
+          }}
+        >
+          <option value="">— escolher —</option>
+          {opts.map((o) => (
+            <option key={`${o.ref.graphId}|${o.ref.nodeId}`} value={`${o.ref.graphId}|${o.ref.nodeId}`}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      );
+    }
+    case 'transition': {
+      const t = (v ?? { kind: 'none', duration: 0.4 }) as { kind: string; duration: number };
+      return (
+        <span className="transition">
+          <select value={t.kind} onChange={(e) => put({ ...t, kind: e.target.value })}>
+            <option value="none">nenhuma</option>
+            <option value="fade">fade</option>
+            <option value="dissolve">dissolver</option>
+            <option value="slide">deslizar</option>
+          </select>
+          <NumberInput value={t.duration} f={{ ...f, min: 0, max: 10, step: 0.1 }} onChange={(d) => put({ ...t, duration: d })} />s
+        </span>
+      );
+    }
+    case 'items': {
+      const list = (Array.isArray(v) ? v : []) as Data[];
+      const setList = (next: Data[]) => put(next);
+      return (
+        <div className="items">
+          {list.map((item, i) => (
+            <div key={String(item.id)} className="item">
+              <div className="item-head">
+                {f.itemLabel} {i + 1}
+                <span className="item-actions">
+                  <button className="icon" disabled={i === 0} onClick={() => setList(list.map((x, j) => (j === i - 1 ? list[i]! : j === i ? list[i - 1]! : x)))}>
+                    ↑
+                  </button>
+                  <button
+                    className="icon"
+                    disabled={i === list.length - 1}
+                    onClick={() => setList(list.map((x, j) => (j === i + 1 ? list[i]! : j === i ? list[i + 1]! : x)))}
+                  >
+                    ↓
+                  </button>
+                  <button className="icon" onClick={() => setList(list.filter((_, j) => j !== i))}>
+                    ✕
+                  </button>
+                </span>
+              </div>
+              {f.itemFields?.map((sf) => (
+                <label key={sf.key} className="field">
+                  <span>{sf.label}</span>
+                  <Field
+                    f={sf}
+                    data={{ ...item, ...(sf.dependsOn ? { [sf.dependsOn]: data[sf.dependsOn] } : {}) }}
+                    project={project}
+                    set={(patch) => setList(list.map((x, j) => (j === i ? { ...x, ...patch } : x)))}
+                  />
+                </label>
+              ))}
+            </div>
+          ))}
+          <button
+            onClick={() => {
+              const blank: Data = { id: newId(f.key.slice(0, 3)) };
+              for (const sf of f.itemFields ?? []) blank[sf.key] = sf.type === 'cond' ? null : sf.type === 'text' ? `${f.itemLabel} ${list.length + 1}` : '';
+              setList([...list, blank]);
+            }}
+          >
+            + {f.itemLabel}
+          </button>
+        </div>
+      );
+    }
+  }
+}
+
+// ------------------------------------------------------------------ efeitos empilhados (showCharacter)
+
+function EffectsList({ graphId, nodeId }: { graphId: string; nodeId: string }) {
+  const project = useEditor((s) => s.project)!;
+  const { addNode, connect, select, setEdgeOrder, deleteEdges } = useEditor.getState();
+  const graph = project.graphs.find((g) => g.id === graphId)!;
+  const node = graph.nodes.find((n) => n.id === nodeId)!;
+  const edges = incoming(graph, nodeId, 'effects');
+  const [pick, setPick] = useState(FX_TYPES[0] ?? 'fxShake');
+  const move = (i: number, dir: -1 | 1) => {
+    const ids = edges.map((e) => e.id);
+    const j = i + dir;
+    [ids[i], ids[j]] = [ids[j]!, ids[i]!];
+    setEdgeOrder(graphId, ids);
+  };
+  return (
+    <div className="effects-list">
+      <div className="section-title">Efeitos (em ordem)</div>
+      {edges.length === 0 && <small className="hint">Nenhum efeito ligado.</small>}
+      {edges.map((e, i) => {
+        const src = graph.nodes.find((n) => n.id === e.source);
+        return (
+          <div key={e.id} className="effect-row">
+            <button className="link" onClick={() => select({ graphId, nodeId: e.source }, true)}>
+              {i + 1}. {getDef(src?.type ?? '')?.label ?? '?'}
+            </button>
+            <span>
+              <button className="icon" disabled={i === 0} onClick={() => move(i, -1)}>
+                ↑
+              </button>
+              <button className="icon" disabled={i === edges.length - 1} onClick={() => move(i, 1)}>
+                ↓
+              </button>
+              <button className="icon" title="Desligar" onClick={() => deleteEdges(graphId, [e.id])}>
+                ✕
+              </button>
+            </span>
+          </div>
+        );
+      })}
+      <div className="effect-add">
+        <select value={pick} onChange={(e) => setPick(e.target.value)}>
+          {FX_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {getDef(t)?.label}
+            </option>
+          ))}
+        </select>
+        <button
+          onClick={() => {
+            const id = addNode(pick, { x: node.position.x - 260, y: node.position.y + 140 + edges.length * 90 });
+            if (id) connect(graphId, { source: id, sourceHandle: 'value', target: nodeId, targetHandle: 'effects' });
+            select({ graphId, nodeId });
+          }}
+        >
+          + efeito
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ inspetor
+
+export function Inspector({ issues }: { issues: ValidationIssue[] }) {
+  const project = useEditor((s) => s.project);
+  const selected = useEditor((s) => s.selected);
+  const updateNodeData = useEditor((s) => s.updateNodeData);
+  const deleteNodes = useEditor((s) => s.deleteNodes);
+  if (!project || !selected)
+    return (
+      <FudeEmpty kind="vazio-inspetor">
+        <b>Nada selecionado</b>
+        <span>Selecione um node no grafo para editar aqui.</span>
+      </FudeEmpty>
+    );
+  const found = findNode(project, selected);
+  if (!found) return <div className="inspector empty">Node não encontrado.</div>;
+  const def = getDef(found.node.type);
+  if (!def) return <div className="inspector empty">Tipo desconhecido: {found.node.type}</div>;
+  const set = (patch: Data) => updateNodeData(selected, patch);
+  const mine = issues.filter((i) => i.ref?.graphId === selected.graphId && i.ref.nodeId === selected.nodeId);
+
+  return (
+    <div className="inspector">
+      <div className={`insp-head cat-${fold(def.category).replace(/[^a-z]/g, '')}`}>
+        <h3>{def.label}</h3>
+        <button className="danger" onClick={() => deleteNodes(selected.graphId, [selected.nodeId])}>
+          Apagar
+        </button>
+      </div>
+      <InspectorHelp type={def.type} data={found.node.data} project={project} />
+      {mine.map((i, k) => (
+        <div key={k} className={`issue ${i.severity}`}>
+          {i.severity === 'error' ? '⛔' : '⚠'} {i.message}
+        </div>
+      ))}
+      {def.fields.length === 0 && <small className="hint">Este node não tem campos.</small>}
+      {def.fields.map((f) => (
+        <label key={f.key} className={`field ${f.type === 'richtext' || f.type === 'items' || f.type === 'cond' ? 'field-block' : ''}`}>
+          <span>{f.label}</span>
+          <Field f={f} data={found.node.data} set={set} project={project} />
+        </label>
+      ))}
+      {found.node.type === 'showCharacter' && <EffectsList graphId={selected.graphId} nodeId={selected.nodeId} />}
+      <small className="node-id">id: {found.node.id}</small>
+    </div>
+  );
+}
+
+/** topo do inspetor: o que o node faz, exemplo ao vivo (com os valores do node) e dicas recolhidas */
+function InspectorHelp({ type, data, project }: { type: string; data: Data; project: Project }) {
+  const reducedMotion = usePrefs((s) => s.reducedMotion);
+  const store = useEditor((s) => s.store);
+  const projectName = useEditor((s) => s.projectName);
+  const [w, setW] = useState(0);
+  const ro = useRef<ResizeObserver | null>(null);
+  const measure = useCallback((el: HTMLDivElement | null) => {
+    ro.current?.disconnect();
+    if (!el) return;
+    ro.current = new ResizeObserver(([e]) => setW(Math.floor(e!.contentRect.width)));
+    ro.current.observe(el);
+  }, []);
+  const h = helpOf(type);
+  const preview = hasFxPreview(type);
+  if (!h && !preview) return null;
+  const audio = type === 'playAudio' && projectName ? project.assets.find((a) => a.id === data.assetId) : undefined;
+  const assetUrl = audio && projectName ? (store.assetUrl(projectName, audio) ?? undefined) : undefined;
+  return (
+    <div className="insp-help" ref={measure}>
+      {preview && w > 0 && <FxPreview nodeType={type} data={data} width={Math.min(w - 18, 420)} assetUrl={assetUrl} reducedMotion={reducedMotion} />}
+      {h && (
+        <div className="txt">
+          <p>{h.line}</p>
+          <p className="ex">{h.example}</p>
+          {h.tips?.length ? (
+            <details>
+              <summary>Dicas</summary>
+              <ul>
+                {h.tips.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,57 @@
+// R2.2: um save so e carregavel se tudo o que a retomada precisa ainda existir no projeto.
+
+import { getDef } from './catalog';
+import { findNode } from './graph';
+import { SAVE_VERSION, type SaveRecord } from './systems/api';
+import type { GraphRef, Project, ScreenName } from './types';
+
+const SCREEN_NODE_TYPES: Record<ScreenName, string> = {
+  mainMenu: 'mainMenu', load: 'loadScreen', save: 'saveScreen', settings: 'settingsScreen',
+  continue: 'continueGame', quit: 'quitGame',
+};
+
+const BLOCKER_NODE_TYPES: Record<string, string[]> = {
+  dialogue: ['dialogue'],
+  choice: ['choice'],
+  wait: ['wait', 'scene', 'dialogue'], // scene: espera de inicio; dialogue: atraso antes da fala
+  end: ['end'],
+  error: [],
+};
+
+export function validateSaveAgainstProject(save: SaveRecord, project: Project): string | null {
+  if (save.saveVersion !== SAVE_VERSION) return `Versão de save ${save.saveVersion} não suportada.`;
+  if (save.projectId !== project.meta.projectId) return 'Save de outro projeto.';
+  const state = save.state;
+  if (!state || state.v !== 1) return 'Estado do save inválido.';
+  if (save.revision === project.meta.revision) return null;
+
+  const exists = (ref: GraphRef | null | undefined) => !ref || !!findNode(project, ref);
+  if (!exists(state.cursor)) return 'A história mudou: o ponto do save não existe mais.';
+
+  const b = state.blocker;
+  if (b) {
+    if (b.kind === 'error') return 'Save parado num erro.';
+    const found = findNode(project, b.ref);
+    if (!found) return 'A história mudou: o ponto do save não existe mais.';
+    if (state.cursor?.graphId !== b.ref.graphId || state.cursor.nodeId !== b.ref.nodeId)
+      return 'O cursor do save não corresponde ao bloqueante.';
+    const types = b.kind === 'screen' ? [SCREEN_NODE_TYPES[b.screen]] : BLOCKER_NODE_TYPES[b.kind] ?? [];
+    if (!types.includes(found.node.type)) return 'A história mudou: o tipo do node do save mudou.';
+    if (b.kind === 'choice') {
+      const ids = new Set(
+        (Array.isArray(found.node.data.options) ? (found.node.data.options as { id: string }[]) : []).map((o) => o.id),
+      );
+      if (!b.options.every((o) => ids.has(o.id))) return 'A história mudou: opções da escolha foram removidas.';
+    }
+    if (b.kind === 'screen') {
+      const ids = new Set(getDef(found.node.type)?.outputs(found.node.data).map(s => s.id));
+      if (!b.results.every(r => ids.has(b.screen === 'mainMenu' ? `out:${r.id}` : r.id)))
+        return 'A história mudou: opções da tela foram removidas.';
+    }
+  }
+  const charIds = new Set(project.characters.map((c) => c.id));
+  if (!state.characters.every((c) => charIds.has(c.characterId))) return 'A história mudou: personagem em cena foi removido.';
+  const varIds = new Set(project.variables.map((v) => v.id));
+  if (!Object.keys(state.vars).every((id) => varIds.has(id))) return 'A história mudou: variável do save foi removida.';
+  return null;
+}

@@ -1,0 +1,39 @@
+# Fude VN Engine — código público em GabrielRLemes/fude-releases.
+# Instaladores são anexos das releases.
+
+# dependências e saídas de build
+node_modules/
+dist/
+dist-*/
+release/
+launcher/dist/
+launcher/release/
+launcher/embedded/
+*.tsbuildinfo
+__pycache__/
+*.pyc
+
+# perfis, projetos de teste e dados locais
+profile*/
+projects/
+testes/
+assets/teste/
+*.log
+
+# segredos e configuração da máquina (a chave de release mora em %USERPROFILE%\.fude, fora do projeto)
+.env
+.env.*
+*.pem
+*.key
+release-key*
+comfy.json
+.claude/settings.local.json
+
+# Notas internas, dados locais e arte de trabalho. O app usa engine/src/assets.
+/.dupla/
+.idea/
+
+# sistema
+Thumbs.db
+desktop.ini
+.DS_Store

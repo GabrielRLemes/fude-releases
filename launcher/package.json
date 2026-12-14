@@ -1,0 +1,51 @@
+{
+  "name": "fude-launcher",
+  "version": "1.0.0",
+  "private": true,
+  "productName": "Fude Launcher",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.cjs",
+    "dist": "npm run build && electron-builder --win --publish never",
+    "test": "node --test *.test.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2"
+  },
+  "build": {
+    "appId": "com.t3.fude.launcher",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "renderer/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "embedded",
+        "to": "embedded"
+      }
+    ],
+    "win": {
+      "icon": "../engine/build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "artifactName": "Fude-Launcher-Setup-${version}.exe",
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": false
+    }
+  }
+}

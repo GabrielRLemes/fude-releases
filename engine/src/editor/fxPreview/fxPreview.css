@@ -1,0 +1,11 @@
+.fxp-root { max-width: 100%; position: relative; overflow: hidden; border-radius: 6px; }
+.fxp-root .stage-outer { pointer-events: none; }
+.fxp-root .bg-placeholder { font-size: 0; opacity: 1; background: radial-gradient(ellipse at 65% 90%, #658c9f, #34415d 58%, #192236); }
+.fxp-root .bg-under .bg-placeholder { background: linear-gradient(150deg, #30223f, #d28468); }
+.fxp-root .char-silhouette { width: 390px; border-radius: 0; clip-path: path("M0 600 L36 336 Q42 267 140 240 L148 198 C67 114 107 0 195 0 C283 0 323 114 242 198 L250 240 Q348 267 354 336 L390 600 Z"); }
+.fxp-root .fxp-text { position: absolute; inset: 0; display: grid; place-items: center; padding: 45px; background: #0e1425bb; text-align: center; font: 72px/1.55 system-ui; pointer-events: none; }
+.fxp-static { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.fxp-static button { position: absolute; bottom: 3px; right: 3px; }
+.fxp-static .stage * { animation-play-state: paused !important; }
+.fxp-once .stage .fx, .fxp-once .tint-layer { animation-iteration-count: 1; }
+.fxp-background .fxp-before .bg-placeholder { background: linear-gradient(150deg, #30223f, #d28468); }

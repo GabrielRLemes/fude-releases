@@ -1,0 +1,319 @@
+// Contrato central da engine. Mudancas aqui afetam editor, preview e sistemas:
+// combine com o parceiro antes de alterar (ver .dupla/rodadas/2026-12-13-arquitetura-engine.md, R1.11).
+
+export type ID = string;
+
+/** Referencia explicita a um node, possivelmente em outro grafo (R1.1). */
+export interface GraphRef {
+  graphId: ID;
+  nodeId: ID;
+}
+
+export const refKey = (r: GraphRef): string => `${r.graphId}:${r.nodeId}`;
+
+// ---------------------------------------------------------------- projeto
+
+export type VarType = 'bool' | 'number' | 'string';
+export type VarValue = boolean | number | string;
+
+export interface VariableDef {
+  id: ID;
+  name: string;
+  type: VarType;
+  default: VarValue;
+  /** Memorias sao variaveis bool marcadas (R1.4). */
+  isMemory: boolean;
+  description?: string;
+}
+
+export type AssetKind = 'image' | 'audio' | 'video';
+
+export interface Asset {
+  id: ID;
+  kind: AssetKind;
+  name: string;
+  /** Nome do arquivo gerado pelo servidor dentro de projects/<nome>/assets. */
+  file: string;
+  /** Origem opcional (ex.: ComfyUI no M3). */
+  source?: { tool: string; meta: Record<string, unknown> };
+}
+
+export interface Expression {
+  id: ID;
+  name: string;
+  assetId: ID | null;
+}
+
+export interface Character {
+  id: ID;
+  name: string;
+  color: string;
+  expressions: Expression[];
+  defaultExpressionId: ID | null;
+  /** ficha de identidade para gerar variacoes consistentes (opcional; projetos antigos nao tem) */
+  identity?: CharacterIdentity;
+}
+
+export interface CharacterIdentity {
+  /** tag de quantidade/genero: 1girl, 1boy... */
+  sex: string;
+  /** tracos do rosto que nunca mudam (olhos, marcas, orelhas...) */
+  face: string;
+  /** tracos do corpo que nunca mudam (altura, tipo fisico, pele, cauda, tatuagens...) */
+  body: string;
+  /** penteado e roupa padrao (trocados nas variacoes) */
+  hair: string;
+  outfit: string;
+  /** sprite de referencia (corpo inteiro, fundo transparente) */
+  refAssetId: ID | null;
+}
+
+export interface GNode<D = Record<string, unknown>> {
+  id: ID;
+  type: string;
+  position: { x: number; y: number };
+  collapsed?: boolean;
+  data: D;
+}
+
+export interface GEdge {
+  id: ID;
+  source: ID;
+  sourceHandle: string;
+  target: ID;
+  targetHandle: string;
+  /** Ordem de avaliacao em entradas `multi` (crescente) (R1.3). */
+  order?: number;
+  points?: { x: number; y: number }[];
+}
+
+export type GraphKind = 'story' | 'system';
+
+/** Moldura do editor. Frame é a imagem do jogo no runtime. */
+export interface GraphFrame {
+  id: ID;
+  title: string;
+  color: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Graph {
+  id: ID;
+  name: string;
+  kind: GraphKind;
+  nodes: GNode[];
+  edges: GEdge[];
+  frames?: GraphFrame[];
+}
+
+export interface ProjectMeta {
+  /** UUID gerado na criacao; isola saves/perfis entre projetos (R1.8). */
+  projectId: string;
+  title: string;
+  resolution: { w: number; h: number };
+  /** Incrementada a cada salvamento do projeto. */
+  revision: number;
+}
+
+export interface Project {
+  formatVersion: 1;
+  meta: ProjectMeta;
+  assets: Asset[];
+  characters: Character[];
+  variables: VariableDef[];
+  graphs: Graph[];
+}
+
+// ---------------------------------------------------------------- condicoes (R1.4)
+
+export type CondOp = 'is' | 'isNot' | '==' | '!=' | '<' | '<=' | '>' | '>=' | 'contains';
+
+export interface Clause {
+  varId: ID;
+  op: CondOp;
+  value: VarValue;
+}
+
+export type Cond = { all: Clause[] } | { any: Clause[] };
+
+export const OPS_BY_TYPE: Record<VarType, CondOp[]> = {
+  bool: ['is', 'isNot'],
+  number: ['==', '!=', '<', '<=', '>', '>='],
+  string: ['==', '!=', 'contains'],
+};
+
+// ---------------------------------------------------------------- valores de dados
+
+export type EffectKind = 'shake' | 'pulse' | 'blur' | 'float' | 'glow' | 'tint' | 'flash';
+
+export interface EffectValue {
+  kind: EffectKind;
+  /** 0..1 */
+  intensity: number;
+  /** multiplicador de velocidade, 1 = normal */
+  speed: number;
+  color?: string;
+}
+
+export interface TextStyleValue {
+  font?: string;
+  /** multiplicador do tamanho base */
+  size?: number;
+  color?: string;
+  outline?: string;
+}
+
+export type DataType = 'effect' | 'textStyle' | 'number' | 'bool' | 'string';
+
+// ---------------------------------------------------------------- runtime
+
+export interface Transition {
+  kind: 'none' | 'fade' | 'dissolve' | 'slide';
+  /** segundos */
+  duration: number;
+}
+
+export interface StageBackground {
+  assetId: ID | null;
+  name: string;
+  transition: Transition;
+}
+
+export interface StageCharacter {
+  characterId: ID;
+  expressionId: ID | null;
+  /** posicao do centro-base em % da tela (0..100) */
+  x: number;
+  y: number;
+  scale: number;
+  flip: boolean;
+  effects: EffectValue[];
+  enter: Transition;
+  /** node showCharacter que posicionou o personagem (R1.13); trocar expressao nao muda a origem */
+  source: GraphRef;
+}
+
+export interface MusicState {
+  assetId: ID;
+  volume: number;
+  loop: boolean;
+}
+
+export type ScreenName = 'mainMenu' | 'load' | 'save' | 'settings' | 'continue' | 'quit';
+
+export type Blocker =
+  | {
+      kind: 'dialogue';
+      ref: GraphRef;
+      speakerId: ID | null;
+      speakerName: string | null;
+      /** texto com marcacao rica (D6), variaveis ja interpoladas */
+      text: string;
+      style: TextStyleValue | null;
+      /** multiplicador de velocidade do node (1 = configuracao do jogador) */
+      speed: number;
+    }
+  | { kind: 'choice'; ref: GraphRef; options: { id: ID; text: string }[] }
+  | {
+      kind: 'wait';
+      ref: GraphRef;
+      seconds: number;
+      /** 'self' = ao terminar, executa o proprio node de novo sem o atraso (atraso antes da fala) */
+      resume?: 'next' | 'self';
+    }
+  | { kind: 'end'; ref: GraphRef; endingName: string }
+  | {
+      kind: 'screen';
+      ref: GraphRef;
+      screen: ScreenName;
+      /** opcoes que o host pode devolver como `result` (ex.: ids dos botoes do menu, 'back', 'none') */
+      results: { id: string; label: string }[];
+      data: Record<string, unknown>;
+    }
+  | { kind: 'error'; ref: GraphRef | null; message: string };
+
+export interface LogEntry {
+  speakerName: string | null;
+  text: string;
+  ref: GraphRef;
+}
+
+export interface MemoryEntry {
+  varId: ID;
+  text: string;
+  ref: GraphRef;
+}
+
+/** Estado reversivel da partida (R1.7). Serializavel em JSON. */
+export interface RunState {
+  v: 1;
+  /** proximo node a executar quando o bloqueante for resolvido */
+  cursor: GraphRef | null;
+  blocker: Blocker | null;
+  vars: Record<ID, VarValue>;
+  background: StageBackground | null;
+  characters: StageCharacter[];
+  music: MusicState | null;
+  log: LogEntry[];
+  memories: MemoryEntry[];
+  /** chaves refKey das falas vistas nesta partida */
+  seenInRun: string[];
+  sceneName: string | null;
+  /** contador de falas mostradas na partida (usado pelo autosave a cada N falas) */
+  dialogueCount: number;
+}
+
+/** O que o Stage desenha. Derivado de RunState (sem efeitos transitorios). */
+export interface Frame {
+  background: StageBackground | null;
+  characters: StageCharacter[];
+  blocker: Blocker | null;
+  music: MusicState | null;
+}
+
+export type ScreenEffectKind = 'shake' | 'flash' | 'fade' | 'blur' | 'fadeIn' | 'wipe';
+
+export interface ScreenEffect {
+  kind: ScreenEffectKind;
+  intensity: number;
+  duration: number;
+  color?: string;
+}
+
+export type AudioChannel = 'music' | 'sfx' | 'voice';
+
+/** Eventos ordenados emitidos por advance() (R1.6). */
+export type GameEvent =
+  | { type: 'sceneEnter'; ref: GraphRef; name: string }
+  | { type: 'choiceMade'; ref: GraphRef; optionId: ID }
+  | { type: 'variableChanged'; varId: ID; value: VarValue }
+  | { type: 'memoryAdded'; varId: ID; text: string; ref: GraphRef }
+  | { type: 'memoryRemoved'; varId: ID; ref: GraphRef }
+  | { type: 'dialogueShown'; ref: GraphRef }
+  | { type: 'endingReached'; ref: GraphRef; name: string }
+  | { type: 'screenEffect'; effect: ScreenEffect }
+  | { type: 'audio'; action: 'play' | 'stop'; channel: AudioChannel; assetId?: ID; volume?: number; loop?: boolean }
+  | { type: 'newGame'; ref: GraphRef }
+  | { type: 'error'; ref: GraphRef | null; message: string };
+
+/** Entrada do host para resolver o bloqueante atual. */
+export type AdvanceInput =
+  | { kind: 'continue' }
+  | { kind: 'choose'; optionId: ID }
+  | { kind: 'screen'; result: string };
+
+export interface AdvanceResult {
+  state: RunState;
+  events: GameEvent[];
+}
+
+// ---------------------------------------------------------------- validacao
+
+export interface ValidationIssue {
+  severity: 'error' | 'warning';
+  message: string;
+  ref?: GraphRef;
+}

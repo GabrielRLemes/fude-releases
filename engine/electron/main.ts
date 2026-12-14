@@ -1,0 +1,418 @@
+// App desktop (plano .dupla/rodadas/2026-12-13-app-windows.md, D1-D7 + R1).
+// Sem porta TCP: front e API servidos pelo esquema privilegiado vnstudio://app via protocol.handle.
+
+import { app, BrowserWindow, dialog, Menu, protocol, session, shell } from 'electron';
+import fs from 'node:fs';
+import { connect } from 'node:net';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { createProjectsApi } from '../server/api';
+import { createSafeProjects, SafeFsError } from '../server/fsSafe';
+import type { Project } from '../src/core/types';
+
+// Preserve o perfil da 0.1.0 antes do lock e da criação da sessão Chromium.
+// VN_PROFILE_DIR: so para testes automaticos (perfil separado, nao disputa o lock com o app do usuario).
+const profileDir = process.env.VN_PROFILE_DIR ? path.resolve(process.env.VN_PROFILE_DIR) : path.join(app.getPath('appData'), 'T3 VN Studio');
+app.setPath('userData', profileDir);
+app.setPath('sessionData', profileDir);
+
+const SCHEME = 'vnstudio';
+const HOST = 'app';
+const APP_ORIGIN = `${SCHEME}://${HOST}`;
+const API_PREFIX = '/api/projects';
+declare const __HAS_GENERATOR__: boolean;
+
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'", // style= do React e CSS vars dos efeitos
+  "img-src 'self' blob: data:",
+  "media-src 'self' blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json; charset=utf-8',
+};
+
+// precisa rodar antes do evento ready
+protocol.registerSchemesAsPrivileged([
+  { scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } },
+]);
+
+const isAppUrl = (raw: string): boolean => {
+  try {
+    const u = new URL(raw);
+    return u.protocol === `${SCHEME}:` && u.host === HOST;
+  } catch {
+    return false;
+  }
+};
+
+function projectsDir(): string {
+  if (process.env.VN_PROJECTS_DIR) return path.resolve(process.env.VN_PROJECTS_DIR);
+  if (app.isPackaged) return path.join(app.getPath('documents'), 'T3 VN Studio', 'projetos');
+  return path.resolve(app.getAppPath(), '..', 'projects'); // npm run app: pasta do repositorio
+}
+
+/** le o corpo com limite aplicado durante a leitura (R1) */
+async function readLimited(req: Request, limit: number): Promise<Buffer> {
+  if (!req.body) return Buffer.alloc(0);
+  const reader = req.body.getReader();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      await reader.cancel();
+      throw new SafeFsError(413, 'Corpo grande demais.');
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
+}
+
+function serveStatic(distDir: string, pathname: string): Response {
+  let rel: string;
+  try {
+    rel = decodeURIComponent(pathname);
+  } catch {
+    return new Response('Caminho inválido.', { status: 400 });
+  }
+  const full = path.resolve(distDir, '.' + path.posix.normalize('/' + rel));
+  const inside = full === distDir || full.startsWith(distDir + path.sep);
+  let file = inside ? full : '';
+  if (!file || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(distDir, 'index.html'); // SPA
+  const ext = path.extname(file).toLowerCase();
+  const headers: Record<string, string> = {
+    'Content-Type': MIME[ext] ?? 'application/octet-stream',
+    'X-Content-Type-Options': 'nosniff',
+  };
+  if (ext === '.html') {
+    headers['Content-Security-Policy'] = CSP;
+    headers['Cache-Control'] = 'no-store';
+  }
+  return new Response(fs.readFileSync(file), { status: 200, headers });
+}
+
+type Store = ReturnType<typeof createSafeProjects>;
+const pendingFiles: string[] = [];
+const quitFlag = '--fude-quit-for-update';
+let updateToken = '';
+
+function reportUpdate(result: 'saved' | 'cancelled') {
+  if (!updateToken) return;
+  const socket = connect('\\\\.\\pipe\\fude-' + updateToken);
+  updateToken = '';
+  socket.on('error', () => socket.destroy());
+  socket.end(result);
+}
+
+function enqueueProjects(argv: string[], cwd: string) {
+  for (const arg of argv.slice(1)) {
+    if (!arg.startsWith('-') && path.extname(arg).toLowerCase() === '.feng') {
+      pendingFiles.push(path.resolve(cwd, arg));
+    }
+  }
+}
+
+function registerDesktopApi(win: BrowserWindow, dir: string, store: Store) {
+  const wc = win.webContents;
+  function handle(channel: string, action: (value: unknown) => unknown) {
+    wc.ipc.handle(channel, (event, value: unknown) => {
+      const frame = event.senderFrame;
+      if (event.sender !== wc || !frame || frame !== wc.mainFrame || !isAppUrl(frame.url)) {
+        throw new Error('Origem IPC inválida.');
+      }
+      return action(value);
+    });
+  }
+
+  handle('ui:set-zoom', (factor) => {
+    if (typeof factor !== 'number' || !Number.isFinite(factor)) throw new Error('Escala inválida.');
+    wc.setZoomFactor(Math.max(0.8, Math.min(1.5, factor)));
+    return wc.getZoomFactor();
+  });
+  handle('ui:get-zoom', () => wc.getZoomFactor());
+  handle('ui:open-projects', async () => {
+    const error = await shell.openPath(dir);
+    if (error) throw new Error(error);
+  });
+  function requireRef(ref: unknown) {
+    if (typeof ref !== 'string') throw new Error('Referência de projeto inválida.');
+    return ref;
+  }
+  async function pickFile(extension: 'feng' | 'zip') {
+    const title = extension === 'feng' ? 'Abrir projeto' : 'Importar pacote';
+    const result = await dialog.showOpenDialog(win, {
+      title, properties: ['openFile'], filters: [{ name: title, extensions: [extension] }],
+    });
+    return result.canceled ? null : result.filePaths[0];
+  }
+  handle('projects:open', async () => {
+    const file = await pickFile('feng');
+    return file ? store.openFile(file) : null;
+  });
+  handle('projects:create', async (value) => {
+    const { name, project } = value as { name: string; project: Project };
+    if (typeof name !== 'string' || !project) throw new Error('Projeto inválido.');
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Escolha onde criar a pasta do projeto', properties: ['openDirectory', 'createDirectory'],
+    });
+    const parent = result.filePaths[0];
+    return result.canceled || !parent ? null : store.create(name, project, parent);
+  });
+  handle('projects:import', async () => {
+    const file = await pickFile('zip');
+    return file ? store.importPackage(file) : null;
+  });
+  handle('projects:export', async (value) => {
+    const ref = requireRef(value);
+    const result = await dialog.showSaveDialog(win, {
+      title: 'Exportar pacote',
+      defaultPath: path.basename(store.location(ref)) + '.zip',
+      filters: [{ name: 'Pacote ZIP', extensions: ['zip'] }],
+    });
+    if (result.canceled || !result.filePath) return false;
+    if (path.extname(result.filePath).toLowerCase() !== '.zip') throw new Error('Escolha um arquivo .zip.');
+    store.exportPackage(ref, result.filePath);
+    return true;
+  });
+  handle('projects:reveal', async (value) => {
+    const error = await shell.openPath(store.location(requireRef(value)));
+    if (error) throw new Error(error);
+  });
+  // O preload pede um item por vez, somente enquanto a UI tiver um assinante.
+  handle('projects:next', () => {
+    while (pendingFiles.length) {
+      const file = pendingFiles.shift()!;
+      try {
+        return store.openFile(file);
+      } catch (error) {
+        dialog.showErrorBox('Não foi possível abrir o projeto', `${file}\n\n${String(error)}`);
+      }
+    }
+    return null;
+  });
+  handle('ui:fullscreen', () => win.setFullScreen(!win.isFullScreen()));
+  handle('ui:devtools', () => wc.toggleDevTools());
+  handle('ui:reload', () => wc.reload());
+  handle('ui:quit', () => app.quit());
+  handle('ui:update-result', (value) => {
+    const { saved, token: reply } = value as { saved: unknown; token: unknown };
+    if (!updateToken || reply !== updateToken) return;
+    if (saved !== true) return reportUpdate('cancelled');
+    const token = updateToken;
+    app.once('will-quit', (event) => {
+      if (token !== updateToken) return;
+      event.preventDefault();
+      reportUpdate('saved');
+      setTimeout(() => app.exit(0), 250);
+    });
+    app.quit();
+  });
+  handle('ui:about', () => ({ version: app.getVersion(), electron: process.versions.electron, projectsDir: dir }));
+}
+
+function buildMenu(win: BrowserWindow, dir: string) {
+  const scale = (dir: 1 | -1 | 0) => () => win.webContents.send('ui:scale-step', dir);
+  return Menu.buildFromTemplate([
+    {
+      label: 'Arquivo',
+      submenu: [
+        { label: 'Abrir pasta de projetos', click: () => void shell.openPath(dir) },
+        { type: 'separator' },
+        { role: 'reload', label: 'Recarregar' },
+        { role: 'quit', label: 'Sair' },
+      ],
+    },
+    {
+      label: 'Exibir',
+      submenu: [
+        { role: 'togglefullscreen', label: 'Tela cheia' },
+        { accelerator: 'CmdOrCtrl+=', label: 'Aumentar zoom', click: scale(1) },
+        { accelerator: 'CmdOrCtrl+Plus', label: 'Aumentar zoom', visible: false, click: scale(1) },
+        { accelerator: 'CmdOrCtrl+-', label: 'Diminuir zoom', click: scale(-1) },
+        { accelerator: 'CmdOrCtrl+0', label: 'Zoom normal', click: scale(0) },
+        { type: 'separator' },
+        { role: 'toggleDevTools', label: 'Ferramentas de desenvolvedor' },
+      ],
+    },
+    {
+      label: 'Ajuda',
+      submenu: [
+        {
+          label: 'Sobre',
+          click: () =>
+            void dialog.showMessageBox(win, {
+              title: `Sobre ${app.getName()}`,
+              message: `${app.getName()} ${app.getVersion()}`,
+              detail: `Electron ${process.versions.electron}\nProjetos: ${dir}`,
+            }),
+        },
+      ],
+    },
+  ]);
+}
+
+function createWindow(dir: string, store: Store): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1600,
+    height: 950,
+    show: false,
+    autoHideMenuBar: true,
+    title: app.getName(),
+    backgroundColor: '#1b1d22',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      spellcheck: false,
+    },
+  });
+  Menu.setApplicationMenu(buildMenu(win, dir));
+  win.setMenuBarVisibility(false);
+  registerDesktopApi(win, dir, store);
+  win.once('ready-to-show', () => {
+    win.maximize();
+    win.show();
+  });
+
+  // App.tsx cancela o unload quando ha alteracao pendente; no Electron isso nao mostra dialogo sozinho (D5.2 + R1.5)
+  win.webContents.on('will-prevent-unload', (event) => {
+    if (updateToken) return reportUpdate('cancelled');
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      title: 'Alterações não salvas',
+      message: 'Há alterações que ainda não foram salvas em disco.',
+      detail: 'O editor já começou a salvar. Escolha Cancelar, espere um instante e tente de novo para não perder nada.',
+      buttons: ['Sair mesmo assim', 'Cancelar'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (choice === 0) event.preventDefault(); // preventDefault aqui = permitir o unload ("Sair mesmo assim")
+  });
+
+  void win.loadURL(`${APP_ORIGIN}/`);
+  return win;
+}
+
+if (!app.requestSingleInstanceLock() || process.argv.includes(quitFlag)) {
+  app.quit();
+} else {
+  let mainWindow: BrowserWindow | null = null;
+
+  enqueueProjects(process.argv, process.cwd());
+  app.on('second-instance', (_event, argv, cwd) => {
+    enqueueProjects(argv, cwd);
+    if (!mainWindow) return;
+    if (pendingFiles.length) mainWindow.webContents.send('projects:pending');
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+    const index = argv.indexOf(quitFlag);
+    const token = argv[index + 1] ?? '';
+    if (index < 0 || !/^[a-f0-9]{32}$/.test(token) || updateToken) return;
+    updateToken = token;
+    if (dialog.showMessageBoxSync(mainWindow, {
+      message: 'Salvar e fechar o Fude para instalar a atualização?',
+      buttons: ['Salvar e fechar', 'Cancelar'], cancelId: 1, defaultId: 1,
+    }) !== 0) return reportUpdate('cancelled');
+    setTimeout(() => {
+      if (updateToken === token) reportUpdate('cancelled');
+    }, 30000).unref();
+    mainWindow.webContents.send('ui:update', token);
+  });
+
+  // R1.4: nada de janelas novas, navegacao externa, webviews ou permissoes
+  app.on('web-contents-created', (_e, wc) => {
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (e, url) => {
+      if (!isAppUrl(url)) e.preventDefault();
+    });
+    wc.on('will-redirect', (e, url) => {
+      if (!isAppUrl(url)) e.preventDefault();
+    });
+    wc.on('will-attach-webview', (e) => e.preventDefault());
+  });
+
+  app.on('window-all-closed', () => app.quit());
+
+  void app.whenReady().then(() => {
+    const dir = projectsDir();
+    const distDir = path.resolve(app.getAppPath(), 'dist');
+    let store: Store;
+    let api: ReturnType<typeof createProjectsApi>;
+    let generator: { prefix: string; handler: typeof api } | undefined;
+    try {
+      store = createSafeProjects(dir, profileDir);
+      api = createProjectsApi(store);
+      if (__HAS_GENERATOR__) {
+        // O esbuild elimina inclusive o require na edição lite.
+        const { createComfyApi } = require('../server/comfy') as typeof import('../server/comfy');
+        generator = { prefix: '/api/comfy', handler: createComfyApi(path.join(profileDir, 'comfy.json')) };
+      }
+    } catch (e) {
+      dialog.showErrorBox(app.getName(), `Não foi possível usar a pasta de projetos:\n${dir}\n\n${String(e)}`);
+      app.quit();
+      return;
+    }
+
+    session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    session.defaultSession.setPermissionCheckHandler(() => false);
+
+    protocol.handle(SCHEME, async (request) => {
+      try {
+        const url = new URL(request.url);
+        if (url.host !== HOST) return new Response('Não encontrado.', { status: 404 });
+        const under = (p: string) => url.pathname === p || url.pathname.startsWith(p + '/');
+        const route = under(API_PREFIX) ? { prefix: API_PREFIX, handler: api } : generator && under(generator.prefix) ? generator : null;
+        if (!route) return under('/api') ? new Response('Não encontrado.', { status: 404 }) : serveStatic(distDir, url.pathname);
+
+        // R1.3: confianca = iniciador e o proprio app + header proprio. Comparacao de string, sem URL.origin.
+        const initiator = (request as Request & { initiatorOrigin?: string }).initiatorOrigin;
+        const trusted = initiator === APP_ORIGIN && request.headers.get('x-vn-editor') === '1';
+        const r = await route.handler({
+          method: request.method,
+          path: url.pathname.slice(route.prefix.length) || '/',
+          query: url.searchParams,
+          range: request.headers.get('range'),
+          trusted,
+          readBody: (limit) => readLimited(request, limit),
+        });
+        if ('file' in r) {
+          const stream = fs.createReadStream(r.file.path, { start: r.file.start, end: r.file.end });
+          return new Response(Readable.toWeb(stream) as ReadableStream, { status: r.status, headers: r.headers });
+        }
+        if ('bytes' in r) return new Response(r.bytes as Uint8Array<ArrayBuffer>, { status: r.status, headers: r.headers });
+        return new Response(r.status === 416 ? null : r.body, { status: r.status, headers: r.headers });
+      } catch (e) {
+        console.error(e);
+        return new Response('Erro interno.', { status: 500 });
+      }
+    });
+
+    mainWindow = createWindow(dir, store);
+    mainWindow.on('closed', () => {
+      mainWindow = null;
+    });
+  });
+}
