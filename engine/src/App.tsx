@@ -18,6 +18,7 @@ import { Workbench } from './editor/layout/Workbench';
 import { usePrefs, UI_SCALE } from './editor/prefs';
 import { QuickAddHost } from './editor/QuickAdd';
 import { ContextMenuHost } from './editor/ContextMenu';
+import { PopoutHost } from './editor/layout/PopoutHost';
 import { useEditShortcuts } from './editor/commands';
 import { activeGraph, useEditor } from './editor/store';
 import { Player } from './player/Player';
@@ -385,6 +386,7 @@ export function App() {
         </div>
         <QuickAddHost />
         <ContextMenuHost />
+        <PopoutHost />
       </WorkbenchCtx.Provider>
       {s.playerOpen && <Player project={project} assetUrl={assetUrl} onClose={() => s.setPlayerOpen(false)} />}
       <DialogHost />

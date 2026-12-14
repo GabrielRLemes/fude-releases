@@ -4,7 +4,8 @@
 import { create } from 'zustand';
 import { CATALOG } from '../core/catalog';
 import { BRAND } from '../brand';
-import { defaultLayout, validateLayout, WORKSPACES, type LayoutState } from './layout/model';
+import { AREAS, closePanel, defaultLayout, isPoppable, openPanel, validateLayout, WORKSPACES, type AreaId, type CorePanelId, type LayoutRules, type LayoutState, type PanelId } from './layout/model';
+import { isLabId, labById } from '../labs/registry';
 
 export type NodeShape = 'square' | 'soft' | 'round';
 export type EdgeShape = 'smoothstep' | 'step' | 'bezier' | 'straight';
@@ -34,6 +35,12 @@ export interface Prefs {
   /** espaco de trabalho ativo (pronto ou salvo) */
   workspace: string;
   custom: Record<string, LayoutState>;
+  /** labs ligados em Exibir › Recursos em teste (ids `lab:*` registrados) */
+  labs: string[];
+  /** paineis em outra janela -> area de onde sairam (para devolver) */
+  popouts: Partial<Record<CorePanelId, AreaId>>;
+  /** largura do cartao do storyboard (px) */
+  storyboardSize: number;
 }
 
 export const UI_SCALE = { min: 0.8, max: 1.5, step: 0.1 } as const;
@@ -57,6 +64,17 @@ export const defaultPrefs = (): Prefs => ({
   layout: defaultLayout(),
   workspace: 'escrita',
   custom: {},
+  labs: [],
+  popouts: {},
+  storyboardSize: 220,
+});
+
+export const STORYBOARD_SIZE = { min: 140, max: 420 } as const;
+
+/** regras de layout a partir dos labs ligados e dos paineis destacados */
+export const layoutRules = (labs: readonly string[], popouts: Prefs['popouts']): LayoutRules => ({
+  labs: new Set(labs),
+  hide: new Set(Object.keys(popouts)),
 });
 
 
@@ -86,11 +104,19 @@ export function validatePrefs(raw: unknown): { prefs: Prefs; repaired: boolean }
     if (types.size !== value.length) repaired = true;
     return [...types];
   }
-  const layout = validateLayout(r.layout);
+  // ausentes = preferencias anteriores a etapa 5: padrao sem marcar reparo
+  const labs = Array.isArray(r.labs) ? [...new Set(r.labs.filter((x): x is string => isLabId(x) && !!labById(x)))] : [];
+  const popouts: Prefs['popouts'] = {};
+  if (r.popouts && typeof r.popouts === 'object')
+    for (const [k, v] of Object.entries(r.popouts)) if (isPoppable(k) && AREAS.includes(v as AreaId)) popouts[k] = v as AreaId;
+  const rules = layoutRules(labs, popouts);
+  const sbOk = typeof r.storyboardSize === 'number' && r.storyboardSize >= STORYBOARD_SIZE.min && r.storyboardSize <= STORYBOARD_SIZE.max;
+  const layout = validateLayout(r.layout, rules);
   if (!layout) repaired = true;
   const custom: Record<string, LayoutState> = {};
   for (const [k, v] of Object.entries(r.custom ?? {})) {
-    const ok = validateLayout(v);
+    // destaque so vale para o layout ativo (useWorkspace limpa ao ativar); os salvos guardam o painel
+    const ok = validateLayout(v, layoutRules(labs, {}));
     if (ok && k.trim()) custom[k] = ok;
     else repaired = true;
   }
@@ -114,9 +140,12 @@ export function validatePrefs(raw: unknown): { prefs: Prefs; repaired: boolean }
     selectTool: r.selectTool === undefined ? d.selectTool : oneOf(r.selectTool, ['rect', 'lasso'] as const, d.selectTool),
     favNodes: nodeTypes(r.favNodes),
     recentNodes: nodeTypes(r.recentNodes, RECENT_LIMIT),
-    layout: layout ?? d.layout,
+    layout: layout ?? validateLayout(d.layout, rules) ?? d.layout,
     workspace: typeof r.workspace === 'string' && (r.workspace in WORKSPACES || r.workspace in custom) ? r.workspace : d.workspace,
     custom,
+    labs,
+    popouts,
+    storyboardSize: sbOk ? (r.storyboardSize as number) : d.storyboardSize,
   };
   return { prefs, repaired };
 }
@@ -144,22 +173,36 @@ interface PrefsStore extends Prefs {
   pushRecent(type: string): void;
   resetLayout(): void;
   resetAll(): void;
+  /** liga/desliga um lab; desligar tira a aba dele de todos os layouts */
+  toggleLab(id: string): void;
+  /** manda o painel para outra janela (sai da area) */
+  popOut(p: CorePanelId): void;
+  /** devolve o painel destacado a area de origem */
+  dockBack(p: CorePanelId): void;
 }
+
+/** layout sem paineis destacados nem labs desligados (nada aparece em dois lugares) */
+const clean = (l: LayoutState, s: Pick<Prefs, 'labs' | 'popouts'>): LayoutState => validateLayout(l, layoutRules(s.labs, s.popouts)) ?? l;
 
 export const usePrefs = create<PrefsStore>((set, get) => ({
   ...boot.prefs,
   repaired: boot.repaired,
   set: (p) => set(p),
-  setLayout: (fn) => set((s) => ({ layout: fn(s.layout) })),
+  setLayout: (fn) => set((s) => ({ layout: clean(fn(s.layout), s) })),
   useWorkspace(id) {
     const s = get();
     const l = s.custom[id] ?? WORKSPACES[id]?.layout;
-    if (l) set({ workspace: id, layout: structuredClone(l) });
+    if (l) set({ workspace: id, layout: clean(structuredClone(l), s) });
   },
   saveWorkspace(name) {
     const n = name.trim();
     if (!n) return;
-    set((s) => ({ custom: { ...s.custom, [n]: structuredClone(s.layout) }, workspace: n }));
+    set((s) => {
+      // paineis destacados voltam a area de origem no layout salvo
+      let l = structuredClone(s.layout);
+      for (const [p, a] of Object.entries(s.popouts)) l = openPanel(l, p as PanelId, a);
+      return { custom: { ...s.custom, [n]: l }, workspace: n };
+    });
   },
   deleteWorkspace(name) {
     set((s) => {
@@ -183,9 +226,36 @@ export const usePrefs = create<PrefsStore>((set, get) => ({
   resetLayout() {
     const s = get();
     const l = s.custom[s.workspace] ?? WORKSPACES[s.workspace]?.layout ?? defaultLayout();
-    set({ layout: structuredClone(l) });
+    set({ layout: clean(structuredClone(l), s) });
   },
   resetAll: () => set({ ...defaultPrefs(), repaired: false }),
+  toggleLab(id) {
+    if (!isLabId(id) || !labById(id)) return;
+    const s = get();
+    if (s.labs.includes(id)) {
+      const labs = s.labs.filter((x) => x !== id);
+      const custom = Object.fromEntries(Object.entries(s.custom).map(([k, l]) => [k, closePanel(l, id as PanelId)]));
+      set({ labs, custom, layout: clean(closePanel(s.layout, id as PanelId), { labs, popouts: s.popouts }) });
+    } else {
+      const labs = [...s.labs, id];
+      set({ labs, layout: openPanel(s.layout, id as PanelId, 'bottomB') });
+    }
+  },
+  popOut(p) {
+    const s = get();
+    if (!isPoppable(p) || s.popouts[p]) return;
+    const from = AREAS.find((a) => s.layout.areas[a].tabs.includes(p)) ?? 'rightTop';
+    const popouts = { ...s.popouts, [p]: from };
+    set({ popouts, layout: clean(s.layout, { labs: s.labs, popouts }) });
+  },
+  dockBack(p) {
+    const s = get();
+    const from = s.popouts[p];
+    if (!from) return;
+    const popouts = { ...s.popouts };
+    delete popouts[p];
+    set({ popouts, layout: openPanel(s.layout, p, from) });
+  },
 }));
 
 // grava (com pequeno atraso para nao escrever a cada pixel de arrasto de divisoria)
@@ -193,7 +263,7 @@ let t: number | undefined;
 usePrefs.subscribe((s) => {
   window.clearTimeout(t);
   t = window.setTimeout(() => {
-    const { repaired: _r, set: _a, setLayout: _b, useWorkspace: _c, saveWorkspace: _d, deleteWorkspace: _e, resetLayout: _f, resetAll: _g, toggleFav: _h, pushRecent: _i, ...data } = s;
+    const { repaired: _r, set: _a, setLayout: _b, useWorkspace: _c, saveWorkspace: _d, deleteWorkspace: _e, resetLayout: _f, resetAll: _g, toggleFav: _h, pushRecent: _i, toggleLab: _j, popOut: _k, dockBack: _l, ...data } = s;
     try {
       localStorage.setItem(KEY, JSON.stringify(data));
     } catch {

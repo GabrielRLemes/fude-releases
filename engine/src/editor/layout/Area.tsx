@@ -4,10 +4,12 @@
 import { useEffect } from 'react';
 import { usePrefs } from '../prefs';
 import { Menu, type MenuEntry } from './Menu';
-import { areaOf, closePanel, openPanel, PANEL_IDS, PANELS, type AreaId, type PanelId } from './model';
+import { areaOf, closePanel, isPoppable, openPanel, PANEL_IDS, panelLabel, type AreaId, type PanelId } from './model';
+import { labById } from '../../labs/registry';
+import { focusPopout } from './PopoutHost';
 import { FudeEmpty } from '../fude';
 import { PanelIcon } from '../icons';
-import { ArrowsInIcon, ArrowsOutIcon, CaretDoubleLeftIcon, CaretDoubleRightIcon, CaretDownIcon, CaretUpIcon, PlusIcon, XIcon } from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, ArrowsInIcon, ArrowsOutIcon, CaretDoubleLeftIcon, CaretDoubleRightIcon, CaretDownIcon, CaretUpIcon, PlusIcon, XIcon } from '@phosphor-icons/react';
 import { PaneVisibleCtx } from './paneCtx';
 import { PanelView } from './panels';
 
@@ -49,20 +51,24 @@ export function Area({
   const toggleMax = () => setLayout((l) => ({ ...l, maximized: l.maximized === id ? null : id }));
 
   const picker = (): MenuEntry[] => {
-    const l = usePrefs.getState().layout;
+    const { layout: l, labs, popouts } = usePrefs.getState();
+    const ids: PanelId[] = [...PANEL_IDS, ...(labs.filter((x) => labById(x)) as PanelId[])];
     return [
       { heading: 'Mostrar nesta área' },
-      ...PANEL_IDS.map((p) => {
+      ...ids.map((p) => {
         const at = areaOf(l, p);
+        const away = isPoppable(p) && !!popouts[p];
         return {
-          label: `${PANELS[p].label}${at && at !== id ? `  ·  (está na ${AREA_LABEL[at]})` : ''}`,
+          label: `${panelLabel(p)}${away ? '  ·  (em outra janela)' : at && at !== id ? `  ·  (está na ${AREA_LABEL[at]})` : ''}`,
           icon: <PanelIcon id={p} />,
           checked: at === id,
-          onClick: () => activate(p),
+          // destacado: so traz a janela para frente (devolver e pela propria janela ou pelo menu Exibir)
+          onClick: () => (away ? focusPopout(p) : activate(p)),
         };
       }),
     ];
   };
+  const popOut = usePrefs((s) => s.popOut);
 
   const collapsed = a.collapsed && !maxed;
   const strip = collapsed && vertical;
@@ -77,7 +83,7 @@ export function Area({
         <button
           key={t}
           className={`ghost icon ${t === a.active ? 'on' : ''}`}
-          title={PANELS[t].label}
+          title={panelLabel(t)}
           onClick={() => {
             setLayout((l) => openPanel(l, t, id));
             onToggleCollapse?.();
@@ -96,7 +102,7 @@ export function Area({
             role="tab"
             aria-selected={t === a.active}
             className={`area-tab ${t === a.active ? 'on' : ''}`}
-            title={`${PANELS[t].label} — duplo clique maximiza`}
+            title={`${panelLabel(t)} — duplo clique maximiza`}
             onClick={() => {
               activate(t);
               if (collapsed) onToggleCollapse?.();
@@ -107,7 +113,7 @@ export function Area({
             <span className="ico">
               <PanelIcon id={t} />
             </span>
-            <span className="lbl">{PANELS[t].label}</span>
+            <span className="lbl">{panelLabel(t)}</span>
             <span
               className="x"
               role="button"
@@ -124,6 +130,11 @@ export function Area({
       </div>
       <div className="area-tools">
         <Menu label={<PlusIcon size={14} weight="bold" />} title="Escolher o painel desta área" items={picker} align="right" />
+        {a.active && isPoppable(a.active) && (
+          <button title="Levar para outra janela (ex.: o segundo monitor)" aria-label="Destacar em outra janela" onClick={() => popOut(a.active as 'preview')}>
+            <ArrowSquareOutIcon size={14} />
+          </button>
+        )}
         <button title={maxed ? 'Restaurar (Ctrl+Espaço ou Esc)' : 'Maximizar (Ctrl+Espaço)'} onClick={toggleMax}>
           {maxed ? <ArrowsInIcon size={14} /> : <ArrowsOutIcon size={14} />}
         </button>

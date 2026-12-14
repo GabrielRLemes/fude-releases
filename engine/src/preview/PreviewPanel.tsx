@@ -1,6 +1,6 @@
 // Preview ao vivo (D9 + R1.5/R2.1). Nunca grava saves/perfil: so simula.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { getDef } from '../core/catalog';
 import { findNode } from '../core/graph';
 import { advance, frameOf } from '../core/interpreter';
@@ -12,11 +12,7 @@ import { FudeEmpty } from '../editor/fude';
 import { useUi } from '../editor/layout/uiStore';
 import { useEditor } from '../editor/store';
 import { Stage } from './Stage';
-
-interface Snap {
-  state: RunState;
-  editVersion: number;
-}
+import { usePreviewSession } from './previewSession';
 
 /** Node de fluxo que o preview deve mostrar para a selecao (fx/estilo -> node que os consome). */
 function previewTarget(project: Project, sel: GraphRef | null): GraphRef | null {
@@ -61,18 +57,23 @@ export function PreviewPanel() {
   /** fios do caminho que acabou de tocar animam no grafo */
   const setLivePath = useUi((s) => s.setLivePath);
 
-  const [run, setRun] = useState<RunState | null>(null);
-  const [animKey, setAnimKey] = useState(0);
-  const [effects, setEffects] = useState<ScreenEffect[]>([]);
-  const [effectsKey, setEffectsKey] = useState(0);
-  const [message, setMessage] = useState<string>('Selecione um node para ver a cena.');
-  const [playing, setPlaying] = useState(false);
-  const [cps, setCps] = useState(40);
-  const history = useRef<Snap[]>([]);
-  const snapshots = useRef(new Map<string, Snap>());
-  const prefs = useRef<Record<string, string>>({});
+  // sessao no store (sobrevive a destacar/devolver a previa); history/snapshots/prefs sao mutaveis como os refs antigos
+  const { run, animKey, effects, effectsKey, message, playing, cps } = usePreviewSession();
+  const S = usePreviewSession.getState;
+  const put = S().set;
+  const setRun = (r: RunState | null) => put({ run: r });
+  const setMessage = (m: string) => put({ message: m });
+  const setPlaying = (v: boolean) => put({ playing: v });
+
+  // timers no relogio da janela onde a previa esta (a filha nao congela quando a principal vai para segundo plano)
+  const root = useRef<HTMLDivElement>(null);
+  const win = () => root.current?.ownerDocument.defaultView ?? window;
   const waitTimer = useRef<number | null>(null);
   const pendingFrame = useRef(0);
+
+  // projeto trocado: sessao do zero
+  const projectId = project?.meta.projectId ?? null;
+  if (S().projectId !== projectId) S().reset(projectId);
 
   const assetUrl = useCallback(
     (assetId: string | null | undefined) => {
@@ -84,37 +85,41 @@ export function PreviewPanel() {
   );
 
   const show = useCallback((state: RunState, events: GameEvent[], animate = true) => {
-    setRun(state);
-    if (animate) setAnimKey((k) => k + 1);
     const fx = screenEffectsOf(events);
-    setEffects(fx);
-    if (fx.length) setEffectsKey((k) => k + 1);
+    const cur = S();
+    cur.set({
+      run: state,
+      animKey: animate ? cur.animKey + 1 : cur.animKey,
+      effects: fx,
+      effectsKey: fx.length ? cur.effectsKey + 1 : cur.effectsKey,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** mostra o estado no node: snapshot valido do historico (R2.1) ou replay */
   const previewNode = useCallback(
     (target: GraphRef) => {
       if (!project) return;
-      const snap = snapshots.current.get(refKey(target));
+      const snap = S().snapshots.get(refKey(target));
       if (snap && snap.editVersion === editVersion) {
         show(snap.state, [], true);
         setMessage('Mostrando o momento salvo do play atual.');
         return;
       }
-      const res = stateAtNode(project, target, { preferredChoices: prefs.current });
+      const res = stateAtNode(project, target, { preferredChoices: S().prefs });
       // desenha o "antes" e no proximo frame anima o alvo (toca uma vez e para)
       setRun(res.before);
-      pendingFrame.current = requestAnimationFrame(() => show(res.after, res.events, true));
+      pendingFrame.current = win().requestAnimationFrame(() => show(res.after, res.events, true));
       setMessage(res.message ?? (res.mode === 'replay' ? 'Estado reconstruído desde o Início.' : ''));
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [project, editVersion, show],
   );
 
   const resetPlay = () => {
-    cancelAnimationFrame(pendingFrame.current);
-    history.current = [];
-    snapshots.current.clear();
-    if (waitTimer.current) window.clearTimeout(waitTimer.current);
+    win().cancelAnimationFrame(pendingFrame.current);
+    put({ history: [], snapshots: new Map() });
+    if (waitTimer.current) win().clearTimeout(waitTimer.current);
   };
 
   const step = useCallback(
@@ -122,8 +127,8 @@ export function PreviewPanel() {
       if (!project || !run) return;
       const r = advance(project, run, input);
       if (r.state === run) return;
-      history.current.push({ state: run, editVersion });
-      if (r.state.blocker && r.state.blocker.kind !== 'error') snapshots.current.set(refKey(r.state.blocker.ref), { state: r.state, editVersion });
+      S().history.push({ state: run, editVersion });
+      if (r.state.blocker && r.state.blocker.kind !== 'error') S().snapshots.set(refKey(r.state.blocker.ref), { state: r.state, editVersion });
       show(r.state, r.events, true);
       // o node que estava bloqueando (fala, escolha...) e a origem do primeiro fio percorrido
       const from = run.blocker?.ref;
@@ -131,6 +136,7 @@ export function PreviewPanel() {
       setLivePath(from && !(first && first.graphId === from.graphId && first.nodeId === from.nodeId) ? [from, ...r.path] : r.path);
       setPlaying(true);
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [project, run, editVersion, show, setLivePath],
   );
 
@@ -145,15 +151,16 @@ export function PreviewPanel() {
       const sceneId = sceneBefore(found.graph, target.nodeId) ?? target.nodeId;
       const sceneRef = { graphId: target.graphId, nodeId: sceneId };
       resetPlay();
-      const res = stateAtNode(project, sceneRef, { preferredChoices: prefs.current });
+      const res = stateAtNode(project, sceneRef, { preferredChoices: S().prefs });
       const r = advance(project, res.before, { kind: 'continue' });
-      if (r.state.blocker && r.state.blocker.kind !== 'error') snapshots.current.set(refKey(r.state.blocker.ref), { state: r.state, editVersion });
+      if (r.state.blocker && r.state.blocker.kind !== 'error') S().snapshots.set(refKey(r.state.blocker.ref), { state: r.state, editVersion });
       setRun(res.before);
-      pendingFrame.current = requestAnimationFrame(() => show(r.state, r.events, true));
+      pendingFrame.current = win().requestAnimationFrame(() => show(r.state, r.events, true));
       setLivePath(r.path);
       setPlaying(true);
       setMessage(`Tocando desde "${String(findNode(project, sceneRef)?.node.data.name ?? 'Início')}".`);
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [project, selected, editVersion, show, setLivePath],
   );
 
@@ -163,18 +170,27 @@ export function PreviewPanel() {
   }, [playing, setLivePath]);
   useEffect(() => () => setLivePath(null), [setLivePath]);
 
-  // selecao/edicao -> preview do node (debounce ~150 ms). Cena selecionada -> toca a cena.
+  // edicao -> zera o play. A sessao lembra a versao ja vista: remontar a vista (destacar/devolver) nao zera nada.
   useEffect(() => {
+    if (S().seenEdit === editVersion) return;
+    const first = S().seenEdit === null;
+    put({ seenEdit: editVersion });
+    if (first && S().run) return;
     resetPlay();
-    setPlaying(false);
-    setRun(null);
+    put({ playing: false, run: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editVersion]);
 
+  // selecao/edicao -> preview do node (debounce ~150 ms). Cena selecionada -> toca a cena.
   useEffect(() => {
     if (!project) return;
     const target = previewTarget(project, selected);
     if (!target) return;
-    const t = window.setTimeout(() => {
+    const key = `${refKey(target)}@${editVersion}`;
+    if (S().seenSel === key) return;
+    const w = win();
+    const t = w.setTimeout(() => {
+      put({ seenSel: key });
       const node = findNode(project, target)?.node;
       if (node?.type === 'scene') playScene(target);
       else {
@@ -183,8 +199,8 @@ export function PreviewPanel() {
       }
     }, 150);
     return () => {
-      window.clearTimeout(t);
-      cancelAnimationFrame(pendingFrame.current);
+      w.clearTimeout(t);
+      w.cancelAnimationFrame(pendingFrame.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.graphId, selected?.nodeId, editVersion]);
@@ -193,14 +209,16 @@ export function PreviewPanel() {
   useEffect(() => {
     // atraso antes de uma fala (resume 'self') tambem corre no preview estatico, senao a fala selecionada nunca aparece
     if (run?.blocker?.kind !== 'wait' || (!playing && run.blocker.resume !== 'self')) return;
-    waitTimer.current = window.setTimeout(() => step({ kind: 'continue' }), run.blocker.seconds * 1000);
+    const w = win();
+    waitTimer.current = w.setTimeout(() => step({ kind: 'continue' }), run.blocker.seconds * 1000);
     return () => {
-      if (waitTimer.current) window.clearTimeout(waitTimer.current);
+      if (waitTimer.current) w.clearTimeout(waitTimer.current);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, run, step]);
 
   const back = () => {
-    const prev = history.current.pop();
+    const prev = S().history.pop();
     if (prev) show(prev.state, [], false);
     setLivePath(null);
   };
@@ -211,7 +229,7 @@ export function PreviewPanel() {
       return;
     }
     if (b.kind === 'choice') {
-      const pref = prefs.current[refKey(b.ref)];
+      const pref = S().prefs[refKey(b.ref)];
       const opt = b.options.find((o) => o.id === pref) ?? b.options[0];
       if (opt) step({ kind: 'choose', optionId: opt.id });
     } else if (b.kind === 'screen') {
@@ -224,12 +242,12 @@ export function PreviewPanel() {
 
   if (!project) return null;
   return (
-    <div className="preview-panel">
+    <div className="preview-panel" ref={root}>
       <div className="preview-toolbar">
         <button title="Tocar a cena do node selecionado desde o começo" onClick={() => playScene()}>
           <PlayIcon weight="fill" /> Play cena
         </button>
-        <button title="Voltar" aria-label="Voltar" onClick={back} disabled={history.current.at(-1)?.editVersion !== editVersion}>
+        <button title="Voltar" aria-label="Voltar" onClick={back} disabled={S().history.at(-1)?.editVersion !== editVersion}>
           <SkipBackIcon weight="fill" />
         </button>
         <button title="Avançar" aria-label="Avançar" onClick={forward} disabled={!run?.blocker && !run?.cursor}>
@@ -249,7 +267,7 @@ export function PreviewPanel() {
         </button>
         <label className="cps">
           texto
-          <input type="range" min={0} max={120} value={cps} onChange={(e) => setCps(Number(e.target.value))} />
+          <input type="range" min={0} max={120} value={cps} onChange={(e) => put({ cps: Number(e.target.value) })} />
         </label>
       </div>
       <div className="preview-fit">
@@ -273,7 +291,7 @@ export function PreviewPanel() {
           onAdvance={() => step({ kind: 'continue' })}
           onChoose={(optionId) => {
             const b = run?.blocker;
-            if (b?.kind === 'choice') prefs.current[refKey(b.ref)] = optionId;
+            if (b?.kind === 'choice') S().prefs[refKey(b.ref)] = optionId;
             step({ kind: 'choose', optionId });
           }}
           onScreen={(result) => step({ kind: 'screen', result })}

@@ -10,6 +10,8 @@ import { InterfacePanel } from '../InterfacePanel';
 import { Palette } from '../Palette';
 import { ChaptersPanel, ChapterSelect } from '../panels/ChaptersPanel';
 import { ScriptPanel } from '../panels/ScriptPanel';
+import { StoryboardPanel } from '../panels/StoryboardPanel';
+import { isLabId, labById } from '../../labs/registry';
 import { usePrefs } from '../prefs';
 import { AssetsPanel, CharactersPanel, ProblemsPanel, VariablesPanel } from '../ProjectPanels';
 import { useEditor } from '../store';
@@ -48,11 +50,18 @@ function PreviewPane() {
 // so a edicao full carrega o gerador; na lite o import some do build
 const GeneratorWindow = HAS_GENERATOR ? lazy(() => import('../generator/GeneratorWindow').then((m) => ({ default: m.GeneratorWindow }))) : null;
 
+/** o painel esta numa janela destacada (etapa 5) */
+export const InPopoutCtx = createContext(false);
+
 function GeneratorPane() {
   const setLayout = usePrefs((s) => s.setLayout);
+  const dockBack = usePrefs((s) => s.dockBack);
   const full = useUi((s) => s.genFullscreen);
   const setFull = useUi((s) => s.setGenFullscreen);
+  const popped = useContext(InPopoutCtx);
   if (!GeneratorWindow) return null;
+  // na janela destacada: sem tela cheia; fechar = devolver a janela principal
+  if (popped) return <Suspense fallback={null}><GeneratorWindow docked onClose={() => dockBack('generator')} /></Suspense>;
   return <Suspense fallback={null}><GeneratorWindow docked={!full} onToggleFullscreen={() => setFull(!full)} onClose={() => { setFull(false); setLayout((l) => closePanel(l, 'generator')); }} /></Suspense>;
 }
 
@@ -81,7 +90,11 @@ export function PanelView({ id }: { id: PanelId }) {
       return <ProblemsPanel issues={issues} />;
     case 'script':
       return <ScriptPanel />;
+    case 'storyboard':
+      return <StoryboardPanel />;
     case 'generator':
       return <GeneratorPane />;
+    default:
+      return isLabId(id) ? <>{labById(id)?.render() ?? null}</> : null;
   }
 }

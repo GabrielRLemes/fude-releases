@@ -1,3 +1,5 @@
+// labs primeiro: as preferencias validam os paineis deles ao carregar
+import './labs';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';

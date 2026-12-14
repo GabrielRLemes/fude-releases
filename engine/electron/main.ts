@@ -1,7 +1,8 @@
 // App desktop (plano .dupla/rodadas/2026-12-13-app-windows.md, D1-D7 + R1).
 // Sem porta TCP: front e API servidos pelo esquema privilegiado vnstudio://app via protocol.handle.
 
-import { app, BrowserWindow, dialog, Menu, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, Menu, protocol, screen, session, shell } from 'electron';
+import { allowedPanel, fitBounds, type Panel } from './popouts';
 import fs from 'node:fs';
 import { connect } from 'node:net';
 import path from 'node:path';
@@ -33,6 +34,7 @@ const CSP = [
   "object-src 'none'",
   "base-uri 'none'",
   "frame-ancestors 'none'",
+  "frame-src 'none'",
 ].join('; ');
 
 const MIME: Record<string, string> = {
@@ -147,6 +149,7 @@ function registerDesktopApi(win: BrowserWindow, dir: string, store: Store) {
   handle('ui:set-zoom', (factor) => {
     if (typeof factor !== 'number' || !Number.isFinite(factor)) throw new Error('Escala inválida.');
     wc.setZoomFactor(Math.max(0.8, Math.min(1.5, factor)));
+    for (const child of popouts.values()) child.webContents.setZoomFactor(wc.getZoomFactor());
     return wc.getZoomFactor();
   });
   handle('ui:get-zoom', () => wc.getZoomFactor());
@@ -271,6 +274,79 @@ function buildMenu(win: BrowserWindow, dir: string) {
   ]);
 }
 
+let mainWindow: BrowserWindow | null = null;
+const popouts = new Map<Panel, BrowserWindow>();
+
+function registerPopouts(win: BrowserWindow) {
+  const wc = win.webContents;
+  const file = path.join(profileDir, 'popouts.json');
+  const bounds: Partial<Record<Panel, Electron.Rectangle>> = {};
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    bounds.preview = saved.preview;
+    bounds.generator = saved.generator;
+  } catch { /* primeiro uso ou arquivo invalido */ }
+
+  wc.setWindowOpenHandler(details => {
+    // HandlerDetails nao identifica o frame emissor. A CSP proibe subframes.
+    const panel = allowedPanel(mainWindow?.webContents === wc,
+      isAppUrl(wc.mainFrame.url) && wc.mainFrame.frames.length === 0, __HAS_GENERATOR__, details);
+    if (!panel) return { action: 'deny' };
+    const current = popouts.get(panel);
+    if (current && !current.isDestroyed()) {
+      if (current.isMinimized()) current.restore();
+      current.focus();
+      return { action: 'deny' };
+    }
+    return {
+      action: 'allow',
+      outlivesOpener: true,
+      overrideBrowserWindowOptions: {
+        ...fitBounds(bounds[panel], screen.getPrimaryDisplay().workArea, screen.getAllDisplays().map(d => d.workArea)),
+        autoHideMenuBar: true,
+        backgroundColor: '#1b1d22',
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
+          spellcheck: false, zoomFactor: wc.getZoomFactor() },
+      },
+    };
+  });
+  wc.on('did-create-window', (child, details) => {
+    const panel = details.frameName === 'fude-pop-preview' ? 'preview' : 'generator';
+    popouts.set(panel, child);
+    child.removeMenu();
+    child.webContents.setZoomFactor(wc.getZoomFactor());
+    // filha nao tem menu: F11 (tela cheia da propria filha) e escala da interface (repassada a principal)
+    child.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return;
+      if (input.key === 'F11') {
+        event.preventDefault();
+        child.setFullScreen(!child.isFullScreen());
+        return;
+      }
+      if (!(process.platform === 'darwin' ? input.meta : input.control) || input.alt) return;
+      const dir = input.key === '=' || input.key === '+' ? 1 : input.key === '-' ? -1 : input.key === '0' ? 0 : null;
+      if (dir === null) return;
+      event.preventDefault();
+      if (!wc.isDestroyed()) wc.send('ui:scale-step', dir);
+    });
+    // guarda os limites a cada move/resize (window.close() vindo da principal nao emite 'close') e grava com atraso
+    const keep = () => { if (!child.isDestroyed()) bounds[panel] = child.getNormalBounds(); };
+    const write = () => {
+      try { fs.writeFileSync(file, JSON.stringify(bounds)); }
+      catch (err) { console.warn('Falha ao salvar limites dos painéis.', err); }
+    };
+    let timer: NodeJS.Timeout | undefined;
+    const later = () => { keep(); clearTimeout(timer); timer = setTimeout(write, 400); };
+    child.on('move', later);
+    child.on('resize', later);
+    child.on('close', keep);
+    child.once('closed', () => { clearTimeout(timer); write(); popouts.delete(panel); });
+  });
+  win.once('closed', () => {
+    for (const child of popouts.values()) child.destroy();
+  });
+}
+
 function createWindow(dir: string, store: Store): BrowserWindow {
   const win = new BrowserWindow({
     width: 1600,
@@ -291,6 +367,7 @@ function createWindow(dir: string, store: Store): BrowserWindow {
   Menu.setApplicationMenu(buildMenu(win, dir));
   win.setMenuBarVisibility(false);
   registerDesktopApi(win, dir, store);
+  registerPopouts(win);
   win.once('ready-to-show', () => {
     win.maximize();
     win.show();
@@ -319,7 +396,6 @@ function createWindow(dir: string, store: Store): BrowserWindow {
 if (!app.requestSingleInstanceLock() || process.argv.includes(quitFlag)) {
   app.quit();
 } else {
-  let mainWindow: BrowserWindow | null = null;
 
   enqueueProjects(process.argv, process.cwd());
   app.on('second-instance', (_event, argv, cwd) => {
@@ -346,10 +422,10 @@ if (!app.requestSingleInstanceLock() || process.argv.includes(quitFlag)) {
   app.on('web-contents-created', (_e, wc) => {
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
     wc.on('will-navigate', (e, url) => {
-      if (!isAppUrl(url)) e.preventDefault();
+      if (mainWindow?.webContents !== wc || !isAppUrl(url)) e.preventDefault();
     });
     wc.on('will-redirect', (e, url) => {
-      if (!isAppUrl(url)) e.preventDefault();
+      if (mainWindow?.webContents !== wc || !isAppUrl(url)) e.preventDefault();
     });
     wc.on('will-attach-webview', (e) => e.preventDefault());
   });

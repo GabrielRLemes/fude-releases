@@ -36,6 +36,10 @@ export interface AdvanceOptions {
   maxSteps?: number;
   /** para quando ESTE node for executado (usado pelo replay do preview) */
   stopAt?: GraphRef;
+  /** Interrompe antes de executar o primeiro node fora deste grafo. */
+  stopBeforeLeavingGraph?: string;
+  /** Para tambem em erros recuperaveis, para inspecao do caminho. */
+  stopOnError?: boolean;
 }
 
 export interface AdvanceOutcome extends AdvanceResult {
@@ -47,6 +51,8 @@ export interface AdvanceOutcome extends AdvanceResult {
   beforeTarget: RunState | null;
   /** quantos nodes foram executados */
   steps: number;
+  leftTo?: GraphRef;
+  stepLimitReached?: boolean;
 }
 
 // ---------------------------------------------------------------- estado
@@ -535,12 +541,16 @@ export function advance(project: Project, prev: RunState, input: AdvanceInput, o
   let steps = 0;
 
   while (cursor) {
+    if (opts.stopBeforeLeavingGraph !== undefined && cursor.graphId !== opts.stopBeforeLeavingGraph) {
+      state.cursor = cursor;
+      return { state, events, path, stopped: false, beforeTarget, steps, leftTo: cursor };
+    }
     if (steps >= maxSteps) {
       const msg = `Mais de ${maxSteps} nodes sem pausa: provável loop sem fala/escolha.`;
       events.push({ type: 'error', ref: cursor, message: msg });
       state.blocker = errorBlocker(cursor, msg);
       state.cursor = cursor;
-      return { state, events, path, stopped: false, beforeTarget, steps };
+      return { state, events, path, stopped: false, beforeTarget, steps, stepLimitReached: true };
     }
     const found = findNode(project, cursor);
     if (!found) {
@@ -554,6 +564,12 @@ export function advance(project: Project, prev: RunState, input: AdvanceInput, o
     path.push(cursor);
     steps += 1;
     const r = execNode(project, found.graph, found.node, state, events, motion, resumeSelf && steps === 1);
+    const last = events.at(-1);
+    if (opts.stopOnError && last?.type === 'error' && !r.block) {
+      state.blocker = errorBlocker(last.ref, last.message);
+      state.cursor = cursor;
+      return { state, events, path, stopped: false, beforeTarget, steps };
+    }
     if (r.block) {
       state.blocker = r.block;
       state.cursor = r.block.ref;

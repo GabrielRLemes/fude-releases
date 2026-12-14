@@ -53,10 +53,12 @@ import {
   SparkleIcon,
   UserIcon,
   WarningIcon,
+  FilmStripIcon,
 } from '@phosphor-icons/react';
-import type { PanelId } from './layout/model';
+import type { CorePanelId, PanelId } from './layout/model';
+import { isLabId, labById } from '../labs/registry';
 
-export const PANEL_ICON: Record<PanelId, Icon> = {
+export const PANEL_ICON: Record<CorePanelId, Icon> = {
   graph: GraphIcon,
   inspector: SlidersHorizontalIcon,
   preview: MonitorPlayIcon,
@@ -68,6 +70,7 @@ export const PANEL_ICON: Record<PanelId, Icon> = {
   gameUi: LayoutIcon,
   problems: WarningIcon,
   script: ChatTextIcon,
+  storyboard: FilmStripIcon,
   generator: SparkleIcon,
 };
 
@@ -121,6 +124,6 @@ export function NodeIcon({ type, size = '1.1em' }: { type: string; size?: number
 
 /** icone do painel no tamanho do texto ao redor */
 export function PanelIcon({ id, size = '1.15em' }: { id: PanelId; size?: number | string }) {
-  const I = PANEL_ICON[id];
+  const I = isLabId(id) ? (labById(id)?.icon ?? CircleIcon) : PANEL_ICON[id];
   return <I size={size} className="ph" aria-hidden />;
 }

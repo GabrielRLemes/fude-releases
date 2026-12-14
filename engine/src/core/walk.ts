@@ -1,0 +1,96 @@
+import { findNode, graphById, startOf } from './graph';
+import { advance, DEFAULT_MAX_STEPS, frameOf, newRunState } from './interpreter';
+import { refKey, type AdvanceInput, type Frame, type GameEvent, type GraphRef, type Project } from './types';
+
+export type ShotKind = 'dialogue' | 'choice' | 'wait' | 'screen' | 'end' | 'jump' | 'error' | 'stuck' | 'limit';
+export interface Shot {
+  index: number;
+  ref: GraphRef | null;
+  kind: ShotKind;
+  frame: Frame;
+  speakerName: string | null;
+  text: string;
+  speed: number;
+  sceneName: string | null;
+  events: GameEvent[];
+  options?: { id: string; text: string }[];
+  chosen?: string;
+  seconds?: number;
+  jumpTo?: GraphRef;
+  message?: string;
+}
+export interface Walk { graphId: string; shots: Shot[]; unreached: GraphRef[] }
+
+export function walkChapter(project: Project, graphId: string,
+  opts: { choices?: Record<string, string>; limit?: number; maxSteps?: number } = {}): Walk {
+  const graph = graphById(project, graphId);
+  const start = graph && startOf(graph);
+  const shots: Shot[] = [];
+  const reached = new Set<string>();
+  const visited = new Set<string>();
+  const limit = Number.isFinite(opts.limit) ? Math.floor(opts.limit!) : 400;
+  let remaining = Number.isFinite(opts.maxSteps) ? Math.floor(opts.maxSteps!) : DEFAULT_MAX_STEPS;
+  let state = newRunState(project, start ?? null);
+  let input: AdvanceInput = { kind: 'continue' };
+
+  function add(kind: ShotKind, ref: GraphRef | null, events: GameEvent[], extra: Partial<Shot> = {}) {
+    // O spread descarta motion, que nao e enumeravel.
+    shots.push({ index: shots.length, kind, ref, events, frame: { ...frameOf(state) },
+      sceneName: state.sceneName, speakerName: null, text: '', speed: 1, ...extra });
+  }
+
+  while (start) {
+    if (shots.length >= limit) {
+      add('limit', null, [], { message: 'Limite de quadros atingido.' });
+      break;
+    }
+    const result = advance(project, state, input, { stopBeforeLeavingGraph: graphId, stopOnError: true, maxSteps: remaining });
+    state = result.state;
+    state.log = [];
+    state.seenInRun = [];
+    remaining -= result.steps;
+    const { events, leftTo } = result;
+    const b = state.blocker;
+    if (result.stepLimitReached) {
+      // O limite global da caminhada nao e um erro de roteiro no palco.
+      state.blocker = null;
+      add('limit', state.cursor, events.slice(0, -1), { message: 'Limite de passos atingido.' });
+      break;
+    }
+    if (leftTo) {
+      add('jump', result.path.at(-1) ?? null, events, { jumpTo: leftTo });
+      break;
+    }
+    if (!b || b.kind === 'end' || b.kind === 'screen') {
+      add(b?.kind ?? 'end', b?.ref ?? null, events);
+      break;
+    }
+    if (b.kind === 'error') {
+      const stuck = b.ref && findNode(project, b.ref)?.node.type === 'choice';
+      add(stuck ? 'stuck' : 'error', b.ref, events, { message: b.message });
+      break;
+    }
+    const key = JSON.stringify([refKey(b.ref), b.kind, b.kind === 'wait' && b.resume, state.vars]);
+    if (visited.has(key)) {
+      add('stuck', b.ref, events, { message: 'O caminho voltou ao mesmo ponto sem alterar as variáveis.' });
+      break;
+    }
+    visited.add(key);
+    input = { kind: 'continue' };
+    if (b.kind === 'choice') {
+      const preferred = opts.choices?.[refKey(b.ref)];
+      const chosen = (b.options.find(o => o.id === preferred) ?? b.options[0]!).id;
+      add('choice', b.ref, events, { options: b.options, chosen });
+      input = { kind: 'choose', optionId: chosen };
+    } else if (b.kind === 'wait') {
+      add('wait', b.ref, events, { seconds: b.seconds });
+    } else {
+      reached.add(b.ref.nodeId);
+      add('dialogue', b.ref, events, { text: b.text, speed: b.speed, speakerName: b.speakerName });
+    }
+  }
+
+  const unreached = (graph?.nodes ?? []).filter(n => n.type === 'dialogue' && !reached.has(n.id))
+    .map(n => ({ graphId, nodeId: n.id }));
+  return { graphId, shots, unreached };
+}

@@ -2,6 +2,7 @@
 // Puro (sem React) para validar/migrar preferencias salvas e testar.
 
 import { HAS_GENERATOR } from '../../edition';
+import { isLabId, labById, type LabId } from '../../labs/registry';
 
 // icones dos paineis: editor/icons.tsx (Phosphor)
 export const PANELS = {
@@ -16,11 +17,19 @@ export const PANELS = {
   gameUi: { label: 'Interface do jogo' },
   problems: { label: 'Problemas' },
   script: { label: 'Lista de falas' },
+  storyboard: { label: 'Storyboard' },
   generator: { label: 'Gerador' },
 } as const;
-export type PanelId = keyof typeof PANELS;
+export type CorePanelId = keyof typeof PANELS;
+/** painel do app ou de um lab (labs/registry.ts) */
+export type PanelId = CorePanelId | LabId;
 /** paineis desta edicao: a lite nao tem o gerador (layouts salvos com ele sao filtrados no validateLayout) */
-export const PANEL_IDS = (Object.keys(PANELS) as PanelId[]).filter((p) => HAS_GENERATOR || p !== 'generator');
+export const PANEL_IDS = (Object.keys(PANELS) as CorePanelId[]).filter((p) => HAS_GENERATOR || p !== 'generator');
+/** paineis que podem ir para outra janela (etapa 5; o grafo ficou para depois) */
+export const POPPABLE: readonly CorePanelId[] = HAS_GENERATOR ? ['preview', 'generator'] : ['preview'];
+export const isPoppable = (p: unknown): p is CorePanelId => POPPABLE.includes(p as CorePanelId);
+
+export const panelLabel = (p: PanelId): string => (isLabId(p) ? (labById(p)?.label ?? p) : PANELS[p].label);
 
 export const AREAS = ['left', 'main', 'bottomA', 'bottomB', 'rightTop', 'rightBottom'] as const;
 export type AreaId = (typeof AREAS)[number];
@@ -110,7 +119,7 @@ export const WORKSPACES: Record<string, { label: string; hint: string; layout: L
         left: area(['chapters', 'assets', 'characters', 'variables', 'palette', 'gameUi']),
         main: area(['preview']),
         bottomA: area(['problems']),
-        bottomB: area(['script']),
+        bottomB: area(['script', 'storyboard'], 'storyboard'),
         rightTop: area(['graph']),
         rightBottom: area(['inspector']),
       },
@@ -127,8 +136,14 @@ function pair<T extends number[]>(x: unknown, n: number): x is T {
   return Array.isArray(x) && x.length === n && x.every((v) => num(v, 0, 100)) && Math.abs(x.reduce((a: number, b: number) => a + b, 0) - 100) < 1.5;
 }
 
+/** o que pode aparecer nas areas alem dos paineis do app: labs ligados; e o que nunca aparece: paineis destacados */
+export interface LayoutRules {
+  labs?: ReadonlySet<string>;
+  hide?: ReadonlySet<string>;
+}
+
 /** valida um layout salvo; devolve null se estiver corrompido (quem chama restaura o padrao) */
-export function validateLayout(x: unknown): LayoutState | null {
+export function validateLayout(x: unknown, rules: LayoutRules = {}): LayoutState | null {
   if (!x || typeof x !== 'object') return null;
   const l = x as Partial<LayoutState>;
   if (l.v !== 1 || !l.areas || !l.sizes) return null;
@@ -140,13 +155,16 @@ export function validateLayout(x: unknown): LayoutState | null {
     const a = l.areas[id];
     if (!a || !Array.isArray(a.tabs)) return null;
     const tabs = a.tabs.filter((t): t is PanelId => {
-      if (!PANEL_IDS.includes(t as PanelId) || seen.has(t as PanelId)) return false;
+      const known = PANEL_IDS.includes(t as CorePanelId) || (isLabId(t) && !!labById(t) && !!rules.labs?.has(t));
+      if (!known || rules.hide?.has(t) || seen.has(t as PanelId)) return false;
       seen.add(t as PanelId); // marca ja na filtragem: duplicata na mesma area tambem sai
       return true;
     });
     areas[id] = { tabs, active: a.active && tabs.includes(a.active) ? a.active : (tabs[0] ?? null), collapsed: !!a.collapsed };
   }
-  return { v: 1, areas, sizes: structuredClone(s) as Sizes, maximized: l.maximized && AREAS.includes(l.maximized) ? l.maximized : null };
+  // area maximizada que ficou vazia (painel removido/destacado/lab desligado) nao prende a tela
+  const max = l.maximized && AREAS.includes(l.maximized) && areas[l.maximized].tabs.length ? l.maximized : null;
+  return { v: 1, areas, sizes: structuredClone(s) as Sizes, maximized: max };
 }
 
 /** onde um painel esta aberto (cada painel aparece em no maximo uma area) */

@@ -46,6 +46,7 @@ function glyphStyle(g: Glyph, n: number): React.CSSProperties {
 }
 
 export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onDone }: Props) {
+  const root = useRef<HTMLSpanElement>(null);
   const parsed = useMemo(() => parseMarkup(text), [text]);
   const [shown, setShown] = useState(complete ? parsed.glyphs.length : 0);
   const doneRef = useRef(onDone);
@@ -65,20 +66,22 @@ export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onD
     }
     setShown(0);
     const total = typingDuration(parsed, cps, nodeSpeed);
-    const t0 = performance.now();
+    const view = root.current?.ownerDocument.defaultView;
+    if (!view) return;
+    const t0 = view.performance.now();
     let raf = 0;
     const tick = () => {
-      const elapsed = (performance.now() - t0) / 1000;
+      const elapsed = (view.performance.now() - t0) / 1000;
       setShown(visibleCount(parsed, elapsed, cps, nodeSpeed));
       if (elapsed >= total) {
         setShown(parsed.glyphs.length);
         fire();
         return;
       }
-      raf = requestAnimationFrame(tick);
+      raf = view.requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    raf = view.requestAnimationFrame(tick);
+    return () => view.cancelAnimationFrame(raf);
   }, [parsed, cps, nodeSpeed, playKey, complete]);
 
   const box: React.CSSProperties = {};
@@ -88,7 +91,7 @@ export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onD
   if (style?.outline) box.textShadow = `-1px -1px 0 ${style.outline}, 1px -1px 0 ${style.outline}, -1px 1px 0 ${style.outline}, 1px 1px 0 ${style.outline}`;
 
   return (
-    <span className="typing" style={box}>
+    <span ref={root} className="typing" style={box}>
       {parsed.glyphs.map((g, i) =>
         g.ch === '\n' ? (
           <br key={i} />

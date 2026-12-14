@@ -8,10 +8,12 @@ import { askConfirm, askText, notify } from '../dialogs';
 import { usePrefs, UI_SCALE, type EdgeAnim, type EdgeShape, type GridStyle, type NodeShape } from '../prefs';
 import { FudeArt } from '../fude';
 import { PanelIcon } from '../icons';
-import { ArrowUUpLeftIcon, ArrowUUpRightIcon, CheckCircleIcon, PlayIcon, SparkleIcon, WarningIcon, XCircleIcon } from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, ArrowUUpLeftIcon, ArrowUUpRightIcon, CheckCircleIcon, PlayIcon, SparkleIcon, WarningIcon, XCircleIcon } from '@phosphor-icons/react';
 import { useEditor } from '../store';
 import { Menu, type MenuEntry } from './Menu';
-import { openPanel, closePanel, areaOf, PANEL_IDS, PANELS, WORKSPACES } from './model';
+import { openPanel, closePanel, areaOf, isPoppable, PANEL_IDS, panelLabel, POPPABLE, WORKSPACES, type PanelId } from './model';
+import { allLabs, isLabId, labById } from '../../labs/registry';
+import { focusPopout } from './PopoutHost';
 import { commandList } from '../commands';
 import { EDITION, HAS_GENERATOR } from '../../edition';
 import type { ProjectEntry } from '../projectStore';
@@ -113,10 +115,40 @@ export function TopBar({ file, errorCount, warnCount }: {
     { label: 'Restaurar layout do espaço', onClick: () => prefs.resetLayout() },
     { sep: true },
     { heading: 'Painéis' },
-    ...PANEL_IDS.map((p) => {
+    ...[...PANEL_IDS, ...(prefs.labs.filter((x) => labById(x)) as PanelId[])].map((p) => {
       const at = areaOf(prefs.layout, p);
-      return { label: PANELS[p].label, icon: <PanelIcon id={p} />, checked: !!at, onClick: () => prefs.setLayout((l) => (at ? closePanel(l, p) : openPanel(l, p, DEFAULT_AREA[p]))) };
+      const away = isPoppable(p) && !!prefs.popouts[p];
+      return {
+        label: away ? `${panelLabel(p)}  ·  em outra janela` : panelLabel(p),
+        icon: <PanelIcon id={p} />,
+        checked: !!at || away,
+        title: away ? 'Clique para trazer de volta à janela principal' : undefined,
+        onClick: () =>
+          away ? prefs.dockBack(p) : prefs.setLayout((l) => (at ? closePanel(l, p) : openPanel(l, p, isLabId(p) ? 'bottomB' : DEFAULT_AREA[p]))),
+      };
     }),
+    ...(POPPABLE.length
+      ? [
+          { heading: 'Outra janela' },
+          ...POPPABLE.map((p) => ({
+            label: prefs.popouts[p] ? `Devolver ${panelLabel(p)} à janela principal` : `Levar ${panelLabel(p)} para outra janela`,
+            icon: <ArrowSquareOutIcon size="1.15em" />,
+            onClick: () => (prefs.popouts[p] ? prefs.dockBack(p) : prefs.popOut(p)),
+          })),
+        ]
+      : []),
+    ...(allLabs().length
+      ? [
+          { heading: 'Recursos em teste' },
+          ...allLabs().map((lab) => ({
+            label: `${lab.label} (teste)`,
+            title: lab.hint,
+            icon: <PanelIcon id={lab.id} />,
+            checked: prefs.labs.includes(lab.id),
+            onClick: () => prefs.toggleLab(lab.id),
+          })),
+        ]
+      : []),
     { sep: true },
     { heading: 'Escala da interface' },
     {
@@ -265,7 +297,7 @@ export function TopBar({ file, errorCount, warnCount }: {
       {HAS_GENERATOR && (
         <button
           title="Gerar personagens, expressões, variações, cenários e itens com o ComfyUI"
-          onClick={() => prefs.setLayout((l) => openPanel(l, 'generator', areaOf(l, 'generator') ?? 'rightTop'))}
+          onClick={() => (prefs.popouts.generator ? focusPopout('generator') : prefs.setLayout((l) => openPanel(l, 'generator', areaOf(l, 'generator') ?? 'rightTop')))}
         >
           <SparkleIcon size={15} weight="fill" /> <span className="lbl">Gerar</span>
         </button>
@@ -308,6 +340,7 @@ export const DEFAULT_AREA = {
   gameUi: 'left',
   problems: 'bottomA',
   script: 'bottomB',
+  storyboard: 'bottomB',
   generator: 'rightTop',
 } as const;
 
