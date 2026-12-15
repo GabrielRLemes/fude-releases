@@ -4,8 +4,10 @@ import { comfortOf, FULL_COMFORT, FX_DEFS, fxDef, normalizeEffect } from './regi
 
 describe('registro de efeitos de personagem', () => {
   it('preserva ids, campos, limites, padrões e ordem do catálogo 0.7.0', () => {
-    expect(FX_TYPES).toEqual(['fxShake', 'fxPulse', 'fxBlur', 'fxFloat', 'fxGlow', 'fxTint', 'fxFlash']);
-    for (const type of FX_TYPES) {
+    expect(FX_TYPES).toEqual(['fxShake', 'fxPulse', 'fxBlur', 'fxFloat', 'fxGlow', 'fxTint', 'fxFlash', 'fxBreathe', 'fxSilhouette']);
+    expect(getDef('fxSilhouette')!.fields).toEqual([{ key: 'color', label: 'Cor', type: 'color' }]);
+    expect(getDef('fxSilhouette')!.defaults()).toEqual({ kind: 'silhouette', color: '#000000' });
+    for (const type of FX_TYPES.slice(0, -1)) {
       const node = getDef(type)!;
       const kind = type.slice(2).toLowerCase();
       const color = ['glow', 'tint', 'flash'].includes(kind);
@@ -18,14 +20,14 @@ describe('registro de efeitos de personagem', () => {
       expect(node.defaults()).toEqual({ kind, intensity: 0.5, speed: 1, ...(color ? { color: '#ffffff' } : {}) });
     }
     const quick = getDef('showCharacter')!.fields.find(f => f.key === 'quickFx');
-    expect(quick?.options?.map(o => o.value)).toEqual(['none', 'shake', 'pulse', 'float', 'glow', 'blur']);
+    expect(quick?.options?.map(o => o.value)).toEqual(['none', 'shake', 'pulse', 'float', 'glow', 'blur', 'breathe', 'silhouette']);
   });
 
   it('distingue movimento, flashes e máscaras para o palco', () => {
     const defs = Object.values(FX_DEFS);
-    expect(defs.filter(d => d.moving).map(d => d.kind)).toEqual(['shake', 'pulse', 'float']);
+    expect(defs.filter(d => d.moving).map(d => d.kind)).toEqual(['shake', 'pulse', 'float', 'breathe']);
     expect(defs.filter(d => d.flashy).map(d => d.kind)).toEqual(['flash']);
-    expect(defs.filter(d => d.layer === 'mask').map(d => d.kind)).toEqual(['tint', 'flash']);
+    expect(defs.filter(d => d.layer === 'mask').map(d => d.kind)).toEqual(['tint', 'flash', 'silhouette']);
   });
 
   it('limita sem converter texto ou inventar cor em projetos antigos', () => {

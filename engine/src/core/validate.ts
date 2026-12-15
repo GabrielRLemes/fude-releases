@@ -79,7 +79,7 @@ export function validateProject(project: Project): ValidationIssue[] {
         if (typeof cid === 'string' && cid && !project.characters.some((c) => c.id === cid))
           err(`"${def.label}": personagem inexistente.`, ref);
       }
-      if (['showCharacter', 'hideCharacter', 'expression'].includes(node.type) && !d.characterId)
+      if (['showCharacter', 'hideCharacter', 'expression', 'characterAction'].includes(node.type) && !d.characterId)
         err(`"${def.label}": escolha um personagem.`, ref);
       // condicoes tipadas
       const conds: unknown[] = [];

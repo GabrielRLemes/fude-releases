@@ -6,6 +6,7 @@
 import { memo, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import corpo from '../../assets/fude/corpo.webp';
 import { getDef } from '../../core/catalog';
+import { normalizeAct } from '../../core/fx/acts';
 import { normalizeEffect, normalizeQuickEffect } from '../../core/fx/registry';
 import { parseMarkup, typingDuration } from '../../core/text/markup';
 import type { Project, ScreenEffect, StageCharacter, Transition } from '../../core/types';
@@ -21,7 +22,7 @@ export interface FxPreviewProps {
   reducedMotion?: boolean;
 }
 
-const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'screenEffect', 'dialogue', 'textStyle', 'playAudio'];
+const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'characterAction', 'screenEffect', 'dialogue', 'textStyle', 'playAudio'];
 export function hasFxPreview(nodeType: string): boolean {
   const def = getDef(nodeType);
   return supported.includes(nodeType) || (def?.category === 'Efeitos' && def.pure === true);
@@ -86,9 +87,11 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
   const show = type === 'showCharacter';
   const hide = type === 'hideCharacter';
   const scene = type === 'scene';
+  const act = type === 'characterAction' ? normalizeAct(d) : null;
   const bg = type === 'background';
   const text = type === 'textStyle' || type === 'dialogue';
   const transition = (d.transition ?? still) as Transition;
+  const sided = (show || hide) && (transition.kind === 'slide' || transition.kind === 'offscreen') && transition.duration > 0;
   const effect = show ? normalizeQuickEffect(d) : getDef(type)?.category === 'Efeitos' ? normalizeEffect(d) : null;
   const effects = effect ? [effect] : [];
   const screen: ScreenEffect[] = [];
@@ -97,13 +100,14 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
     duration: Number(scene ? d.enterDuration : d.duration),
     intensity: Number(scene ? d.enterIntensity : d.intensity),
     color: String(scene ? d.enterColor : d.color),
+    ...(!scene && d.scope === 'world' && { scope: 'world' as const }),
   });
   const line = type === 'dialogue' ? String(d.text || phrase) : Number(d.size) > 2 ? 'Luz' : 'A noite chegou.';
   const speed = Number(d.speed ?? 1);
   const duration = text ? typingDuration(parseMarkup(line), 14, speed)
-    : screen[0]?.duration ?? (transition.kind === 'none' ? 0 : transition.duration);
+    : act ? act.duration * act.times : screen[0]?.duration ?? (transition.kind === 'none' ? 0 : transition.duration);
   const continuous = effects.length > 0 && !show;
-  const period = Math.max(2.2, duration + 1, ...effects.map(f => (f.kind === 'flash' ? 2 + .5 / f.speed : 2.4 / f.speed)));
+  const period = Math.max(2.2, duration + 1, ...effects.map(f => (f.kind === 'flash' ? 2 + .5 / f.speed : (f.kind === 'breathe' ? 3.6 : 2.4) / f.speed)));
   useEffect(() => {
     if (!playing || (continuous && !reduced)) return;
     const timer = window.setTimeout(() => setCycle(reduced ? 0 : cycle + 1), period * 1000);
@@ -114,27 +118,41 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
   useLayoutEffect(() => {
     if (playing) return;
     // Congela o efeito no ponto representativo, inclusive animacoes da Web Animations API.
-    for (const a of root.current!.getAnimations({ subtree: true })) {
-      a.pause();
-      const duration = Number(a.effect?.getTiming().duration ?? 0);
-      const flash = type === 'fxFlash' || screen[0]?.kind === 'flash' || screen[0]?.kind === 'fadeIn';
-      a.currentTime = duration * (flash ? .04 : .5);
-    }
+    const freeze = () => {
+      for (const a of root.current!.getAnimations({ subtree: true })) {
+        // transicao de CSS nao e do efeito: pausada, ela prenderia o palco no meio do ajuste de escala
+        if ('transitionProperty' in a) continue;
+        a.pause();
+        const duration = Number(a.effect?.getTiming().duration ?? 0);
+        const flash = type === 'fxFlash' || screen[0]?.kind === 'flash' || screen[0]?.kind === 'fadeIn';
+        a.currentTime = duration * (flash ? .04 : act?.kind === 'startle' ? .1 : sided ? (hide ? .75 : .25) : .5);
+      }
+    };
+    freeze();
+    // a reacao so comeca no segundo render do Stage, depois deste efeito e antes de pintar
+    const raf = requestAnimationFrame(freeze);
+    return () => cancelAnimationFrame(raf);
   });
 
   function render(before: boolean) {
     const character: StageCharacter = {
-      characterId: 'sample', expressionId: show || hide || continuous ? 'neutral' : null, source: { graphId: '', nodeId: '' },
+      characterId: 'sample', expressionId: show || hide || act || continuous ? 'neutral' : null, source: { graphId: '', nodeId: '' },
       x: 50, y: 100, flip: false, scale: 1, enter: show ? transition : still, effects: before ? [] : effects,
     };
     const old = { assetId: null, name: '', transition: still };
     const frame: StageProps['frame'] = {
       background: { ...old, transition: bg ? transition : still },
       characters: (hide && !before) || (show && before) || text ? [] : [character],
-      blocker: null, music: null,
+      // a caixa de fala deixa ver o alcance do efeito de tela
+      blocker: type === 'screenEffect' ? {
+        kind: 'dialogue', ref: { graphId: '', nodeId: '' }, speakerId: null, speakerName: null, text: 'Fala', style: null, speed: 1,
+      } : null,
+      music: null,
+      // parado, entrar ou sair com lado mostra o meio do caminho; assim cada lado tem um quadro proprio
       // sem motion o Stage trata o quadro como restaurado e descarta os efeitos de tela
-      motion: playing || screen.length > 0 ? {
+      motion: playing || screen.length > 0 || ((act || sided) && !before) ? {
         background: bg ? old : undefined, entering: show ? ['sample'] : [],
+        ...(act && !before && { acting: [{ ...act, characterId: 'sample' }] }),
         exiting: hide && transition.kind !== 'none' && transition.duration > 0 ? [{ character, transition }] : [],
       } : undefined,
     };

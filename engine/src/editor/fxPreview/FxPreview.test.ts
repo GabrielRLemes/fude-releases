@@ -11,7 +11,7 @@ const render = (nodeType: string, data: Record<string, unknown> = {}) =>
 describe('amostras do editor', () => {
   it('usa a mascote apenas nas amostras de personagem, inclusive com movimento reduzido', () => {
     const effects = NODE_DEFS.filter(def => def.category === 'Efeitos' && def.pure);
-    for (const type of ['showCharacter', 'hideCharacter', ...effects.map(def => def.type)]) {
+    for (const type of ['showCharacter', 'hideCharacter', 'characterAction', ...effects.map(def => def.type)]) {
       const html = render(type);
       expect(html).toContain(`src="${corpo}"`);
       expect(html).not.toContain('char-silhouette');
@@ -21,12 +21,12 @@ describe('amostras do editor', () => {
 
   it('cobre o catálogo visual e ignora lógica', () => {
     const fx = NODE_DEFS.filter(def => def.category === 'Efeitos' && def.pure);
-    expect(fx).toHaveLength(7);
+    expect(fx).toHaveLength(9);
     for (const node of fx) {
       expect(hasFxPreview(node.type)).toBe(true);
       expect(render(node.type)).toContain('fx-' + node.defaults().kind);
     }
-    for (const type of ['screenEffect', 'background', 'scene', 'showCharacter', 'hideCharacter', 'textStyle', 'dialogue']) {
+    for (const type of ['screenEffect', 'background', 'scene', 'showCharacter', 'hideCharacter', 'characterAction', 'textStyle', 'dialogue']) {
       expect(render(type)).toContain('Reproduzir uma vez');
     }
     expect(render('showCharacter', { quickFx: 'glow' })).toContain('fx-glow');

@@ -2,6 +2,7 @@
 // advance() resolve o bloqueante atual com a entrada do host e executa ate o proximo bloqueante.
 
 import { pullInputs } from './data';
+import { normalizeAct, type StageAct } from './fx/acts';
 import { normalizeQuickEffect } from './fx/registry';
 import { bootRef, findNode, graphById, nextOf, variableById } from './graph';
 import type {
@@ -84,6 +85,7 @@ export function newRunState(project: Project, cursor: GraphRef | null = bootRef(
 export interface StageMotion {
   background?: Frame['background'];
   entering: string[];
+  acting?: StageAct[];
   exiting: { character: StageCharacter; transition: Transition }[];
 }
 const motions = new WeakMap<RunState, StageMotion>();
@@ -154,10 +156,21 @@ export function evalCond(project: Project, vars: Record<string, VarValue>, cond:
 const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
-function transitionOf(v: unknown): Transition {
+function transitionOf(v: unknown, actor = false): Transition {
   const t = (v ?? {}) as Partial<Transition>;
-  const kind = t.kind === 'fade' || t.kind === 'dissolve' || t.kind === 'slide' ? t.kind : 'none';
-  return { kind, duration: Math.max(0, num(t.duration, 0.4)) };
+  const kind = t.kind === 'fade' || t.kind === 'dissolve' || t.kind === 'slide'
+    || (actor && t.kind === 'offscreen') ? t.kind : 'none';
+  const transition: Transition = { kind, duration: Math.max(0, num(t.duration, 0.4)) };
+  const side = t.side;
+  if (actor && (kind === 'slide' || kind === 'offscreen')
+    && (side === 'left' || side === 'right' || side === 'top' || side === 'bottom')) transition.side = side;
+  return transition;
+}
+
+function discardActs(motion: StageMotion, characterId: string) {
+  if (!motion.acting) return;
+  motion.acting = motion.acting.filter(a => a.characterId !== characterId);
+  if (!motion.acting.length) delete motion.acting;
 }
 
 /** Substitui {nomeDaVariavel} pelo valor atual. Chaves desconhecidas ficam como estao. */
@@ -273,10 +286,11 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         scale: num(d.scale, 1),
         flip: d.flip === true,
         effects,
-        enter: transitionOf(d.transition),
+        enter: transitionOf(d.transition, true),
         source: ref,
       };
       if (!motion.entering.includes(ch.id)) motion.entering.push(ch.id);
+      discardActs(motion, ch.id);
       motion.exiting = motion.exiting.filter(e => e.character.characterId !== ch.id);
       const i = state.characters.findIndex((c) => c.characterId === ch.id);
       if (i >= 0) state.characters[i] = sc;
@@ -287,11 +301,22 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
     case 'hideCharacter': {
       const characterId = strOrNull(d.characterId);
       const character = state.characters.find(c => c.characterId === characterId);
-      const transition = transitionOf(d.transition);
+      const transition = transitionOf(d.transition, true);
+      if (character) discardActs(motion, character.characterId);
       if (character && transition.kind !== 'none' && transition.duration > 0) {
         motion.exiting.push({ character, transition });
       }
       state.characters = state.characters.filter((c) => c.characterId !== characterId);
+      return { next: out() };
+    }
+
+    case 'characterAction': {
+      const characterId = strOrNull(d.characterId);
+      if (!characterId || !state.characters.some(c => c.characterId === characterId)) {
+        events.push({ type: 'error', ref, message: 'Reação do personagem: personagem não está em cena.' });
+        return { next: out() };
+      }
+      (motion.acting ??= []).push({ characterId, ...normalizeAct(d) });
       return { next: out() };
     }
 
@@ -315,6 +340,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         intensity: Math.min(1, Math.max(0, num(d.intensity, 0.5))),
         duration: Math.max(0, num(d.duration, 0.5)),
       };
+      if (d.scope === 'world') effect.scope = 'world';
       const color = strOrNull(d.color);
       if (color) effect.color = color;
       events.push({ type: 'screenEffect', effect });

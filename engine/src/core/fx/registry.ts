@@ -31,24 +31,27 @@ export const speedParam = {
 const colorParam: FxParamDef = { key: 'color', label: 'Cor', type: 'color', default: '#ffffff' };
 
 function define(kind: EffectKind, label: string, options: {
-  moving?: boolean; color?: boolean; mask?: boolean; flashy?: boolean;
+  moving?: boolean; params?: FxParamDef[]; mask?: boolean; flashy?: boolean;
 } = {}): FxDef {
-  const params: FxParamDef[] = [intensityParam, speedParam];
-  if (options.color) params.push(colorParam);
+  const params = options.params ?? [intensityParam, speedParam];
   return {
     kind, version: 1, label, target: 'character', params,
     moving: !!options.moving, flashy: !!options.flashy, layer: options.mask ? 'mask' : 'stack',
   };
 }
 
+const colored = [intensityParam, speedParam, colorParam];
+
 export const FX_DEFS: Record<EffectKind, FxDef> = {
   shake: define('shake', 'Efeito: tremer', { moving: true }),
   pulse: define('pulse', 'Efeito: pulsar', { moving: true }),
   blur: define('blur', 'Efeito: desfocar'),
   float: define('float', 'Efeito: flutuar', { moving: true }),
-  glow: define('glow', 'Efeito: brilho', { color: true }),
-  tint: define('tint', 'Efeito: tingir', { color: true, mask: true }),
-  flash: define('flash', 'Efeito: piscar', { color: true, mask: true, flashy: true }),
+  glow: define('glow', 'Efeito: brilho', { params: colored }),
+  tint: define('tint', 'Efeito: tingir', { params: colored, mask: true }),
+  flash: define('flash', 'Efeito: piscar', { params: colored, mask: true, flashy: true }),
+  breathe: define('breathe', 'Efeito: respirar', { moving: true }),
+  silhouette: define('silhouette', 'Efeito: silhueta', { params: [{ ...colorParam, default: '#000000' }], mask: true }),
 };
 
 export function fxDef(kind: unknown): FxDef | null {
@@ -66,6 +69,10 @@ export function normalizeEffect(raw: unknown): EffectValue | null {
   const data = raw as Record<string, unknown>;
   const def = fxDef(data.kind);
   if (!def) return null;
+  if (def.kind === 'silhouette') {
+    const color = typeof data.color === 'string' && data.color ? data.color : '#000000';
+    return { kind: def.kind, intensity: 1, speed: 1, color };
+  }
   const effect: EffectValue = {
     kind: def.kind, intensity: clamp(data.intensity, intensityParam), speed: clamp(data.speed, speedParam),
   };
@@ -80,6 +87,8 @@ export const QUICK_FX_OPTIONS = [
   { value: 'float', label: 'Flutuar' },
   { value: 'glow', label: 'Brilhar' },
   { value: 'blur', label: 'Desfocar' },
+  { value: 'breathe', label: 'Respirar' },
+  { value: 'silhouette', label: 'Silhueta' },
 ] satisfies { value: EffectKind; label: string }[];
 
 export function normalizeQuickEffect(data: Record<string, unknown>): EffectValue | null {

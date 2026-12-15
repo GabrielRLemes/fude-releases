@@ -147,7 +147,7 @@ export const OPS_BY_TYPE: Record<VarType, CondOp[]> = {
 
 // ---------------------------------------------------------------- valores de dados
 
-export type EffectKind = 'shake' | 'pulse' | 'blur' | 'float' | 'glow' | 'tint' | 'flash';
+export type EffectKind = 'shake' | 'pulse' | 'blur' | 'float' | 'glow' | 'tint' | 'flash' | 'breathe' | 'silhouette';
 
 export interface EffectValue {
   kind: EffectKind;
@@ -170,8 +170,11 @@ export type DataType = 'effect' | 'textStyle' | 'number' | 'bool' | 'string';
 
 // ---------------------------------------------------------------- runtime
 
+export type TransitionSide = 'left' | 'right' | 'top' | 'bottom';
+
 export interface Transition {
-  kind: 'none' | 'fade' | 'dissolve' | 'slide';
+  kind: 'none' | 'fade' | 'dissolve' | 'slide' | 'offscreen';
+  side?: TransitionSide;
   /** segundos */
   duration: number;
 }
@@ -278,6 +281,7 @@ export type ScreenEffectKind = 'shake' | 'flash' | 'fade' | 'blur' | 'fadeIn' | 
 
 export interface ScreenEffect {
   kind: ScreenEffectKind;
+  scope?: 'world';
   intensity: number;
   duration: number;
   color?: string;

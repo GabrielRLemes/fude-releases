@@ -7,6 +7,7 @@ import {
   DEFAULT_REWIND_CONFIG,
   DEFAULT_SAVE_CONFIG,
 } from './systems/api';
+import { ACT_OPTIONS, normalizeAct } from './fx/acts';
 import { FX_DEFS, intensityParam, QUICK_FX_OPTIONS, speedParam } from './fx/registry';
 import { newId } from './ids';
 import type { DataType, EffectKind, GraphKind } from './types';
@@ -250,6 +251,22 @@ const DEFS: NodeDef[] = [
     defaults: () => ({ characterId: null, expressionId: null }),
   },
   {
+    type: 'characterAction',
+    label: 'Reação do personagem',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      { key: 'characterId', label: 'Personagem', type: 'character' },
+      { key: 'kind', label: 'Reação', type: 'select', options: ACT_OPTIONS },
+      intensityField,
+      { key: 'duration', label: 'Duração por repetição (s)', type: 'number', min: 0.1, max: 3, step: 0.1 },
+      { key: 'times', label: 'Repetições', type: 'number', min: 1, max: 5, step: 1 },
+    ],
+    defaults: () => ({ characterId: null, ...normalizeAct({}) }),
+  },
+  {
     type: 'screenEffect',
     label: 'Efeito de tela',
     category: 'Cena',
@@ -263,11 +280,18 @@ const DEFS: NodeDef[] = [
         type: 'select',
         options: SCREEN_FX_OPTIONS,
       },
+      {
+        key: 'scope', label: 'Alcance', type: 'select',
+        options: [
+          { value: 'all', label: 'Tudo, com a caixa de fala' },
+          { value: 'world', label: 'Só o cenário e os personagens' },
+        ],
+      },
       { key: 'intensity', label: 'Intensidade', type: 'number', min: 0, max: 1, step: 0.05 },
       { key: 'duration', label: 'Duração (s)', type: 'number', min: 0, max: 10, step: 0.1 },
       { key: 'color', label: 'Cor', type: 'color' },
     ],
-    defaults: () => ({ kind: 'shake', intensity: 0.5, duration: 0.5, color: '#ffffff' }),
+    defaults: () => ({ kind: 'shake', scope: 'all', intensity: 0.5, duration: 0.5, color: '#ffffff' }),
   },
   // ------------------------------------------------------------ texto
   {
@@ -482,6 +506,8 @@ const DEFS: NodeDef[] = [
   fxNode('fxGlow', 'glow'),
   fxNode('fxTint', 'tint'),
   fxNode('fxFlash', 'flash'),
+  fxNode('fxBreathe', 'breathe'),
+  fxNode('fxSilhouette', 'silhouette'),
   // ------------------------------------------------------------ sistema
   {
     type: 'gameBoot',

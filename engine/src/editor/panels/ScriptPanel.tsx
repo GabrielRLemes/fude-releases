@@ -19,7 +19,7 @@ export interface ScriptLine {
   nodeId?: string;
 }
 
-const ACTION_TYPES = new Set(['background', 'showCharacter', 'hideCharacter', 'expression', 'screenEffect', 'setVariable', 'remember', 'forget', 'wait', 'playAudio', 'stopAudio', 'textStyle']);
+const ACTION_TYPES = new Set(['background', 'showCharacter', 'hideCharacter', 'characterAction', 'expression', 'screenEffect', 'setVariable', 'remember', 'forget', 'wait', 'playAudio', 'stopAudio', 'textStyle']);
 
 /** roteiro de um grafo, na ordem dos fios; nodes soltos no fim */
 export function buildScript(project: Project, graph: Graph): ScriptLine[] {

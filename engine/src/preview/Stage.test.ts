@@ -100,3 +100,45 @@ it('movimento reduzido nao desenha nenhum efeito de tela (wipe nao vira cortina 
   }));
   expect(html).not.toMatch(/scr-/);
 });
+
+const actor = (data: Record<string, unknown>, opts: { still?: boolean; comfort?: Comfort; url?: string | null } = {}) => {
+  const project = createDemoProject();
+  const ch = project.characters[0]!;
+  const g = new GraphBuilder('g', 'G', 'story');
+  project.graphs = [g.graph];
+  const start = g.node('start');
+  g.chain(start, g.node('showCharacter', { characterId: ch.id, x: 25, scale: 1.5, ...data }), g.node('dialogue', { speakerId: null, text: 'Oi' }));
+  const { state } = advance(project, newRunState(project, { graphId: 'g', nodeId: start }), { kind: 'continue' });
+  const html = renderToStaticMarkup(createElement(Stage, {
+    project, frame: frameOf(state), still: opts.still, comfort: opts.comfort, screenEffects: [], effectsKey: 0, animKey: 1, cps: 20,
+    assetUrl: () => opts.url ?? null,
+  }));
+  return { html, ch };
+};
+
+it('silhueta nao revela nome, expressao nem cor, com e sem imagem, parada ou em movimento', () => {
+  for (const url of [null, 'ator.png']) for (const still of [false, true]) {
+    const { html, ch } = actor({ quickFx: 'silhouette' }, { still, url });
+    expect(html).toContain('fx-silhouette');
+    for (const secret of [ch.name, ch.color, ...ch.expressions.map(e => e.name)]) expect(html).not.toContain(secret);
+    if (url) expect(html).toContain('brightness(0)');
+  }
+  const reduced = actor({ quickFx: 'silhouette' }, { comfort: { reduceMotion: true, noFlashes: true } });
+  expect(reduced.html).toContain('fx-silhouette');
+});
+
+it('respirar fica em repouso no quadro parado e no movimento reduzido', () => {
+  expect(actor({ quickFx: 'breathe' }).html).toContain('fx-breathe');
+  expect(actor({ quickFx: 'breathe' }, { still: true }).html).not.toContain('fx-breathe');
+  expect(actor({ quickFx: 'breathe' }, { comfort: { reduceMotion: true, noFlashes: true } }).html).not.toContain('fx-breathe');
+});
+
+it('efeito de tela so no cenario fica dentro do mundo; o padrao continua sobre tudo', () => {
+  const { project, frame } = scene();
+  const html = (scope?: 'world') => renderToStaticMarkup(createElement(Stage, {
+    project, frame, screenEffects: [{ kind: 'fade', intensity: 1, duration: 1, ...(scope && { scope }) }],
+    effectsKey: 1, animKey: 1, cps: 20, assetUrl: () => null,
+  }));
+  expect(html('world')).toMatch(/class="stage-world"><div class="scr-fade"/);
+  expect(html()).toMatch(/class="stage-content"><div class="scr-fade"/);
+});

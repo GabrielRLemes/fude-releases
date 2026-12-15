@@ -418,7 +418,10 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
       );
     }
     case 'transition': {
-      const t = (v ?? { kind: 'none', duration: 0.4 }) as { kind: string; duration: number };
+      const t = (v ?? { kind: 'none', duration: 0.4 }) as { kind: string; duration: number; side?: string };
+      // lado e "fora da tela" so para personagem; fundo ganha direcao junto com as transicoes novas
+      const actor = 'characterId' in data;
+      const out = f.label === 'Saída';
       return (
         <span className="transition">
           <select value={t.kind} onChange={(e) => put({ ...t, kind: e.target.value })}>
@@ -426,7 +429,16 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
             <option value="fade">fade</option>
             <option value="dissolve">dissolver</option>
             <option value="slide">deslizar</option>
+            {actor && <option value="offscreen">{out ? 'para fora da tela' : 'de fora da tela'}</option>}
           </select>
+          {actor && (t.kind === 'slide' || t.kind === 'offscreen') && (
+            <select aria-label="Lado" title={out ? 'Para que lado sai' : 'De que lado vem'} value={t.side ?? 'right'} onChange={(e) => put({ ...t, side: e.target.value })}>
+              <option value="left">{out ? 'para a esquerda' : 'da esquerda'}</option>
+              <option value="right">{out ? 'para a direita' : 'da direita'}</option>
+              <option value="top">{out ? 'para cima' : 'de cima'}</option>
+              <option value="bottom">{out ? 'para baixo' : 'de baixo'}</option>
+            </select>
+          )}
           <NumberInput value={t.duration} f={{ ...f, min: 0, max: 10, step: 0.1 }} onChange={(d) => put({ ...t, duration: d })} />s
         </span>
       );
@@ -565,6 +577,9 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
   const def = getDef(found.node.type);
   if (!def) return <div className="inspector empty">Tipo desconhecido: {found.node.type}</div>;
   const set = (patch: Data) => updateNodeData(selected, patch);
+  // silhueta nao tem intensidade nem velocidade: esconder pela metade revelaria o personagem
+  const fields = found.node.data.quickFx === 'silhouette'
+    ? def.fields.filter((f) => f.key !== 'quickIntensity' && f.key !== 'quickSpeed') : def.fields;
   const mine = issues.filter((i) => i.ref?.graphId === selected.graphId && i.ref.nodeId === selected.nodeId);
 
   return (
@@ -582,7 +597,7 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
         </div>
       ))}
       {def.fields.length === 0 && <small className="hint">Este node não tem campos.</small>}
-      {def.fields.map((f) => (
+      {fields.map((f) => (
         <label key={f.key} className={`field ${f.type === 'richtext' || f.type === 'items' || f.type === 'cond' ? 'field-block' : ''}`}>
           <span>{f.label}</span>
           <Field f={f} data={found.node.data} set={set} project={project} />

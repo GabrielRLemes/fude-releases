@@ -2,6 +2,8 @@
 .stage-outer { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border-radius: 4px; }
 .stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; font-family: system-ui, sans-serif; color: #fff; user-select: none; }
 .stage-content { position: absolute; inset: 0; }
+/* fundo + atores. Sem z-index nem transform em repouso, para nao criar contexto de empilhamento e mudar a ordem de pintura */
+.stage-world { position: absolute; inset: 0; }
 .stage-overlay { position: absolute; inset: 0; pointer-events: none; }
 .stage-overlay > * { pointer-events: auto; }
 
@@ -27,7 +29,9 @@
   from { opacity: 0; filter: blur(32px) contrast(2); }
   to { opacity: 1; filter: blur(0) contrast(1); }
 }
-@keyframes stage-slide { from { translate: 100% 0; opacity: 0; } to { translate: 0; opacity: 1; } }
+@keyframes stage-slide { from { translate: var(--from-x, 100%) var(--from-y, 0); opacity: 0; } to { translate: 0; opacity: 1; } }
+@keyframes stage-offscreen { from { translate: var(--from-x, 0) var(--from-y, 0); } to { translate: 0 0; } }
+.char-act { transform-origin: 50% 100%; }
 
 /* efeitos de personagem (D5 fx*) */
 .fx { will-change: transform, filter; }
@@ -56,6 +60,12 @@
 @keyframes fxTint { 0%,100% { opacity: calc(var(--i) * .35); } 50% { opacity: calc(var(--i) * .9); } }
 .fx-flash > .tint-layer { animation: fxFlash calc(2s + 0.5s / var(--s)) ease-out infinite; }
 @keyframes fxFlash { 0% { opacity: var(--i); } 18%,100% { opacity: 0; } }
+
+.fx-breathe { animation: fxBreathe calc(3.6s / var(--s)) ease-in-out infinite; transform-origin: 50% 100%; }
+@keyframes fxBreathe { 0%,100% { transform: scaleY(1); } 50% { transform: scaleY(calc(1 + var(--i) * 0.03)); } }
+/* silhueta: cor opaca sobre a imagem ja escurecida (a borda suave nao deixa vazar a cor original) */
+.fx-silhouette > .tint-layer { background: var(--c); opacity: 1; mask-image: var(--mask, none); mask-size: 100% 100%; border-radius: inherit; }
+.char-silhouette > .fx-silhouette { border-radius: inherit; }
 
 /* caixa de fala */
 .dialogue-box { position: absolute; left: 40px; right: 40px; bottom: 28px; min-height: 170px; background: rgba(10,10,20,.82); border: 2px solid rgba(255,255,255,.25);
@@ -103,6 +113,9 @@
 @keyframes scrFadeIn { from { opacity: var(--fadeIn-i); } to { opacity: 0; } }
 .scr-wipe::before { content: ''; position: absolute; inset: 0; background: var(--wipe-c, #000); opacity: var(--wipe-i); z-index: 20; pointer-events: none; animation: scrWipe var(--wipe-d) ease-in-out both; }
 @keyframes scrWipe { from { transform: translateX(0); } to { transform: translateX(101%); } }
+
+/* alcance "so o cenario": acima dos atores, abaixo da caixa de fala; a sobra cobre a borda quando o mundo treme junto */
+.stage-world > [class^="scr-"]::before, .stage-world > [class^="scr-"]::after { z-index: 4; inset: -40px; }
 
 /* barra de botoes do HUD: dentro da caixa (padrao) ou num canto da tela */
 .dialogue-hud { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 12px -14px -10px 0; } /* fluxo normal: a caixa cresce, nunca cobre o texto */

@@ -27,6 +27,7 @@ import '@xyflow/react/dist/style.css';
 import { HandIcon, LassoIcon, SelectionIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent } from 'react';
 import { getDef, type SocketDef } from '../core/catalog';
+import { ACT_OPTIONS } from '../core/fx/acts';
 import { edgePoints, graphFrames, refTargets, variableById } from '../core/graph';
 import { stripMarkup } from '../core/text/markup';
 import type { GEdge, GNode, Graph, Project } from '../core/types';
@@ -70,6 +71,8 @@ export function summarize(project: Project, node: GNode): string {
     }
     case 'hideCharacter':
       return charName(d.characterId);
+    case 'characterAction':
+      return `${charName(d.characterId)}: ${ACT_OPTIONS.find((o) => o.value === d.kind)?.label ?? '—'}${Number(d.times) > 1 ? ` ×${d.times}` : ''}`;
     case 'expression': {
       const ch = project.characters.find((c) => c.id === d.characterId);
       return `${ch?.name ?? '—'} → ${ch?.expressions.find((e) => e.id === d.expressionId)?.name ?? '—'}`;
