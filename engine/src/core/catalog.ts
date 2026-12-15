@@ -7,6 +7,7 @@ import {
   DEFAULT_REWIND_CONFIG,
   DEFAULT_SAVE_CONFIG,
 } from './systems/api';
+import { FX_DEFS, intensityParam, QUICK_FX_OPTIONS, speedParam } from './fx/registry';
 import { newId } from './ids';
 import type { DataType, EffectKind, GraphKind } from './types';
 
@@ -94,33 +95,23 @@ const SCREEN_FX_OPTIONS = [
   { value: 'wipe', label: 'Cortina (varrer)' },
   { value: 'blur', label: 'Desfocar' },
 ];
-const QUICK_FX_OPTIONS = [
-  { value: 'none', label: 'Nenhum' },
-  { value: 'shake', label: 'Tremer' },
-  { value: 'pulse', label: 'Pulsar' },
-  { value: 'float', label: 'Flutuar' },
-  { value: 'glow', label: 'Brilhar' },
-  { value: 'blur', label: 'Desfocar' },
-];
+const { default: quickIntensity, ...intensityField } = intensityParam;
+const { default: quickSpeed, ...speedField } = speedParam;
 
 type Item = { id: string; [k: string]: unknown };
 const items = (data: Record<string, unknown>, key: string): Item[] =>
   Array.isArray(data[key]) ? (data[key] as Item[]).filter((i) => i && typeof i.id === 'string') : [];
 
-const fxNode = (type: string, kind: EffectKind, label: string, withColor = false): NodeDef => ({
+const fxNode = (type: string, kind: EffectKind): NodeDef => ({
   type,
-  label,
+  label: FX_DEFS[kind].label,
   category: 'Efeitos',
   graphKinds: ['story', 'system'],
   pure: true,
   inputs: none,
   outputs: () => [{ id: 'value', label: 'efeito', kind: 'data', dataType: 'effect' }],
-  fields: [
-    { key: 'intensity', label: 'Intensidade', type: 'number', min: 0, max: 1, step: 0.05 },
-    { key: 'speed', label: 'Velocidade', type: 'number', min: 0.1, max: 5, step: 0.1 },
-    ...(withColor ? [{ key: 'color', label: 'Cor', type: 'color' as const }] : []),
-  ],
-  defaults: () => ({ kind, intensity: 0.5, speed: 1, ...(withColor ? { color: '#ffffff' } : {}) }),
+  fields: FX_DEFS[kind].params.map(({ default: _, ...field }) => field),
+  defaults: () => ({ kind, ...Object.fromEntries(FX_DEFS[kind].params.map(p => [p.key, p.default])) }),
 });
 
 const DEFS: NodeDef[] = [
@@ -215,9 +206,9 @@ const DEFS: NodeDef[] = [
       { key: 'scale', label: 'Escala', type: 'number', min: 0.1, max: 4, step: 0.05 },
       { key: 'flip', label: 'Espelhar', type: 'bool' },
       { key: 'transition', label: 'Entrada', type: 'transition' },
-      { key: 'quickFx', label: 'Efeito rápido (sem ligar node)', type: 'select', options: QUICK_FX_OPTIONS },
-      { key: 'quickIntensity', label: 'Intensidade do efeito', type: 'number', min: 0, max: 1, step: 0.05 },
-      { key: 'quickSpeed', label: 'Velocidade do efeito', type: 'number', min: 0.1, max: 5, step: 0.1 },
+      { key: 'quickFx', label: 'Efeito rápido (sem ligar node)', type: 'select', options: [{ value: 'none', label: 'Nenhum' }, ...QUICK_FX_OPTIONS] },
+      { ...intensityField, key: 'quickIntensity', label: 'Intensidade do efeito' },
+      { ...speedField, key: 'quickSpeed', label: 'Velocidade do efeito' },
     ],
     defaults: () => ({
       characterId: null,
@@ -228,8 +219,8 @@ const DEFS: NodeDef[] = [
       flip: false,
       transition: { ...TRANSITION_DEFAULT },
       quickFx: 'none',
-      quickIntensity: 0.5,
-      quickSpeed: 1,
+      quickIntensity,
+      quickSpeed,
     }),
   },
   {
@@ -484,13 +475,13 @@ const DEFS: NodeDef[] = [
     defaults: () => ({ channel: 'music' }),
   },
   // ------------------------------------------------------------ efeitos (dados)
-  fxNode('fxShake', 'shake', 'Efeito: tremer'),
-  fxNode('fxPulse', 'pulse', 'Efeito: pulsar'),
-  fxNode('fxBlur', 'blur', 'Efeito: desfocar'),
-  fxNode('fxFloat', 'float', 'Efeito: flutuar'),
-  fxNode('fxGlow', 'glow', 'Efeito: brilho', true),
-  fxNode('fxTint', 'tint', 'Efeito: tingir', true),
-  fxNode('fxFlash', 'flash', 'Efeito: piscar', true),
+  fxNode('fxShake', 'shake'),
+  fxNode('fxPulse', 'pulse'),
+  fxNode('fxBlur', 'blur'),
+  fxNode('fxFloat', 'float'),
+  fxNode('fxGlow', 'glow'),
+  fxNode('fxTint', 'tint'),
+  fxNode('fxFlash', 'flash'),
   // ------------------------------------------------------------ sistema
   {
     type: 'gameBoot',
@@ -708,6 +699,16 @@ const DEFS: NodeDef[] = [
           { value: 'custom', label: 'Livre (aba Interface)' },
         ],
       },
+      {
+        key: 'speakerFocus',
+        label: 'Destacar quem fala',
+        type: 'select',
+        options: [
+          { value: 'off', label: 'Não' },
+          { value: 'dim', label: 'Escurecer os outros personagens' },
+        ],
+      },
+      { key: 'speakerDim', label: 'Destacar quem fala: quanto escurecer', type: 'number', min: 0, max: 1, step: 0.05 },
     ],
     defaults: () => ({ ...DEFAULT_HUD_CONFIG }),
   },

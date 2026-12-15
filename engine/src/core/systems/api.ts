@@ -72,6 +72,10 @@ export interface HudConfig {
   hudBg: string;
   hudOpacity: number;
   hudTextColor: string;
+  /** destaque de quem fala (etapa 6): 'dim' escurece os outros atores durante a fala */
+  speakerFocus: 'off' | 'dim';
+  /** quanto escurecer os outros atores, 0..1 */
+  speakerDim: number;
 }
 
 export const DEFAULT_SAVE_CONFIG: SaveConfig = {
@@ -119,6 +123,8 @@ export const DEFAULT_HUD_CONFIG: HudConfig = {
   hudBg: '#ffffff',
   hudOpacity: 0.08,
   hudTextColor: '#ffffff',
+  speakerFocus: 'off',
+  speakerDim: 0.45,
 };
 
 // ---------------------------------------------------------------- armazenamento
@@ -247,6 +253,10 @@ export interface PlayerSettings {
   musicVolume: number;
   sfxVolume: number;
   voiceVolume: number;
+  /** 1 = movimento completo, 0 = reduzido */
+  motion: number;
+  /** 1 = permitir flashes, 0 = sem flashes */
+  flashes: number;
 }
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
@@ -256,6 +266,8 @@ export const DEFAULT_SETTINGS: PlayerSettings = {
   musicVolume: 0.8,
   sfxVolume: 1,
   voiceVolume: 1,
+  motion: 1,
+  flashes: 1,
 };
 
 /** Dados persistentes por projeto, fora dos saves (R1.7). */

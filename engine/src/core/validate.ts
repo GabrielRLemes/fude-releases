@@ -2,6 +2,7 @@
 
 import { getDef, socketOf } from './catalog';
 import { wouldCreateDataCycle } from './data';
+import { fxDef, normalizeQuickEffect } from './fx/registry';
 import { findNode, variableById } from './graph';
 import type { GraphRef, Project, ValidationIssue } from './types';
 import { OPS_BY_TYPE } from './types';
@@ -32,6 +33,10 @@ export function validateProject(project: Project): ValidationIssue[] {
       if (def.singleton === 'graph') graphCount.set(node.type, (graphCount.get(node.type) ?? 0) + 1);
 
       const d = node.data;
+      if (def.category === 'Efeitos' && !fxDef(d.kind))
+        warn(`"${def.label}": efeito desconhecido, será ignorado.`, ref);
+      if (node.type === 'showCharacter' && d.quickFx != null && d.quickFx !== 'none' && !normalizeQuickEffect(d))
+        warn(`"${def.label}": efeito rápido desconhecido, será ignorado.`, ref);
       // saidas flow nao ligadas / ligadas mais de uma vez
       for (const s of def.outputs(d)) {
         if (s.kind !== 'flow') continue;

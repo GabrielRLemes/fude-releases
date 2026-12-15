@@ -1,8 +1,9 @@
 // Avaliacao pull dos nodes de dados (D4/R1.3).
 
 import { getDef } from './catalog';
+import { normalizeEffect } from './fx/registry';
 import { incoming } from './graph';
-import type { EffectKind, EffectValue, GNode, Graph, TextStyleValue } from './types';
+import type { GNode, Graph, TextStyleValue } from './types';
 
 const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
@@ -10,16 +11,7 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== 
 function computeNode(node: GNode): unknown {
   const def = getDef(node.type);
   if (!def?.pure) return undefined;
-  if (def.category === 'Efeitos') {
-    const fx: EffectValue = {
-      kind: String(node.data.kind) as EffectKind,
-      intensity: Math.min(1, Math.max(0, num(node.data.intensity, 0.5))),
-      speed: Math.min(5, Math.max(0.1, num(node.data.speed, 1))),
-    };
-    const color = str(node.data.color);
-    if (color) fx.color = color;
-    return fx;
-  }
+  if (def.category === 'Efeitos') return normalizeEffect(node.data) ?? undefined;
   if (node.type === 'textStyle') {
     const style: TextStyleValue = {};
     const font = str(node.data.font);

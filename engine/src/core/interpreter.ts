@@ -2,6 +2,7 @@
 // advance() resolve o bloqueante atual com a entrada do host e executa ate o proximo bloqueante.
 
 import { pullInputs } from './data';
+import { normalizeQuickEffect } from './fx/registry';
 import { bootRef, findNode, graphById, nextOf, variableById } from './graph';
 import type {
   AdvanceInput,
@@ -27,7 +28,6 @@ import type {
 import { refKey } from './types';
 
 const SCREEN_FX: ScreenEffect['kind'][] = ['shake', 'flash', 'fade', 'blur', 'fadeIn', 'wipe'];
-const QUICK_FX: EffectValue['kind'][] = ['shake', 'pulse', 'float', 'glow', 'blur'];
 
 export const DEFAULT_MAX_STEPS = 5000;
 
@@ -263,9 +263,8 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         return { next: out() };
       }
       const effects = pullInputs(graph, node, 'effects') as EffectValue[];
-      const quick = String(d.quickFx ?? 'none');
-      if (QUICK_FX.includes(quick as EffectValue['kind']))
-        effects.push({ kind: quick as EffectValue['kind'], intensity: Math.min(1, Math.max(0, num(d.quickIntensity, 0.5))), speed: Math.max(0.1, num(d.quickSpeed, 1)) });
+      const quick = normalizeQuickEffect(d);
+      if (quick) effects.push(quick);
       const sc: StageCharacter = {
         characterId: ch.id,
         expressionId: strOrNull(d.expressionId) ?? ch.defaultExpressionId,

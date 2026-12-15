@@ -253,6 +253,7 @@ describe('perfil e configurações', () => {
     }));
     expect(limited).toEqual({
       masterVolume: 0, musicVolume: 1, sfxVolume: 0.25, voiceVolume: 1, autoDelay: 10, textSpeed: 200,
+      motion: 1, flashes: 1,
     });
     expect(value(settings.update({ textSpeed: NaN, musicVolume: '2' as unknown as number }))).toEqual(limited);
     expect(createSettingsSystem(opts).get()).toEqual(limited);
@@ -261,6 +262,24 @@ describe('perfil e configurações', () => {
     expect(restored.get()).toEqual({ ...DEFAULT_SETTINGS, textSpeed: 0, autoDelay: 0 });
     expect(value(restored.reset())).toEqual(DEFAULT_SETTINGS);
     expect(createSettingsSystem(opts).get()).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('abre configurações da 0.7.0 sem regravar e persiste os dois controles de conforto', () => {
+    const opts = options();
+    const key = storageKey(opts.projectId, 'settings');
+    const old = '{"textSpeed":28,"autoDelay":2,"masterVolume":0.3,"musicVolume":1,"sfxVolume":0,"voiceVolume":1}';
+    value(opts.storage.set(key, old));
+    const settings = createSettingsSystem(opts);
+    expect(settings.get()).toEqual({ ...JSON.parse(old), motion: 1, flashes: 1 });
+    expect(value(opts.storage.get(key))).toBe(old);
+    value(settings.update({ motion: 0 }));
+    const reopened = createSettingsSystem(opts);
+    expect(reopened.get()).toMatchObject({ motion: 0, flashes: 1, textSpeed: 28 });
+    value(reopened.update({ motion: 1, flashes: 0 }));
+    expect(createSettingsSystem(opts).get()).toMatchObject({ motion: 1, flashes: 0, masterVolume: 0.3 });
+    expect(value(reopened.update({ motion: -1, flashes: 7 }))).toMatchObject({ motion: 0, flashes: 1 });
+    value(opts.storage.set(key, '{"motion":0.8,"flashes":0.1}'));
+    expect(createSettingsSystem(opts).get()).toMatchObject({ motion: 1, flashes: 0 });
   });
 
   it('preserva dados após falha de leitura e tenta persistir novamente', () => {

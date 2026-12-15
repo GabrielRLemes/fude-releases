@@ -25,6 +25,8 @@ import { stripMarkup } from '../core/text/markup';
 import type { AdvanceInput, Blocker, Project, RunState, ScreenEffect } from '../core/types';
 import { refKey } from '../core/types';
 import { Stage } from '../preview/Stage';
+import { useSystemReducedMotion } from '../preview/systemMotion';
+import { comfortOf } from '../core/fx/registry';
 import { askConfirm } from '../editor/dialogs';
 import { AudioManager } from './audio';
 
@@ -81,6 +83,8 @@ export function Player(props: Props) {
   /** partida deixada pelo botao Menu do HUD; e o que a tela de salvar (node saveScreen) grava */
   const [suspended, setSuspended] = useState<RunState | null>(null);
   const lastSeenBefore = useRef(false);
+  const systemReduced = useSystemReducedMotion();
+  const comfort = useMemo(() => comfortOf(settings, systemReduced), [settings, systemReduced]);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const audio = useMemo(() => new AudioManager((id) => assetUrl(id), () => settingsRef.current), [assetUrl]);
@@ -219,6 +223,8 @@ export function Player(props: Props) {
         if (overlay) setOverlay(null);
         else onClose();
       } else if ((e.key === ' ' || e.key === 'Enter') && !overlay) {
+        // controle focado (botao, caixa, campo) recebe a tecla normalmente
+        if ((e.target as HTMLElement | null)?.closest?.('button, input, select, textarea, a, [contenteditable="true"]')) return;
         e.preventDefault();
         document.querySelector('.player .stage')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       }
@@ -291,6 +297,13 @@ export function Player(props: Props) {
     </div>
   );
 
+  // caixa de marcar nativa so responde a Espaco; aqui Enter tambem alterna
+  const toggleOnEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (!e.repeat) e.currentTarget.click();
+  };
+
   const renderSettings = (onBack: () => void, show: Record<string, unknown>) => (
     <div className="player-screen">
       <h2>Configurações</h2>
@@ -314,6 +327,17 @@ export function Player(props: Props) {
               <input type="range" min={0} max={1} step={0.05} value={settings[k]} onChange={(e) => updateSettings({ [k]: Number(e.target.value) })} />
             </label>
           ))}
+        {/* conforto (etapa 6): sempre disponivel, nao depende das opcoes que o autor mostra */}
+        <label className="settings-check" title="Para tremores, efeitos em loop e transições animadas">
+          <input type="checkbox" checked={settings.motion === 0 || systemReduced} disabled={systemReduced} onKeyDown={toggleOnEnter}
+            onChange={(e) => updateSettings({ motion: e.target.checked ? 0 : 1 })} />
+          Reduzir movimento{systemReduced ? ' (ativado pelo sistema)' : ''}
+        </label>
+        <label className="settings-check" title="Troca clarões e piscadas por uma cor fixa">
+          <input type="checkbox" checked={comfort.noFlashes} disabled={comfort.reduceMotion} onKeyDown={toggleOnEnter}
+            onChange={(e) => updateSettings({ flashes: e.target.checked ? 0 : 1 })} />
+          Sem flashes{comfort.reduceMotion ? ' (incluído em reduzir movimento)' : ''}
+        </label>
         <button
           className="link"
           onClick={async () => {
@@ -468,6 +492,7 @@ export function Player(props: Props) {
             screenEffects={effects}
             effectsKey={effectsKey}
             cps={skip ? 0 : settings.textSpeed}
+            comfort={comfort}
             assetUrl={assetUrl}
             onAdvance={() => step({ kind: 'continue' })}
             onChoose={(optionId) => step({ kind: 'choose', optionId })}

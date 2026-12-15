@@ -119,3 +119,13 @@
 .speaker-hidden .speaker { display: none; }
 .dialogue-hud button:disabled, .hud button:disabled { opacity: .4; cursor: default; }
 .dialogue-hud button.on, .hud button.on { background: #2e6bd6; border-color: #3d7cf0; }
+
+/* conforto e quadro parado (etapa 6): estado estatico dos efeitos; nada em loop */
+.fx-static { animation: none !important; will-change: auto; }
+.fx-blur.fx-static { filter: blur(calc(var(--i) * 9px)); }
+.fx-glow.fx-static { filter: drop-shadow(0 0 calc(var(--i) * 18px) var(--c)); }
+.fx-tint.fx-static > .tint-layer { animation: none; opacity: calc(var(--i) * .6); }
+.fx-flash.fx-static > .tint-layer { animation: none; opacity: calc(var(--i) * .3); }
+.char-body { transition: filter .25s ease; }
+.stage-calm .char-body { transition: none; }
+.stage-calm .typing .g, .stage-calm .next-arrow { animation: none !important; }

@@ -1,0 +1,142 @@
+{
+  "project": {
+    "formatVersion": 1,
+    "meta": {
+      "projectId": "fx-070",
+      "title": "FX",
+      "resolution": {
+        "w": 1280,
+        "h": 720
+      },
+      "revision": 1
+    },
+    "assets": [],
+    "characters": [
+      {
+        "id": "a",
+        "name": "Ana",
+        "color": "#ffffff",
+        "expressions": [
+          {
+            "id": "normal",
+            "name": "Normal",
+            "assetId": null
+          }
+        ],
+        "defaultExpressionId": "normal"
+      }
+    ],
+    "variables": [],
+    "graphs": [
+      {
+        "id": "story",
+        "name": "Teste",
+        "kind": "story",
+        "nodes": [
+          {"id":"start","type":"start","position":{"x":280,"y":0},"data":{}},
+          {"id":"show","type":"showCharacter","position":{"x":560,"y":0},"data":{"characterId":"a","expressionId":null,"x":50,"y":100,"scale":1,"flip":false,"transition":{"kind":"fade","duration":0.4},"quickFx":"glow","quickIntensity":0.25,"quickSpeed":1.5}},
+          {"id":"line","type":"dialogue","position":{"x":840,"y":0},"data":{"speakerId":"a","text":"Oi!","speed":1,"delayBefore":0}},
+          {"id":"end","type":"end","position":{"x":1120,"y":0},"data":{"name":"Final"}},
+          {"id":"fxShake","type":"fxShake","position":{"x":1400,"y":0},"data":{"kind":"shake","intensity":0.1,"speed":0.5}},
+          {"id":"fxPulse","type":"fxPulse","position":{"x":1680,"y":0},"data":{"kind":"pulse","intensity":0.2,"speed":1}},
+          {"id":"fxBlur","type":"fxBlur","position":{"x":1960,"y":0},"data":{"kind":"blur","intensity":0.3,"speed":1.5}},
+          {"id":"fxFloat","type":"fxFloat","position":{"x":2240,"y":0},"data":{"kind":"float","intensity":0.4,"speed":2}},
+          {"id":"fxGlow","type":"fxGlow","position":{"x":2520,"y":0},"data":{"kind":"glow","intensity":0.5,"speed":2.5,"color":"#113355"}},
+          {"id":"fxTint","type":"fxTint","position":{"x":2800,"y":0},"data":{"kind":"tint","intensity":0.6,"speed":3,"color":"#225588"}},
+          {"id":"fxFlash","type":"fxFlash","position":{"x":3080,"y":0},"data":{"kind":"flash","intensity":0.7,"speed":3.5,"color":"#ee4499"}}
+        ],
+        "edges": [
+          {"id":"e0","source":"start","sourceHandle":"out","target":"show","targetHandle":"in"},
+          {"id":"e1","source":"show","sourceHandle":"out","target":"line","targetHandle":"in"},
+          {"id":"e2","source":"line","sourceHandle":"out","target":"end","targetHandle":"in"},
+          {"id":"e3","source":"fxShake","sourceHandle":"value","target":"show","targetHandle":"effects","order":6},
+          {"id":"e4","source":"fxPulse","sourceHandle":"value","target":"show","targetHandle":"effects","order":5},
+          {"id":"e5","source":"fxBlur","sourceHandle":"value","target":"show","targetHandle":"effects","order":4},
+          {"id":"e6","source":"fxFloat","sourceHandle":"value","target":"show","targetHandle":"effects","order":3},
+          {"id":"e7","source":"fxGlow","sourceHandle":"value","target":"show","targetHandle":"effects","order":2},
+          {"id":"e8","source":"fxTint","sourceHandle":"value","target":"show","targetHandle":"effects","order":1},
+          {"id":"e9","source":"fxFlash","sourceHandle":"value","target":"show","targetHandle":"effects","order":0}
+        ]
+      }
+    ]
+  },
+  "slot": {
+    "saveVersion": 1,
+    "projectId": "fx-070",
+    "revision": 1,
+    "meta": {
+      "sceneName": null,
+      "progress": 50,
+      "lastLine": "Oi!",
+      "slotId": "m1",
+      "kind": "manual",
+      "savedAt": "2026-12-14T00:00:00.000Z"
+    },
+    "state": {
+      "v": 1,
+      "cursor": {
+        "graphId": "story",
+        "nodeId": "line"
+      },
+      "blocker": {
+        "kind": "dialogue",
+        "ref": {
+          "graphId": "story",
+          "nodeId": "line"
+        },
+        "speakerId": "a",
+        "speakerName": "Ana",
+        "text": "Oi!",
+        "style": null,
+        "speed": 1
+      },
+      "vars": {},
+      "background": null,
+      "characters": [
+        {
+          "characterId": "a",
+          "expressionId": "normal",
+          "x": 50,
+          "y": 100,
+          "scale": 1,
+          "flip": false,
+          "effects": [
+            {"kind":"flash","intensity":0.7,"speed":3.5,"color":"#ee4499"},
+            {"kind":"tint","intensity":0.6,"speed":3,"color":"#225588"},
+            {"kind":"glow","intensity":0.5,"speed":2.5,"color":"#113355"},
+            {"kind":"float","intensity":0.4,"speed":2},
+            {"kind":"blur","intensity":0.3,"speed":1.5},
+            {"kind":"pulse","intensity":0.2,"speed":1},
+            {"kind":"shake","intensity":0.1,"speed":0.5},
+            {"kind":"glow","intensity":0.25,"speed":1.5}
+          ],
+          "enter": {
+            "kind": "fade",
+            "duration": 0.4
+          },
+          "source": {
+            "graphId": "story",
+            "nodeId": "show"
+          }
+        }
+      ],
+      "music": null,
+      "log": [
+        {
+          "speakerName": "Ana",
+          "text": "Oi!",
+          "ref": {
+            "graphId": "story",
+            "nodeId": "line"
+          }
+        }
+      ],
+      "memories": [],
+      "seenInRun": [
+        "story:line"
+      ],
+      "sceneName": null,
+      "dialogueCount": 1
+    }
+  }
+}

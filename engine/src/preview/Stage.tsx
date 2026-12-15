@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Blocker, EffectValue, Frame, GraphRef, Project, ScreenEffect, StageCharacter } from '../core/types';
 import type { StageMotion } from '../core/interpreter';
 import { configOf } from '../core/graph';
+import { FULL_COMFORT, fxDef, type Comfort } from '../core/fx/registry';
 import { DEFAULT_HUD_CONFIG } from '../core/systems/api';
 import { dialogBoxClass, dialogBoxStyle, dialogTextStyle, hudBarStyle, hudButtonVars, HudMock } from './dialogBox';
 import { stripMarkup } from '../core/text/markup';
@@ -26,6 +27,8 @@ export interface StageProps {
   assetUrl: (assetId: string | null | undefined) => string | null;
   editable?: boolean;
   still?: boolean;
+  /** conforto do jogador (etapa 6): movimento reduzido e sem flashes. Ausente = completo. */
+  comfort?: Comfort;
   /** id do node selecionado no editor (destaca o personagem de origem) */
   highlight?: GraphRef | null;
   onCharacterMove?: (source: GraphRef, x: number, y: number) => void;
@@ -44,15 +47,22 @@ export interface StageProps {
   hudMock?: boolean;
 }
 
+const animated = (t: { kind: string; duration: number } | null | undefined) => !!t && t.kind !== 'none' && t.duration > 0;
+
 const sameRef = (a?: GraphRef | null, b?: GraphRef | null) => !!a && !!b && a.graphId === b.graphId && a.nodeId === b.nodeId;
 
-/** Empilha um wrapper por efeito para as transformacoes se somarem (R1.3: ordem importa). */
-function EffectStack({ effects, children }: { effects: EffectValue[]; children: ReactNode }) {
+const fxVars = (fx: EffectValue) => ({ '--i': fx.intensity, '--s': fx.speed, '--c': fx.color ?? '#ffffff' }) as React.CSSProperties;
+
+/**
+ * Empilha um wrapper por efeito para as transformacoes se somarem (R1.3: ordem importa).
+ * `still` (storyboard, movimento reduzido): estado estatico do efeito; o que so move fica em repouso.
+ */
+function EffectStack({ effects, still, children }: { effects: EffectValue[]; still: boolean; children: ReactNode }) {
   return effects.reduceRight<ReactNode>((inner, fx, i) => {
-    if (fx.kind === 'tint' || fx.kind === 'flash') return inner;
-    const vars = { '--i': fx.intensity, '--s': fx.speed, '--c': fx.color ?? '#ffffff' } as React.CSSProperties;
+    const def = fxDef(fx.kind);
+    if (!def || def.layer === 'mask' || (still && def.moving)) return inner;
     return (
-      <div key={i} className={`fx fx-${fx.kind}`} style={vars}>
+      <div key={i} className={`fx fx-${fx.kind} ${still ? 'fx-static' : ''}`} style={fxVars(fx)}>
         {inner}
       </div>
     );
@@ -71,6 +81,10 @@ interface DragState {
 
 export function Stage(props: StageProps) {
   const { frame, project, assetUrl, still } = props;
+  const comfort = props.comfort ?? FULL_COMFORT;
+  /** sem animacao decorativa: storyboard ou movimento reduzido (mesmo estado estatico) */
+  const calm = !!still || comfort.reduceMotion;
+  const noFlash = calm || comfort.noFlashes;
   const editable = !still && props.editable;
   const hud = configOf(project, 'hudConfig', DEFAULT_HUD_CONFIG);
   const boxStyle = dialogBoxStyle(hud);
@@ -95,38 +109,54 @@ export function Stage(props: StageProps) {
     if (still) return;
     // O historico do editor reutiliza snapshots. Voltar nao deve repetir a saida.
     const restore = !motion || (current.current !== motion && seen.current.has(motion));
+    // movimento reduzido: nada transitorio entra no estado (reativar depois nao pode tocar o que foi pulado)
+    const drop = restore || comfort.reduceMotion;
     current.current = motion;
     if (motion) seen.current.add(motion);
-    if (restore || props.screenEffects.length) {
+    if (drop || props.screenEffects.length) {
       setScreen(old => {
-        const effects = restore && motion ? [] : props.screenEffects;
+        const effects = drop ? [] : comfort.noFlashes ? props.screenEffects.filter(fx => fx.kind !== 'flash') : props.screenEffects;
         return old.key === props.effectsKey && old.effects === effects ? old : { effects, key: props.effectsKey };
       });
     }
     // Uma fala curta nao interrompe a saida. Reaparecer ou restaurar cancela a copia.
-    if (restore || motion.background !== undefined) {
-      setBackdrop(!restore ? { key: props.animKey, under: motion.background ?? null } : null);
+    if (drop || motion.background !== undefined) {
+      setBackdrop(!drop ? { key: props.animKey, under: motion.background ?? null } : null);
     }
     setEntries(old => {
-      if (restore) return new Map();
+      if (drop) return new Map();
       const next = new Map(old);
       for (const id of motion?.entering ?? []) next.set(id, props.animKey);
       for (const e of motion?.exiting ?? []) next.delete(e.character.characterId);
       return next;
     });
-    setExits(old => !restore ? [
+    // Saida sem animacao (nenhuma transicao ou movimento reduzido) some na hora: nao ha animationend para esperar.
+    setExits(old => !drop ? [
       ...old.filter(e => !motion.entering.includes(e.character.characterId)
         && !motion.exiting.some(n => n.character.characterId === e.character.characterId)),
-      ...motion.exiting,
+      ...motion.exiting.filter(e => animated(e.transition)),
     ] : []);
   }, [still, motion, props.animKey, props.effectsKey]);
+
+  // Trocar o conforto com o quadro montado descarta o que estava em andamento (saidas, entradas, efeitos de tela).
+  // Sem isso, reativar o movimento ressuscitaria um ator que ja saiu ou repetiria um flash antigo.
+  const comfortKey = `${comfort.reduceMotion}:${comfort.noFlashes}`;
+  const lastComfort = useRef(comfortKey);
+  useLayoutEffect(() => {
+    if (lastComfort.current === comfortKey) return;
+    lastComfort.current = comfortKey;
+    setScreen(old => ({ effects: [], key: old.key }));
+    setExits([]);
+    setEntries(new Map());
+    setBackdrop(null);
+  }, [comfortKey]);
 
   // Animacoes independentes evitam que o desfoque sobrescreva o tremor.
   useLayoutEffect(() => {
     if (still) return;
     const el = content.current!;
     const animations = screen.effects.flatMap(({ kind, duration, intensity }) => {
-      if (duration <= 0) return [];
+      if (duration <= 0 || comfort.reduceMotion) return [];
       const options = { duration: duration * 1000, composite: 'add' as const };
       if (kind === 'blur') return [el.animate({ filter: ['blur(0px)', `blur(${14 * intensity}px)`, 'blur(0px)'] }, options)];
       if (kind !== 'shake') return [];
@@ -135,7 +165,7 @@ export function Stage(props: StageProps) {
       })), options)];
     });
     return () => animations.forEach(a => a.cancel());
-  }, [still, screen]);
+  }, [still, screen, comfort.reduceMotion]);
 
   useLayoutEffect(() => {
     const el = outer.current;
@@ -184,13 +214,21 @@ export function Stage(props: StageProps) {
   };
 
   const background = frame.background;
-  const change = !still && backdrop && background && background.transition.kind !== 'none' && background.transition.duration > 0;
-  const tintLayers = (effects: EffectValue[]) => effects.map((fx, index) =>
-    fx.kind === 'tint' || fx.kind === 'flash' ? (
-      <div key={index} className={`fx-${fx.kind}`} style={{
-        '--i': fx.intensity, '--s': fx.speed, '--c': fx.color ?? '#ffffff',
-      } as React.CSSProperties}><div className="tint-layer" /></div>
-    ) : null);
+  const change = !calm && backdrop && background && animated(background.transition);
+  // tinta e piscar usam mascara; parados viram a tinta fixa (o piscar, fraca)
+  const tintLayers = (effects: EffectValue[]) => effects.map((fx, index) => {
+    const def = fxDef(fx.kind);
+    if (def?.layer !== 'mask') return null;
+    const fixed = calm || (def.flashy && noFlash);
+    return (
+      <div key={index} className={`fx-${fx.kind} ${fixed ? 'fx-static' : ''}`} style={fxVars(fx)}><div className="tint-layer" /></div>
+    );
+  });
+  // destaque de quem fala: escurece os outros atores durante a fala (narrador ou falante fora de cena: ninguem)
+  const speakerId = b?.kind === 'dialogue' ? b.speakerId : null;
+  const focusOn = hud.speakerFocus === 'dim' && !!speakerId && frame.characters.some((c) => c.characterId === speakerId);
+  const dimmed = (characterId: string) => focusOn && characterId !== speakerId;
+  const dimFilter = `brightness(${1 - Math.min(1, Math.max(0, hud.speakerDim)) * 0.6})`;
   const bgLayer = (bg: NonNullable<Frame['background']>, under: boolean) => {
     const url = assetUrl(bg.assetId);
     const anim = !under && change ? { animation: `stage-${bg.transition.kind} ${bg.transition.duration}s ease both` } : undefined;
@@ -202,7 +240,7 @@ export function Stage(props: StageProps) {
   };
 
   return (
-    <div className="stage-outer" ref={outer} inert={still}>
+    <div className={`stage-outer ${calm ? 'stage-calm' : ''}`} ref={outer} inert={still}>
       <div
         className="stage"
         ref={inner}
@@ -210,7 +248,8 @@ export function Stage(props: StageProps) {
         onClick={still ? undefined : clickAdvance}
       >
         <div ref={content} className="stage-content">
-          {!still && screen.effects.map((fx, i) => fx.duration > 0 && fx.kind !== 'shake' && fx.kind !== 'blur' && (
+          {!calm && screen.effects.map((fx, i) => fx.duration > 0 && fx.kind !== 'shake' && fx.kind !== 'blur'
+            && !(fx.kind === 'flash' && noFlash) && (
             <div key={`${screen.key}-${i}`} className={`scr-${fx.kind}`} style={{
               [`--${fx.kind}-d`]: `${fx.duration}s`, [`--${fx.kind}-i`]: fx.intensity, [`--${fx.kind}-c`]: fx.color,
             } as React.CSSProperties} />
@@ -226,9 +265,10 @@ export function Stage(props: StageProps) {
             const x = isDrag ? drag!.x : c.x;
             const y = isDrag ? drag!.y : c.y;
             const exit = still ? undefined : exits.find(e => e.character === c);
-            const transition = still ? null : exit?.transition ?? (entries.has(c.characterId) ? c.enter : null);
-            const animation = transition && transition.kind !== 'none' && transition.duration > 0
+            const transition = calm ? null : exit?.transition ?? (entries.has(c.characterId) ? c.enter : null);
+            const animation = transition && animated(transition)
               ? `stage-${transition.kind} ${transition.duration}s ease ${exit ? 'reverse' : 'normal'} both` : undefined;
+            if (exit && !animation) return null;
             return (
               <div
                 key={`${c.characterId}:${exit ? 'exit' : animation ? entries.get(c.characterId) : 0}`}
@@ -243,16 +283,22 @@ export function Stage(props: StageProps) {
                 onClick={editable ? e => e.stopPropagation() : undefined}
                 title={editable ? 'Arraste para mover; clique para abrir o node' : undefined}
               >
-                <div style={{ transform: `scale(${c.scale}) scaleX(${c.flip ? -1 : 1})`, transformOrigin: '50% 100%' }}>
-                  <EffectStack effects={still ? [] : c.effects}>
+                <div
+                  className="char-body"
+                  style={{
+                    transform: `scale(${c.scale}) scaleX(${c.flip ? -1 : 1})`, transformOrigin: '50% 100%',
+                    filter: !exit && dimmed(c.characterId) ? dimFilter : undefined,
+                  }}
+                >
+                  <EffectStack effects={c.effects} still={calm}>
                     {url ? (
                       <div className="char-img" style={{ '--mask': `url("${url}")` } as React.CSSProperties}>
                         <img src={url} alt={ch?.name ?? ''} draggable={false} />
-                        {!still && tintLayers(c.effects)}
+                        {tintLayers(c.effects)}
                       </div>
                     ) : (
                       <div className="char-silhouette" style={{ background: ch?.color ?? '#888' }}>
-                        {!still && tintLayers(c.effects)}
+                        {tintLayers(c.effects)}
                         <span>{ch?.name ?? '?'}</span>
                         <small>{expr?.name ?? ''}</small>
                       </div>

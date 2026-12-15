@@ -265,6 +265,16 @@ export function InterfacePanel() {
         {color('textColor', 'Texto')}
       </div>
 
+      <div className="section-title">Personagens em cena</div>
+      <label className="field" title="Durante uma fala, os personagens que não estão falando ficam mais escuros">
+        <span>Destacar quem fala</span>
+        <select value={hud.speakerFocus} onChange={(e) => set({ speakerFocus: e.target.value as HudConfig['speakerFocus'] })}>
+          <option value="off">Não</option>
+          <option value="dim">Escurecer os outros personagens</option>
+        </select>
+      </label>
+      {hud.speakerFocus === 'dim' && slider(['speakerDim', 'Quanto escurecer', 0, 1, 0.05] as Slider<'speakerDim'>)}
+
       <div className="section-title">Botões do jogo</div>
       <label className="field">
         <span>Onde ficam</span>

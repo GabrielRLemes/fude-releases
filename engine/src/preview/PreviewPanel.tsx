@@ -13,6 +13,7 @@ import { useUi } from '../editor/layout/uiStore';
 import { useEditor } from '../editor/store';
 import { Stage } from './Stage';
 import { usePreviewSession } from './previewSession';
+import { useEditorComfort } from '../editor/comfort';
 
 /** Node de fluxo que o preview deve mostrar para a selecao (fx/estilo -> node que os consome). */
 function previewTarget(project: Project, sel: GraphRef | null): GraphRef | null {
@@ -48,6 +49,7 @@ const screenEffectsOf = (events: GameEvent[]): ScreenEffect[] =>
 
 export function PreviewPanel() {
   const project = useEditor((s) => s.project);
+  const comfort = useEditorComfort();
   const projectName = useEditor((s) => s.projectName);
   const store = useEditor((s) => s.store);
   const selected = useEditor((s) => s.selected);
@@ -279,6 +281,7 @@ export function PreviewPanel() {
           screenEffects={effects}
           effectsKey={effectsKey}
           cps={cps}
+          comfort={comfort}
           assetUrl={assetUrl}
           editable
           hudMock

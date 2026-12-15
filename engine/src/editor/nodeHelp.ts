@@ -43,14 +43,14 @@ export const NODE_HELP: Record<string, NodeHelp> = {
   saveConfig: { line: 'Quantos espaços de save e de save automático o jogo tem.', example: '12 espaços de save e 3 automáticos que se revezam.', keys: 'slots saves configuracao' },
   rewindConfig: { line: 'Deixa o jogador voltar falas (e se pode voltar antes de escolhas).', example: 'Voltar até 50 falas, mas sem desfazer uma escolha já feita.', keys: 'voltar rewind desfazer' },
   progressConfig: { line: 'Regras de progresso: o que conta como lido, pular texto lido…', example: 'Pular só o texto já lido, para quem rejoga atrás de outro final.', keys: 'progresso lido skip' },
-  hudConfig: { line: 'Botões e caixa de diálogo do jogo: quais aparecem, onde e com que cara.', example: 'Caixa de diálogo embaixo, translúcida, com botões Auto, Pular e Menu.', tips: ['Para arrastar a caixa e os botões, use o painel Interface do jogo.'], keys: 'hud botoes caixa interface' },
+  hudConfig: { line: 'Botões e caixa de diálogo do jogo: quais aparecem, onde e com que cara.', example: 'Caixa de diálogo embaixo, translúcida, com botões Auto, Pular e Menu.', tips: ['Para arrastar a caixa e os botões, use o painel Interface do jogo.', '"Destacar quem fala" escurece os outros personagens durante a fala.'], keys: 'hud botoes caixa interface destaque falante foco escurecer' },
   fxShake: { line: 'Efeito que treme o alvo (personagem, fundo ou texto).', example: 'A Aiko treme de raiva enquanto grita a fala.', tips: ['Ligue a saída do efeito na entrada "efeitos" de quem vai tremer.'], keys: 'tremer vibrar shake' },
   fxPulse: { line: 'Efeito que faz o alvo pulsar (cresce e volta).', example: 'O coração no fundo pulsa durante a confissão.', keys: 'pulsar batida respirar' },
   fxBlur: { line: 'Efeito que desfoca o alvo.', example: 'O fundo fica desfocado durante uma lembrança.', tips: ['Bom para lembranças ou foco em outro personagem.'], keys: 'desfocar borrar blur' },
   fxFloat: { line: 'Efeito que faz o alvo flutuar devagar.', example: 'O fantasma flutua de leve enquanto fala.', keys: 'flutuar boiar sonho' },
   fxGlow: { line: 'Efeito de brilho colorido em volta do alvo.', example: 'Uma aura dourada em volta da deusa quando ela aparece.', keys: 'brilho aura luz glow' },
   fxTint: { line: 'Efeito que tinge o alvo com uma cor.', example: 'Personagens azulados para mostrar que a cena é à noite.', tips: ['Azul escuro para noite; sépia para passado.'], keys: 'tingir cor filtro noite' },
-  fxFlash: { line: 'Efeito que pisca o alvo com uma cor.', example: 'O personagem pisca em vermelho quando leva um golpe.', keys: 'piscar flash dano' },
+  fxFlash: { line: 'Efeito que pisca o alvo com uma cor.', example: 'O personagem pisca em vermelho quando leva um golpe.', tips: ['Quem joga com "Sem flashes" vê uma cor fixa no lugar da piscada.'], keys: 'piscar flash dano' },
 };
 
 export const helpOf = (type: string): NodeHelp | undefined => NODE_HELP[type];

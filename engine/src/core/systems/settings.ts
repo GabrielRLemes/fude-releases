@@ -8,7 +8,8 @@ function apply(base: PlayerSettings, patch: unknown): PlayerSettings {
     const value = (patch as Partial<PlayerSettings>)[field];
     if (typeof value !== 'number' || !Number.isFinite(value)) continue;
     const max = field === 'textSpeed' ? 200 : field === 'autoDelay' ? 10 : 1;
-    next[field] = Math.max(0, Math.min(value, max));
+    const clamped = Math.max(0, Math.min(value, max));
+    next[field] = field === 'motion' || field === 'flashes' ? Math.round(clamped) : clamped;
   }
   return next;
 }

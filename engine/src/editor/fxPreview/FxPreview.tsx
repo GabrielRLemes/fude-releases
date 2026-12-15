@@ -6,8 +6,9 @@
 import { memo, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import corpo from '../../assets/fude/corpo.webp';
 import { getDef } from '../../core/catalog';
+import { normalizeEffect, normalizeQuickEffect } from '../../core/fx/registry';
 import { parseMarkup, typingDuration } from '../../core/text/markup';
-import type { EffectValue, Project, ScreenEffect, StageCharacter, Transition } from '../../core/types';
+import type { Project, ScreenEffect, StageCharacter, Transition } from '../../core/types';
 import { Stage, type StageProps } from '../../preview/Stage';
 import { TypingText } from '../../preview/TypingText';
 import './fxPreview.css';
@@ -88,13 +89,8 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
   const bg = type === 'background';
   const text = type === 'textStyle' || type === 'dialogue';
   const transition = (d.transition ?? still) as Transition;
-  const effects: EffectValue[] = [];
-  if (getDef(type)?.category === 'Efeitos') effects.push({
-    kind: d.kind as EffectValue['kind'], speed: Number(d.speed), intensity: Number(d.intensity), color: d.color as string,
-  });
-  if (show && d.quickFx !== 'none') effects.push({
-    kind: d.quickFx as EffectValue['kind'], speed: Number(d.quickSpeed), intensity: Number(d.quickIntensity),
-  });
+  const effect = show ? normalizeQuickEffect(d) : getDef(type)?.category === 'Efeitos' ? normalizeEffect(d) : null;
+  const effects = effect ? [effect] : [];
   const screen: ScreenEffect[] = [];
   if (type === 'screenEffect' || (scene && d.enterFx !== 'none')) screen.push({
     kind: (scene ? d.enterFx : d.kind) as ScreenEffect['kind'],
@@ -136,13 +132,16 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
       background: { ...old, transition: bg ? transition : still },
       characters: (hide && !before) || (show && before) || text ? [] : [character],
       blocker: null, music: null,
-      motion: playing ? {
+      // sem motion o Stage trata o quadro como restaurado e descarta os efeitos de tela
+      motion: playing || screen.length > 0 ? {
         background: bg ? old : undefined, entering: show ? ['sample'] : [],
         exiting: hide && transition.kind !== 'none' && transition.duration > 0 ? [{ character, transition }] : [],
       } : undefined,
     };
     return <div className={before ? 'fxp-before' : 'fxp-after'}>
+      {/* reduzido: parado mostra um quadro congelado; o movimento so toca no clique (pedido explicito), flash nunca */}
       <Stage key={cycle} project={project} frame={frame} animKey={cycle} effectsKey={cycle}
+        comfort={reduced && playing ? { reduceMotion: false, noFlashes: true } : undefined}
         screenEffects={before ? [] : screen} cps={0} assetUrl={id => id === 'mascote' ? corpo : null}
         overlay={text && <div className="fxp-text">
           <TypingText text={line} cps={14} nodeSpeed={speed} style={type === 'textStyle' && !before ? d : null}
