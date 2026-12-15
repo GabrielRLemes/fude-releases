@@ -54,6 +54,10 @@
 .light-handle { position: absolute; z-index: 31; width: 26px; height: 26px; margin: -15px; border-radius: 50%; background: #ffe066; border: 2px solid #222; box-shadow: 0 0 0 5px rgba(255,224,102,.35); cursor: grab; }
 .light-handle:active { cursor: grabbing; }
 
+/* desenho e mascara (etapa 14) */
+.stage-rule { width: 100%; height: 100%; }
+.stage-mask { position: absolute; inset: 0; z-index: 4; pointer-events: none; mask-repeat: no-repeat; mask-composite: exclude; }
+
 /* personagens: ancorados no centro-base */
 .char { position: absolute; transform: translate(-50%, -100%); z-index: 2; }
 .char-editable { cursor: grab; }
@@ -116,6 +120,8 @@
 /* silhueta: cor opaca sobre a imagem ja escurecida (a borda suave nao deixa vazar a cor original) */
 .fx-silhouette > .tint-layer { background: var(--c); opacity: 1; mask-image: var(--mask, none); mask-size: 100% 100%; border-radius: inherit; }
 .char-silhouette > .fx-silhouette { border-radius: inherit; }
+/* contorno: quatro sombras sem desfoque, cada uma sobre a anterior */
+.fx-outline { --w: calc(2px + var(--i) * 10px); filter: drop-shadow(var(--w) 0 0 var(--c)) drop-shadow(calc(var(--w) * -1) 0 0 var(--c)) drop-shadow(0 var(--w) 0 var(--c)) drop-shadow(0 calc(var(--w) * -1) 0 var(--c)); }
 .fx-mono { filter: grayscale(var(--i)); }
 .fx-sepia { filter: sepia(var(--i)); }
 

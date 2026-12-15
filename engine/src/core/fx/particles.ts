@@ -59,7 +59,7 @@ export function particleAt(p: StageParticles, index: number, seconds: number, ou
   out.tail = rain ? 48 * p.size * depth : 0;
 }
 
-function bounded(value: unknown, fallback: number, min: number, max: number): number {
+export function bounded(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
 }
 

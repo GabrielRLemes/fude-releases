@@ -3,12 +3,13 @@
 import { textName } from './text/stageText';
 import { getDef, socketOf } from './catalog';
 import { wouldCreateDataCycle } from './data';
+import { maskShape, RULE_PATTERNS } from './fx/rules';
 import { particleKind } from './fx/particles';
 import { LOOK_PRESETS } from './fx/look';
 import { isHexColor, transitionDef } from './fx/transitions';
 import { fxDef, normalizeQuickEffect } from './fx/registry';
 import { findNode, variableById } from './graph';
-import type { GraphRef, Project, ValidationIssue } from './types';
+import type { GraphRef, Project, Transition, ValidationIssue } from './types';
 import { OPS_BY_TYPE } from './types';
 
 type Items = { id: string; [k: string]: unknown }[];
@@ -48,13 +49,18 @@ export function validateProject(project: Project): ValidationIssue[] {
         warn('Créditos sem páginas. A história vai passar direto.', ref);
       if (node.type === 'titleCard' && ![d.kicker, d.title ?? graph.name, d.subtitle].some(v => typeof v === 'string' && v.trim()))
         warn('Cartão de título sem texto. Preencha pelo menos uma linha.', ref);
-      if (node.type === 'particles' || node.type === 'light') {
-        const known = node.type === 'particles' ? particleKind(d.kind) : d.kind === 'halo' || d.kind === 'rays';
-        if (!known && d.kind !== 'stop') warn(`"${def.label}": tipo desconhecido, será ignorado.`, ref);
+      if (node.type === 'particles' || node.type === 'light' || node.type === 'sceneMask') {
+        const mask = node.type === 'sceneMask';
+        const kind = mask ? d.shape : d.kind;
+        if (mask && kind === 'image' && (typeof d.assetId !== 'string' || !d.assetId))
+          warn('Escolha uma imagem para a máscara da cena.', ref);
+        const known = mask ? maskShape(kind) : node.type === 'particles' ? particleKind(d.kind) : d.kind === 'halo' || d.kind === 'rays';
+        if (!known && kind !== 'stop') warn(`"${def.label}": tipo desconhecido, será ignorado.`, ref);
         if (known && !(node.type === 'particles' && d.color === '') && !isHexColor(d.color))
           warn(`"${def.label}": cor inválida, será usada a cor padrão.`, ref);
         for (const field of def.fields) {
           if (field.type !== 'number' || (!known && field.key !== 'duration')) continue;
+          if (mask && field.showIf && !Array.isArray(field.showIf) && !field.showIf.in.includes(String(kind))) continue;
           const v = d[field.key];
           if (typeof v !== 'number' || !Number.isFinite(v) || v < field.min! || v > field.max!)
             warn(`"${def.label}": confira o valor de "${field.label}" (${field.min} a ${field.max}).`, ref);
@@ -62,8 +68,19 @@ export function validateProject(project: Project): ValidationIssue[] {
       }
       if (node.type === 'colorLook' && !LOOK_PRESETS.some(p => p.id === d.preset))
         warn('Clima de cor desconhecido, será ignorado.', ref);
-      if (d.transition != null && def.fields.some(f => f.type === 'transition')
-        && !transitionDef((d.transition as { kind?: unknown }).kind, node.type !== 'background'))
+      const t = d.transition as Transition | undefined;
+      if (t?.kind === 'rule' && def.fields.some(f => f.type === 'transition')) {
+        if (node.type !== 'background') warn('Por desenho só funciona no fundo. O ator usará fade.', ref);
+        else {
+          if (t.rule === 'image' && (typeof t.ruleAssetId !== 'string' || !t.ruleAssetId))
+            warn('Escolha uma imagem para a transição por desenho.', ref);
+          if (t.rule !== undefined && t.rule !== 'image' && (typeof t.rule !== 'string' || !Object.hasOwn(RULE_PATTERNS, t.rule)))
+            warn('Desenho desconhecido. Será usada a diagonal.', ref);
+          if (t.soft !== undefined && (!Number.isFinite(t.soft) || t.soft < 0 || t.soft > 1))
+            warn('A suavidade do desenho deve ficar entre 0 e 1.', ref);
+          if (t.invert !== undefined && typeof t.invert !== 'boolean') warn('Inversão do desenho inválida.', ref);
+        }
+      } else if (t != null && def.fields.some(f => f.type === 'transition') && !transitionDef(t.kind, node.type !== 'background'))
         warn(`"${def.label}": transição desconhecida, será ignorada.`, ref);
       if (def.category === 'Efeitos' && !fxDef(d.kind))
         warn(`"${def.label}": efeito desconhecido, será ignorado.`, ref);

@@ -28,12 +28,13 @@ import { HandIcon, LassoIcon, SelectionIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent } from 'react';
 import { cardOf } from '../core/cards';
 import { PARTICLE_PRESETS } from '../core/fx/particles';
+import { MASK_SHAPES } from '../core/fx/rules';
 import { getDef, type SocketDef } from '../core/catalog';
 import { LOOK_PRESETS } from '../core/fx/look';
 import { ACT_OPTIONS } from '../core/fx/acts';
 import { edgePoints, graphFrames, refTargets, variableById } from '../core/graph';
 import { stripMarkup } from '../core/text/markup';
-import type { GEdge, GNode, Graph, Project, ParticleKind } from '../core/types';
+import type { GEdge, GNode, Graph, Project, MaskShape, ParticleKind } from '../core/types';
 import { canConnect } from '../core/validate';
 import { canvasApi, lastMouse, copy, cut, duplicate, frameSelection, paste, removeSelection, selectAll } from './commands';
 import { askConfirm } from './dialogs';
@@ -82,6 +83,8 @@ export function summarize(project: Project, node: GNode): string {
       return d.mode === 'reset' ? 'voltar ao normal' : `${d.mode === 'point' ? `${d.x}%, ${d.y}%` : charName(d.characterId)} · zoom ${d.zoom}`;
     case 'particles':
       return d.kind === 'stop' ? 'parar' : `${PARTICLE_PRESETS[d.kind as ParticleKind]?.label ?? '—'} · ${Math.round(Number(d.density) * 100)}%`;
+    case 'sceneMask':
+      return d.shape === 'stop' ? 'tirar' : `${MASK_SHAPES[d.shape as MaskShape] ?? '—'} · ${d.size}%`;
     case 'light':
       return d.kind === 'stop' ? 'apagar' : `${d.kind === 'rays' ? 'Raios' : 'Halo'} @ ${d.x}%, ${d.y}%`;
     case 'hideCharacter':

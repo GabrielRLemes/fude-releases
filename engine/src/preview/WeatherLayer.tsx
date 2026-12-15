@@ -178,9 +178,10 @@ export function LightLayer({ value: l, phase, held, onOut }: { value: StageLight
   );
 }
 
-/** Editor: ponto da luz, para arrastar. Em % da tela; quem chama converte para o mundo. */
-export function LightHandle({ at, onDrag, onDrop }: {
+/** Editor: ponto da luz ou da mascara, para arrastar. Em % da tela; quem chama converte para o mundo. */
+export function PointHandle({ at, title, onDrag, onDrop }: {
   at: { x: number; y: number };
+  title: string;
   onDrag: (clientX: number, clientY: number) => void;
   onDrop: (moved: boolean) => void;
 }) {
@@ -188,7 +189,7 @@ export function LightHandle({ at, onDrag, onDrop }: {
   const inside = (v: number, margin: number) => Math.min(100 - margin, Math.max(margin, v));
   return (
     <div
-      className="light-handle" title="Arraste para mover a luz"
+      className="light-handle" title={title}
       style={{ left: `${inside(at.x, 1.5)}%`, top: `${inside(at.y, 2.5)}%` }}
       onPointerDown={(e) => {
         e.stopPropagation();

@@ -3,9 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { validCard } from '../core/cards';
 import { createDemoProject, GraphBuilder } from '../core/demo';
-import { advance, frameOf, newRunState } from '../core/interpreter';
+import { advance, frameOf, newRunState, type StageMotion } from '../core/interpreter';
 import { cardMoves, cardOfBlocker, fitSize } from './CardLayer';
-import { Stage } from './Stage';
+import { backdropAnimation, playedTransition, Stage } from './Stage';
+import { nextMasks, type MaskItem } from './MaskLayer';
+import { rulePlan } from './RuleLayer';
 import { firstTurn, nextTurn } from './WeatherLayer';
 
 it('still mostra a fala inteira sem digitação, animação, efeitos ou HUD', () => {
@@ -28,7 +30,7 @@ it('still mostra a fala inteira sem digitação, animação, efeitos ou HUD', ()
 
 import { DEFAULT_HUD_CONFIG } from '../core/systems/api';
 import type { Comfort } from '../core/fx/registry';
-import type { Frame, LookValue, StageLight, StageLook, StageParticles } from '../core/types';
+import type { Frame, LookValue, StageLight, StageLook, StageMask, StageParticles, Transition } from '../core/types';
 
 function scene(opts: { speaker?: 'a' | 'none'; focus?: boolean } = {}) {
   const project = createDemoProject();
@@ -207,6 +209,49 @@ it('clima fica atras ou na frente dos atores; a luz acompanha a câmera em camad
   expect(at(true)).toEqual(['stage-particles', 'char', 'stage-camera stage-lights']);
   expect(at(false)).toEqual(['char', 'stage-camera stage-lights', 'stage-particles']);
   expect(draw(scene().frame)).not.toMatch(/stage-particles|stage-light/);
+});
+
+it('máscara cobre o mundo e o clima da frente, e fica por baixo dos textos e da fala', () => {
+  const hole: StageMask = { shape: 'circle', assetId: null, x: 25, y: 50, size: 50, color: '#102030', strength: 0.8, untilScene: true, duration: 1, source: { graphId: 'g', nodeId: 'm' } };
+  const frame = scene().frame;
+  const html = draw({ ...frame, camera: { x: 25, y: 50, zoom: 2 }, particles: rain, light: halo, mask: hole });
+  const found = [...html.matchAll(/class="(stage-particles|stage-mask|dialogue-box|dialogue )/g)].map(m => m[1]!.trim());
+  expect(found.indexOf('stage-mask')).toBe(1);
+  expect(html).toMatch(/class="stage-mask" style="[^"]*mask-size:360px 360px, 100% 100%;mask-position:140px 180px, 0px 0px;opacity:0.8;background-color:#102030/);
+  expect(html.lastIndexOf('class="char')).toBeLessThan(html.indexOf('stage-mask'));
+  expect(html.indexOf('class="dialogue')).toBeGreaterThan(html.indexOf('stage-mask'));
+  const bars = draw({ ...frame, mask: { ...hole, shape: 'bars', size: 10 } });
+  expect(bars).toContain('mask-size:1280px 576px');
+  expect(draw(frame)).not.toContain('stage-mask');
+});
+
+it('transição por desenho sem imagens prontas vira fade com a mesma duração', () => {
+  const t: Transition = { kind: 'rule', rule: 'clock', duration: 3 };
+  expect(rulePlan(t, null, null)).toBeNull();
+  const played = playedTransition(t, false, false);
+  expect(played).toEqual({ kind: 'fade', duration: 3 });
+  expect(backdropAnimation(played).next).toMatch(/fade 3s/);
+  expect(playedTransition(t, true, true)).toBe(t);
+  expect(backdropAnimation(t).next).toBeUndefined(); // quem anda e o canvas
+});
+
+it('máscaras: entra, anda, troca, corta na hora e não empilha', () => {
+  const ref = { graphId: 'g', nodeId: 'm' };
+  const circle: StageMask = { shape: 'circle', assetId: null, x: 50, y: 50, size: 50, color: '#000000', strength: 1, untilScene: true, duration: 2, source: ref };
+  const bars: StageMask = { ...circle, shape: 'bars', size: 12 };
+  const step = (old: MaskItem[], mask: StageMask | undefined, change: StageMotion['mask'], id: number) => nextMasks(old, mask, change, false, false, id);
+  const one = step([], bars, { entering: true }, 1);
+  expect(one).toMatchObject([{ id: 1, entering: true, duration: 2 }]);
+  expect(step(one, bars, undefined, 2)).toBe(one); // fala comum nao mexe
+  expect(step(one, { ...bars, size: 50 }, { entering: true }, 2)).toMatchObject([{ id: 1, entering: false, duration: 2, mask: { size: 50 } }]);
+  const two = step(one, circle, { entering: true, out: bars }, 2);
+  expect(two).toMatchObject([{ id: 1, leaving: true }, { id: 2, entering: true, leaving: false }]);
+  expect(step(two, { ...circle, shape: 'eye' }, { entering: true, out: circle }, 3).map(i => i.id)).toEqual([2, 3]);
+  // corte: some a que saia e a mesma forma nasce parada, remontada
+  expect(step(two, { ...circle, duration: 0 }, { entering: true, out: { ...circle, duration: 0 } }, 4)).toEqual([{ id: 4, mask: { ...circle, duration: 0 }, entering: false, leaving: false, duration: 0 }]);
+  expect(step(two, undefined, { entering: false, out: { ...circle, duration: 0 } }, 4)).toEqual([]);
+  expect(nextMasks(two, circle, undefined, false, true, 5)).toMatchObject([{ id: 2, duration: 0 }]);
+  expect(nextMasks(two, circle, { entering: true }, true, false, 5)).toMatchObject([{ id: 5, entering: true }]);
 });
 
 it('turnos do clima: troca deixa a antiga saindo, restaurar corta, e o mesmo trecho nao repete', () => {

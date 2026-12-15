@@ -26,6 +26,7 @@ export const BACKGROUND_TRANSITIONS: TransitionDef[] = [
   { value: 'iris', label: 'Íris' },
   { value: 'zoom', label: 'Zoom' },
   { value: 'blur', label: 'Desfocar' },
+  { value: 'rule', label: 'Por desenho' },
   { value: 'color', label: 'Via cor', colored: true },
 ];
 

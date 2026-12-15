@@ -1,8 +1,8 @@
 // Renderizador do jogo (D9). Usado pelo preview do editor e pelo modo jogador.
 // Resolucao virtual 1280x720 escalada para o container.
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Blocker, CardValue, EffectValue, Frame, GraphRef, LookTarget, LookValue, Project, ScreenEffect, StageCamera, StageCharacter, StageLight, StageParticles, StageText, Transition } from '../core/types';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { Blocker, CardValue, EffectValue, Frame, GraphRef, LookTarget, LookValue, Project, ScreenEffect, StageCamera, StageCharacter, StageLight, StageMask, StageParticles, StageText, Transition } from '../core/types';
 import type { StageMotion } from '../core/interpreter';
 import { configOf } from '../core/graph';
 import { actKeyframes, type StageAct } from '../core/fx/acts';
@@ -12,9 +12,11 @@ import { DEFAULT_HUD_CONFIG } from '../core/systems/api';
 import { dialogBoxClass, dialogBoxStyle, dialogTextStyle, hudBarStyle, hudButtonVars, HudMock } from './dialogBox';
 import { stripMarkup } from '../core/text/markup';
 import { CardLayer, cardCovers, cardMoves, cardOfBlocker, type CardClock } from './CardLayer';
+import { MaskLayer } from './MaskLayer';
+import { RuleLayer, rulePlan } from './RuleLayer';
 import { StageTextBox, useReadingFit } from './TextLayer';
 import { TypingText } from './TypingText';
-import { firstTurn, LightHandle, LightLayer, nextTurn, ParticleLayer, particlesKey, type LayerPhase, type Turn } from './WeatherLayer';
+import { firstTurn, LightLayer, nextTurn, ParticleLayer, particlesKey, PointHandle, type LayerPhase, type Turn } from './WeatherLayer';
 import './stage.css';
 
 export const VW = 1280;
@@ -56,6 +58,10 @@ export interface StageProps {
   onTextMove?: (source: GraphRef, x: number, y: number) => void;
   /** ponto da luz, em % do mundo */
   onLightMove?: (source: GraphRef, x: number, y: number) => void;
+  /** centro da mascara da cena, em % da tela */
+  onMaskMove?: (source: GraphRef, x: number, y: number) => void;
+  /** amostra parada da transicao por desenho: ponto do caminho (0 a 1) */
+  ruleAt?: number;
   onTextClick?: (source: GraphRef) => void;
   /** clique para avancar (fala/fim/espera) */
   onAdvance?: () => void;
@@ -79,7 +85,7 @@ const fxVars = (fx: EffectValue) => ({
   '--i': fx.intensity, '--s': fx.speed, '--c': fx.color ?? (fx.kind === 'silhouette' ? '#000000' : '#ffffff'),
 }) as React.CSSProperties;
 
-const REACH: Partial<Record<EffectValue['kind'], number>> = { shake: 10, float: 30, blur: 42, glow: 80 };
+const REACH: Partial<Record<EffectValue['kind'], number>> = { shake: 10, float: 30, blur: 42, glow: 80, outline: 12 };
 
 /**
  * Ponto de partida (ou de chegada, na saida) das transicoes com lado. Sem lado = direita, como na 0.8.0.
@@ -108,7 +114,11 @@ function sideVars(t: Transition, { x, y, scale, effects }: StageCharacter): Reac
 }
 
 /** Transicao entre dois fundos: o que o novo, o antigo e a cor do meio fazem (chaves em stage.css). */
-function backdropAnimation(t: Transition) {
+/** o que de fato toca: sem o desenho pronto, ou cor com os claroes desligados, vira fade com a mesma duracao */
+export const playedTransition = (t: Transition, ruled: boolean, noFlash: boolean): Transition =>
+  (noFlash && t.kind === 'color') || (t.kind === 'rule' && !ruled) ? { kind: 'fade', duration: t.duration } : t;
+
+export function backdropAnimation(t: Transition) {
   const side = t.side ?? 'right';
   const [x, y] = ({ left: [-100, 0], right: [100, 0], top: [0, -100], bottom: [0, 100] } as const)[side];
   const time = `${t.duration}s ease both`;
@@ -119,7 +129,7 @@ function backdropAnimation(t: Transition) {
       // o lado de onde a cortina vem e o primeiro a aparecer
       '--clip': { left: 'inset(0 100% 0 0)', right: 'inset(0 0 0 100%)', top: 'inset(0 0 100% 0)', bottom: 'inset(100% 0 0 0)' }[side],
     } as React.CSSProperties,
-    next: legacy ? `stage-${t.kind} ${time}` : `bg-${t.kind} ${time}`,
+    next: t.kind === 'rule' ? undefined : legacy ? `stage-${t.kind} ${time}` : `bg-${t.kind} ${time}`,
     under: t.kind === 'push' || t.kind === 'zoom' || t.kind === 'blur' ? `bg-${t.kind}-out ${time}` : undefined,
     color: t.kind === 'color' ? `bg-color-mid ${t.duration}s linear both` : undefined,
   };
@@ -388,8 +398,8 @@ export function Stage(props: StageProps) {
   const camera = pan?.camera ?? frame.camera;
   const lens = camera ?? CENTER;
   const panning = !still && !!props.onCamera;
-  /** luz sendo arrastada; depois de solta, fica ate o quadro novo chegar */
-  const [lamp, setLamp] = useState<{ x: number; y: number } | null>(null);
+  /** luz ou mascara sendo arrastada; depois de solta, fica ate o quadro novo chegar */
+  const [lamp, setLamp] = useState<{ source: GraphRef; x: number; y: number } | null>(null);
   /** clique que terminou um arraste do enquadramento nao avanca a fala */
   const panned = useRef(false);
   const toScreen = (p: { x: number; y: number }) => ({ x: 50 + (p.x - lens.x) * lens.zoom, y: 50 + (p.y - lens.y) * lens.zoom });
@@ -519,8 +529,14 @@ export function Stage(props: StageProps) {
   const hudInBox = hud.hudPosition === 'box' && !place;
   const background = frame.background;
   // sem clarões, passar por uma cor vira uma fusão simples
-  const bgTransition: Transition | undefined = noFlash && background?.transition.kind === 'color'
-    ? { kind: 'fade', duration: background.transition.duration } : background?.transition;
+  const asked = background?.transition;
+  // Por desenho: decidido uma vez por troca. Sem o desenho ou o fundo prontos, fade.
+  const rule = useMemo(() => (backdrop && !calm && asked?.kind === 'rule' && asked.duration > 0
+    ? rulePlan(asked, assetUrl(asked.ruleAssetId), assetUrl(background?.assetId)) : null),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [backdrop?.key, calm, asked?.kind === 'rule']);
+  const bgTransition = asked && playedTransition(asked, !!rule, noFlash);
+  const ruling = !!rule && !!backdrop && !backdrop.done;
   const change = !calm && backdrop && bgTransition && animated(bgTransition) ? backdropAnimation(bgTransition) : null;
 
   // Clima de cor: a troca so e gradual no trecho que a fez. Voltar, carregar ou remontar cai direto no destino.
@@ -578,15 +594,19 @@ export function Stage(props: StageProps) {
       onOut={p.phase === 'out' ? () => setFall(old => ({ ...old, outs: old.outs.filter(o => o.key !== p.key) })) : undefined} />
   ));
   const behind = particleLayers(true);
-  const light = frame.light && lamp ? { ...frame.light, ...lamp } : frame.light;
+  const dragged = <T extends StageLight | StageMask>(v: T | undefined): T | undefined => (v && lamp && sameRef(lamp.source, v.source) ? { ...v, x: lamp.x, y: lamp.y } : v);
+  const light = dragged(frame.light);
   const lights = turns(glow, light);
+  const mask = dragged(frame.mask);
+  const picked = !editable ? null : light && sameRef(props.highlight, light.source) ? { at: toScreen(light), source: light.source, world: true }
+    : mask && mask.shape !== 'bars' && sameRef(props.highlight, mask.source) ? { at: mask, source: mask.source, world: false } : null;
   const bgLayer = (bg: NonNullable<Frame['background']>, under: boolean) => {
     const url = assetUrl(bg.assetId);
     const animation = under ? change?.under : change?.next;
     return (
       <div
         className={`bg ${under ? 'bg-under' : ''}`}
-        style={animation ? { ...change!.vars, animation } : undefined}
+        style={animation ? { ...change!.vars, animation } : ruling && !under ? { visibility: 'hidden' } : undefined}
         onAnimationEnd={under || !change ? undefined : e => {
           // terminou: o fundo antigo sai da arvore (nao aparece por tras de imagem com transparencia)
           if (e.target === e.currentTarget) setBackdrop(old => old && { ...old, under: null, done: true });
@@ -620,6 +640,7 @@ export function Stage(props: StageProps) {
             {/* chave por troca: reaproveitar o elemento manteria a saida anterior pela metade */}
             {change && backdrop?.under && <div key={`under${backdrop.key}`}>{bgLayer(backdrop.under, true)}</div>}
             {background && <div key={`bg${backdrop?.key}`}>{bgLayer(background, false)}</div>}
+            {ruling && <RuleLayer key={`rule${backdrop.key}`} plan={rule} scale={scale} at={props.ruleAt} onDone={() => setBackdrop(old => old && { ...old, under: null, done: true })} />}
             {change?.color && !backdrop?.done && (
               <div key={`mid${backdrop?.key}`} className="bg" style={{ background: bgTransition!.color ?? '#000000', animation: change.color }} />
             )}
@@ -716,6 +737,8 @@ export function Stage(props: StageProps) {
           </div>
           {lookUsed.current && <div className="look-world"><LookLayers value={worldLook} time={lookTime('world')} /></div>}
           </div>
+
+          <MaskLayer mask={mask} motion={motion} cut={cut} assetUrl={assetUrl} />
 
           {(still ? frame.texts ?? [] : [...(frame.texts ?? []), ...textExits]).map((item) => {
             const exit = 'key' in item ? item : null;
@@ -840,16 +863,17 @@ export function Stage(props: StageProps) {
             {drag?.snap.y !== undefined && <b className="on" style={{ top: `min(${drag.snap.y}%, 100% - 2px)` }} />}
           </div>
         )}
-        {editable && light && sameRef(props.highlight, light.source) && (
-          <LightHandle
-            at={toScreen(light)}
+        {picked && (
+          <PointHandle
+            at={picked.at} title={picked.world ? 'Arraste para mover a luz' : 'Arraste para mover a máscara'}
             onDrag={(clientX, clientY) => {
-              const p = toWorld(toPct(clientX, clientY));
+              const at = toPct(clientX, clientY);
+              const p = picked.world ? toWorld(at) : at;
               const onStage = (v: number) => round1(Math.min(100, Math.max(0, v)));
-              setLamp({ x: onStage(p.x), y: onStage(p.y) });
+              setLamp({ source: picked.source, x: onStage(p.x), y: onStage(p.y) });
             }}
             onDrop={(moved) => {
-              if (moved && lamp) props.onLightMove?.(light.source, lamp.x, lamp.y);
+              if (moved && lamp) (picked.world ? props.onLightMove : props.onMaskMove)?.(picked.source, lamp.x, lamp.y);
               else setLamp(null);
             }}
           />

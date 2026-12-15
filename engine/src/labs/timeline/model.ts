@@ -1,5 +1,6 @@
 // Linha do tempo (lab): transforma a caminhada do capitulo em faixas no tempo estimado. Puro (testavel).
 
+import { MASK_SHAPES } from '../../core/fx/rules';
 import { PARTICLE_PRESETS } from '../../core/fx/particles';
 import { refKey } from '../../core/types';
 import { parseMarkup, stripMarkup, typingDuration } from '../../core/text/markup';
@@ -53,6 +54,7 @@ export function buildTimeline(walk: Walk, project: Project): Timeline {
   const charColor = (id: string) => project.characters.find((c) => c.id === id)?.color;
 
   const particles: Clip[] = [];
+  const mask: Clip[] = [];
   const light: Clip[] = [];
   const scene: Clip[] = [];
   const bg: Clip[] = [];
@@ -95,6 +97,8 @@ export function buildTimeline(walk: Walk, project: Project): Timeline {
     span('bg', bg, b ? (b.assetId ?? b.name) : null, t, shot, b ? b.name || assetName(b.assetId) : '', 'bg');
     const p = shot.frame.particles;
     span('particles', particles, p ? refKey(p.source) : null, t, shot, p ? PARTICLE_PRESETS[p.kind].label : '', 'particles');
+    const maskValue = shot.frame.mask;
+    span('mask', mask, maskValue ? refKey(maskValue.source) : null, t, shot, maskValue ? MASK_SHAPES[maskValue.shape] : '', 'mask');
     const l = shot.frame.light;
     span('light', light, l ? refKey(l.source) : null, t, shot, l?.kind === 'rays' ? 'Raios de luz' : 'Halo', 'light');
     const m = shot.frame.music;
@@ -125,6 +129,7 @@ export function buildTimeline(walk: Walk, project: Project): Timeline {
     ...[...chars.entries()].filter(([, c]) => c.length).map(([id, clips]) => ({ id: `ch:${id}`, label: charName(id), clips })),
     { id: 'particles', label: 'Partículas', clips: particles },
     { id: 'light', label: 'Luz', clips: light },
+    { id: 'mask', label: 'Máscara', clips: mask },
     { id: 'lines', label: 'Falas', clips: lines },
     { id: 'music', label: 'Música', clips: music },
     { id: 'sounds', label: 'Sons', clips: sounds, markers: true },

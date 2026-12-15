@@ -1,3 +1,4 @@
+import { isHexColor } from './transitions';
 import type { EffectKind, EffectValue } from '../types';
 
 export interface FxParamDef {
@@ -49,6 +50,7 @@ export const FX_DEFS: Record<EffectKind, FxDef> = {
   sepia: define('sepia', 'Efeito: sépia', { params: [intensityParam] }),
   blur: define('blur', 'Efeito: desfocar'),
   float: define('float', 'Efeito: flutuar', { moving: true }),
+  outline: define('outline', 'Efeito: contorno', { params: [{ ...intensityParam, label: 'Espessura' }, colorParam] }),
   glow: define('glow', 'Efeito: brilho', { params: colored }),
   tint: define('tint', 'Efeito: tingir', { params: colored, mask: true }),
   flash: define('flash', 'Efeito: piscar', { params: colored, mask: true, flashy: true }),
@@ -71,6 +73,10 @@ export function normalizeEffect(raw: unknown): EffectValue | null {
   const data = raw as Record<string, unknown>;
   const def = fxDef(data.kind);
   if (!def) return null;
+  if (def.kind === 'outline') return {
+    kind: def.kind, intensity: clamp(data.intensity, intensityParam), speed: 1,
+    color: isHexColor(data.color) ? data.color : '#ffffff',
+  };
   if (def.kind === 'silhouette') {
     const color = typeof data.color === 'string' && data.color ? data.color : '#000000';
     return { kind: def.kind, intensity: 1, speed: 1, color };

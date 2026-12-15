@@ -2,6 +2,8 @@
 
 import { isPlace, isReveal, validTexts } from './text/stageText';
 import { CARD_TYPES, validCard } from './cards';
+import { transitionOf } from './interpreter';
+import { stageMask } from './fx/rules';
 import { stageLight, stageParticles } from './fx/particles';
 import { clampCamera } from './fx/camera';
 import { validStageLook } from './fx/look';
@@ -29,16 +31,17 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
   if (save.projectId !== project.meta.projectId) return 'Save de outro projeto.';
   const state = save.state;
   if (!state || state.v !== 1) return 'Estado do save inválido.';
-  for (const key of ['particles', 'light'] as const) {
+  for (const key of ['particles', 'light', 'mask'] as const) {
     const value = state[key];
     if (value === undefined) continue;
     const source = value?.source;
-    const error = key === 'particles' ? 'Partículas do save inválidas.' : 'Luz do save inválida.';
+    const error = key === 'mask' ? 'Máscara do save inválida.' : key === 'particles' ? 'Partículas do save inválidas.' : 'Luz do save inválida.';
     if (!source || typeof source.nodeId !== 'string' || typeof source.graphId !== 'string'
-      || findNode(project, source)?.node.type !== key) return error;
+      || findNode(project, source)?.node.type !== (key === 'mask' ? 'sceneMask' : key)) return error;
     // Só compare os campos conhecidos. Nenhum deles pode precisar de correção no carregamento.
     const data: Record<string, unknown> = { ...value };
-    const normalized = key === 'particles' ? stageParticles(data, source) : stageLight(data, source);
+    const normalized = key === 'particles' ? stageParticles(data, source)
+      : key === 'mask' ? stageMask(data, source) : stageLight(data, source);
     if (!normalized || Object.entries(normalized).some(([k, v]) => data[k] !== v)) return error;
   }
   if (state.camera !== undefined) {
@@ -51,7 +54,23 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
   if (state.texts !== undefined && (!validTexts(state.texts)
     || state.texts.some(t => findNode(project, t.source)?.node.type !== 'showText')))
     return 'Texto na tela do save inválido.';
+  if (!Array.isArray(state.characters)) return 'Atores do save inválidos.';
+  for (const actor of state.characters) {
+    if (!actor || !Array.isArray(actor.effects)) return 'Ator do save inválido.';
+    if (actor.enter?.kind === 'rule') return 'Transição de ator do save inválida.';
+    for (const fx of actor.effects) {
+      if (fx?.kind === 'outline' && (!isHexColor(fx.color) || fx.speed !== 1
+        || !Number.isFinite(fx.intensity) || fx.intensity < 0 || fx.intensity > 1))
+        return 'Contorno do save inválido.';
+    }
+  }
   const transition = state.background?.transition;
+  if (transition?.kind === 'rule') {
+    const normalized = transitionOf(transition);
+    if (normalized.rule !== transition.rule || normalized.ruleAssetId !== transition.ruleAssetId
+      || normalized.soft !== transition.soft || normalized.invert !== transition.invert || normalized.duration !== transition.duration)
+      return 'Desenho de transição do save inválido.';
+  }
   if (transition?.kind === 'color' && !isHexColor(transition.color)) return 'Cor de transição do save inválida.';
   const b = state.blocker;
   if (b?.kind === 'dialogue' && ((b.reveal !== undefined && !isReveal(b.reveal))

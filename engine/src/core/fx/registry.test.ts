@@ -4,7 +4,7 @@ import { comfortOf, FULL_COMFORT, FX_DEFS, fxDef, normalizeEffect } from './regi
 
 describe('registro de efeitos de personagem', () => {
   it('preserva ids, campos, limites, padrões e ordem do catálogo 0.7.0', () => {
-    expect(FX_TYPES).toEqual(['fxShake', 'fxPulse', 'fxBlur', 'fxFloat', 'fxGlow', 'fxTint', 'fxFlash', 'fxBreathe', 'fxSilhouette', 'fxMono', 'fxSepia']);
+    expect(FX_TYPES).toEqual(['fxShake', 'fxPulse', 'fxBlur', 'fxFloat', 'fxGlow', 'fxTint', 'fxFlash', 'fxBreathe', 'fxSilhouette', 'fxMono', 'fxSepia', 'fxOutline']);
     expect(getDef('fxSilhouette')!.fields).toEqual([{ key: 'color', label: 'Cor', type: 'color' }]);
     expect(getDef('fxSilhouette')!.defaults()).toEqual({ kind: 'silhouette', color: '#000000' });
     for (const type of FX_TYPES.slice(0, 8)) {

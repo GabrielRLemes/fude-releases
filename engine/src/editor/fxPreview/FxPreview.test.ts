@@ -21,7 +21,7 @@ describe('amostras do editor', () => {
 
   it('cobre o catálogo visual e ignora lógica', () => {
     const fx = NODE_DEFS.filter(def => def.category === 'Efeitos' && def.pure);
-    expect(fx).toHaveLength(11);
+    expect(fx).toHaveLength(12);
     for (const node of fx) {
       expect(hasFxPreview(node.type)).toBe(true);
       expect(render(node.type)).toContain('fx-' + node.defaults().kind);

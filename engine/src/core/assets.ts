@@ -1,6 +1,6 @@
 import { getDef } from './catalog';
-import { advance } from './interpreter';
-import type { AdvanceInput, GraphRef, ID, Project, RunState, ValidationIssue } from './types';
+import { advance, frameOf } from './interpreter';
+import type { AdvanceInput, GraphRef, ID, Project, RunState, Transition, ValidationIssue } from './types';
 
 export interface AssetUse {
   assetId: ID;
@@ -16,10 +16,16 @@ export function assetUses(project: Project): AssetUse[] {
     for (const node of graph.nodes) {
       const def = getDef(node.type);
       if (!def) continue;
+      const t = node.data.transition as Transition | undefined;
+      if (node.type === 'background' && t?.kind === 'rule' && t.rule === 'image'
+        && typeof t.ruleAssetId === 'string' && t.ruleAssetId) {
+        uses.push({ assetId: t.ruleAssetId, expects: 'image', ref: { graphId: graph.id, nodeId: node.id }, label: 'Por desenho' });
+      }
       for (const field of def.fields) {
         if (field.type !== 'asset') continue;
         const assetId = node.data[field.key];
         if (typeof assetId !== 'string' || !assetId) continue;
+        if (node.type === 'sceneMask' && node.data.shape !== 'image') continue; // sobra de quando era imagem
         const kind = field.key === 'bgAssetId' ? 'image' : field.assetKind;
         uses.push({
           assetId, expects: kind === 'audio' || kind === 'image' ? kind : null,
@@ -73,6 +79,11 @@ export function frameImages(project: Project, state: RunState): ID[] {
     if (typeof id === 'string' && project.assets.some(a => a.id === id && a.kind === 'image')) ids.add(id);
   };
   add(state.background?.assetId);
+  const t = state.background?.transition;
+  if (t?.kind === 'rule' && t.rule === 'image' && t.duration > 0
+    && state.background?.assetId && ids.has(state.background.assetId) && frameOf(state).motion?.background !== undefined)
+    add(t.ruleAssetId);
+  add(state.mask?.assetId);
   for (const actor of state.characters) {
     const ch = project.characters.find(c => c.id === actor.characterId);
     add(ch?.expressions.find(e => e.id === actor.expressionId)?.assetId);

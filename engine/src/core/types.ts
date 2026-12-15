@@ -147,7 +147,7 @@ export const OPS_BY_TYPE: Record<VarType, CondOp[]> = {
 
 // ---------------------------------------------------------------- valores de dados
 
-export type EffectKind = 'shake' | 'pulse' | 'blur' | 'float' | 'glow' | 'tint' | 'flash' | 'breathe' | 'silhouette' | 'mono' | 'sepia';
+export type EffectKind = 'shake' | 'pulse' | 'blur' | 'float' | 'glow' | 'tint' | 'flash' | 'breathe' | 'silhouette' | 'mono' | 'sepia' | 'outline';
 
 export interface EffectValue {
   kind: EffectKind;
@@ -208,8 +208,28 @@ export type StageLook = Partial<Record<LookTarget, LookValue>>;
 
 export type TransitionSide = 'left' | 'right' | 'top' | 'bottom';
 
+export type RulePattern = 'diagonal' | 'clock' | 'blinds' | 'dots' | 'clouds' | 'spiral';
+export type MaskShape = 'bars' | 'circle' | 'keyhole' | 'binoculars' | 'eye' | 'image';
+
+export interface StageMask {
+  shape: MaskShape;
+  assetId: ID | null;
+  x: number;
+  y: number;
+  size: number;
+  color: string;
+  strength: number;
+  untilScene: boolean;
+  duration: number;
+  source: GraphRef;
+}
+
 export interface Transition {
-  kind: 'none' | 'fade' | 'dissolve' | 'slide' | 'offscreen' | 'wipe' | 'push' | 'iris' | 'zoom' | 'blur' | 'color';
+  kind: 'none' | 'fade' | 'dissolve' | 'slide' | 'offscreen' | 'wipe' | 'push' | 'iris' | 'zoom' | 'blur' | 'color' | 'rule';
+  rule?: RulePattern | 'image';
+  ruleAssetId?: ID | null;
+  soft?: number;
+  invert?: boolean;
   side?: TransitionSide;
   color?: string;
   /** segundos */
@@ -353,6 +373,7 @@ export interface RunState {
   look?: StageLook;
   particles?: StageParticles;
   light?: StageLight;
+  mask?: StageMask;
   camera?: StageCamera;
   characters: StageCharacter[];
   music: MusicState | null;
@@ -372,6 +393,7 @@ export interface Frame {
   look?: StageLook;
   particles?: StageParticles;
   light?: StageLight;
+  mask?: StageMask;
   camera?: StageCamera;
   characters: StageCharacter[];
   blocker: Blocker | null;

@@ -77,6 +77,12 @@ export function loadImage(url: string): ImageEntry {
   return entry;
 }
 
+/** a imagem ja decodificada, para desenhar em canvas */
+export const readyImage = (url: string): HTMLImageElement | null => {
+  const entry = cache.get(url);
+  return entry?.state === 'ready' && entry.img?.naturalWidth ? entry.img : null;
+};
+
 export const isMissing = (url: string) => cache.get(url)?.state === 'missing';
 
 /** quem espera por ela segue com o substituto; a tentativa em curso nao conta mais */

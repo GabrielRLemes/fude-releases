@@ -22,7 +22,7 @@ it('localiza todos os campos de arquivo do catálogo, expressões e referência'
     for (const f of def.fields) {
       if (f.type !== 'asset') continue;
       const assetId = def.type + '.' + f.key;
-      const nodeId = g.node(def.type, { [f.key]: assetId });
+      const nodeId = g.node(def.type, { [f.key]: assetId, ...(def.type === 'sceneMask' && { shape: 'image' }) });
       expected.push({ assetId, ref: { graphId: 'g', nodeId }, expects: f.assetKind ?? 'image' });
     }
   }

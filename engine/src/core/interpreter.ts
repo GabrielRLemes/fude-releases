@@ -5,6 +5,7 @@ import { cardOf, cardSeconds } from './cards';
 import { isPlace, isReveal, MAX_TEXTS, textDuration, textName, textOptions } from './text/stageText';
 import { pullInputs } from './data';
 import { normalizeAct, type StageAct } from './fx/acts';
+import { maskDuration, RULE_PATTERNS, stageMask } from './fx/rules';
 import { fadeDuration, stageLight, stageParticles } from './fx/particles';
 import { CAMERA_LIMITS, clampCamera, frameCharacter } from './fx/camera';
 import { LOOK_PRESETS, normalizeLook } from './fx/look';
@@ -32,6 +33,7 @@ import type {
   ScreenEffect,
   StageParticles,
   StageLight,
+  StageMask,
   StageCharacter,
   StageText,
   TextStyleValue,
@@ -99,6 +101,7 @@ export interface StageMotion {
   reset?: true;
   particles?: { entering: boolean; out?: StageParticles };
   light?: { entering: boolean; out?: StageLight };
+  mask?: { entering: boolean; out?: StageMask };
   camera?: { duration: number; ease: MoveEase };
   moving?: Record<string, { duration: number; ease: MoveEase }>;
   card?: { enter: boolean; out?: CardValue; same: boolean };
@@ -117,6 +120,7 @@ export function frameOf(state: RunState): Frame & { motion?: StageMotion } {
     background: state.background,
     ...(state.texts && { texts: state.texts }),
     ...(state.particles && { particles: state.particles }),
+    ...(state.mask && { mask: state.mask }),
     ...(state.light && { light: state.light }),
     ...(state.camera && { camera: state.camera }),
     ...(state.look && { look: state.look }),
@@ -186,8 +190,15 @@ const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v !==
 export function transitionOf(v: unknown, actor = false): Transition {
   const t = (v ?? {}) as Partial<Transition>;
   const def = transitionDef(t.kind, actor);
-  const kind = def?.value ?? 'none';
+  const kind = actor && t.kind === 'rule' ? 'fade' : def?.value ?? 'none';
   const transition: Transition = { kind, duration: Math.max(0, num(t.duration, 0.4)) };
+  if (kind === 'rule') {
+    transition.rule = t.rule && (t.rule === 'image' || typeof t.rule === 'string' && Object.hasOwn(RULE_PATTERNS, t.rule))
+      ? t.rule : 'diagonal';
+    if (transition.rule === 'image') transition.ruleAssetId = strOrNull(t.ruleAssetId);
+    transition.soft = Math.max(0, Math.min(1, num(t.soft, 0.2)));
+    transition.invert = t.invert === true;
+  }
   const side = t.side;
   if (def?.colored) transition.color = isHexColor(t.color) ? t.color : '#000000';
   if (def?.sided
@@ -196,7 +207,7 @@ export function transitionOf(v: unknown, actor = false): Transition {
 }
 
 // Só o efeito visível antes deste avanço pode sair. Não anime os intermediários.
-function changeEffect<K extends 'particles' | 'light'>(
+function changeEffect<K extends 'particles' | 'light' | 'mask'>(
   state: RunState, motion: StageMotion, key: K, next: RunState[K], duration: number,
 ) {
   const previous = state[key];
@@ -281,6 +292,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
 
     case 'scene': {
       if (state.particles?.untilScene) changeEffect(state, motion, 'particles', undefined, state.particles.duration);
+      if (state.mask?.untilScene) changeEffect(state, motion, 'mask', undefined, state.mask.duration);
       if (state.light?.untilScene) changeEffect(state, motion, 'light', undefined, state.light.duration);
       removeTexts(state, motion, t => t.untilScene);
       const name = String(d.name ?? '');
@@ -364,6 +376,11 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       return { next: out() };
     }
 
+    case 'sceneMask': {
+      const next = stageMask(d, ref);
+      if (next || d.shape === 'stop') changeEffect(state, motion, 'mask', next, maskDuration(d.duration));
+      return { next: out() };
+    }
     case 'light': {
       const next = stageLight(d, ref);
       if (next || d.kind === 'stop') changeEffect(state, motion, 'light', next, fadeDuration(d.duration));
@@ -645,6 +662,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       delete state.look;
       delete state.particles;
       delete state.light;
+      delete state.mask;
       delete state.camera;
       // nada do que este avanco ja tinha feito na partida anterior entra nem sai na nova
       for (const key of Object.keys(motion)) delete motion[key as keyof StageMotion];

@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { CARD_TYPES, cardDefaults } from '../core/cards';
 import { FX_TYPES, getDef, type FieldDef } from '../core/catalog';
+import { RULE_PATTERNS } from '../core/fx/rules';
 import { ACTOR_TRANSITIONS, BACKGROUND_TRANSITIONS } from '../core/fx/transitions';
 import { NEUTRAL_LOOK, normalizeLook } from '../core/fx/look';
 import { fxDef } from '../core/fx/registry';
@@ -451,7 +452,7 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
       );
     }
     case 'transition': {
-      const t = (v ?? { kind: 'none', duration: 0.4 }) as { kind: string; duration: number; side?: string; color?: string };
+      const t = (v ?? { kind: 'none', duration: 0.4 }) as { kind: string; duration: number; side?: string; color?: string; rule?: string; ruleAssetId?: string | null; soft?: number; invert?: boolean };
       const actor = 'characterId' in data;
       const out = f.label === 'Saída';
       const defs = actor ? ACTOR_TRANSITIONS : BACKGROUND_TRANSITIONS;
@@ -477,6 +478,22 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
             </select>
           )}
           <NumberInput value={t.duration} f={{ ...f, min: 0, max: 10, step: 0.1 }} onChange={(d) => put({ ...t, duration: d })} />s
+          {t.kind === 'rule' && (
+            <span className="transition-rule">
+              <select aria-label="Desenho" title="Desenho que decide por onde o fundo novo aparece" value={t.rule ?? 'diagonal'} onChange={(e) => put({ ...t, rule: e.target.value })}>
+                {Object.entries(RULE_PATTERNS).map(([value, label]) => <option key={value} value={value}>{label.toLowerCase()}</option>)}
+                <option value="image">imagem do projeto</option>
+              </select>
+              {t.rule === 'image' && (
+                <select aria-label="Imagem do desenho" title="Imagem em tons de cinza: o escuro aparece primeiro" value={t.ruleAssetId ?? ''} onChange={(e) => put({ ...t, ruleAssetId: e.target.value || null })}>
+                  <option value="">— escolher —</option>
+                  {project.assets.filter((a) => a.kind === 'image').map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              )}
+              <label title="0 = borda dura; 1 = bem suave">borda <input type="range" min={0} max={1} step={0.05} value={t.soft ?? 0.2} onChange={(e) => put({ ...t, soft: Number(e.target.value) })} /></label>
+              <label><input type="checkbox" checked={t.invert === true} onChange={(e) => put({ ...t, invert: e.target.checked })} /> inverter</label>
+            </span>
+          )}
         </span>
       );
     }
@@ -736,10 +753,14 @@ function InspectorHelp({ type, data, project }: { type: string; data: Data; proj
   const preview = hasFxPreview(type);
   if (!h && !preview) return null;
   const audio = type === 'playAudio' && projectName ? project.assets.find((a) => a.id === data.assetId) : undefined;
+  const imageUrl = (id: string) => {
+    const image = project.assets.find((a) => a.id === id && a.kind === 'image');
+    return image && projectName ? store.assetUrl(projectName, image) : null;
+  };
   const assetUrl = audio && projectName ? (store.assetUrl(projectName, audio) ?? undefined) : undefined;
   return (
     <div className="insp-help" ref={measure}>
-      {preview && w > 0 && <FxPreview nodeType={type} data={data} width={Math.min(w - 18, 420)} assetUrl={assetUrl} reducedMotion={reducedMotion} />}
+      {preview && w > 0 && <FxPreview nodeType={type} data={data} width={Math.min(w - 18, 420)} assetUrl={assetUrl} imageUrl={imageUrl} reducedMotion={reducedMotion} />}
       {h && (
         <div className="txt">
           <p>{h.line}</p>

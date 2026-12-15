@@ -103,6 +103,8 @@ function validFields(fields: FieldDef[], data: GNode['data']): boolean {
     }
     if (field.type === 'graphRef') return record(v) && id(v.graphId) && id(v.nodeId);
     if (field.type === 'transition') return record(v) && id(v.kind) && Number.isFinite(v.duration)
+      && (v.rule == null || id(v.rule)) && (v.ruleAssetId == null || id(v.ruleAssetId))
+      && (v.soft == null || Number.isFinite(v.soft)) && (v.invert == null || typeof v.invert === 'boolean')
       && (v.side == null || typeof v.side === 'string') && (v.color == null || typeof v.color === 'string');
     return typeof v !== 'object';
   });

@@ -7,6 +7,7 @@ import {
   DEFAULT_REWIND_CONFIG,
   DEFAULT_SAVE_CONFIG,
 } from './systems/api';
+import { MASK_SHAPES } from './fx/rules';
 import { PARTICLE_PRESETS } from './fx/particles';
 import { CAMERA_LIMITS } from './fx/camera';
 import { ACT_OPTIONS, normalizeAct } from './fx/acts';
@@ -101,6 +102,8 @@ function cardSelect(key: string, label: string, choices: Record<string, string>)
   return { key, label, type: 'select', options: Object.entries(choices).map(([value, label]) => ({ value, label })) };
 }
 const emitting = { key: 'kind', in: Object.keys(PARTICLE_PRESETS) };
+const masked = { key: 'shape', in: Object.keys(MASK_SHAPES) };
+const positioned = { key: 'shape', in: masked.in.filter(s => s !== 'bars') };
 const lit = { key: 'kind', in: ['halo', 'rays'] };
 const fadeField: FieldDef = { key: 'duration', label: 'Transição (s)', type: 'number', min: 0, max: 60, step: 0.1 };
 const characterMode = { key: 'mode', in: ['character'] };
@@ -353,6 +356,27 @@ const DEFS: NodeDef[] = [
       { key: 'untilScene', label: 'Apagar na próxima cena', type: 'bool', showIf: lit },
     ],
     defaults: () => ({ kind: 'halo', x: 75, y: 20, size: 60, color: '#ffe2a8', intensity: 0.6, duration: 1, untilScene: true }),
+  },
+  {
+    type: 'sceneMask',
+    label: 'Máscara da cena',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      cardSelect('shape', 'Forma', { ...MASK_SHAPES, stop: 'Tirar' }),
+      { key: 'assetId', label: 'Imagem', type: 'asset', assetKind: 'image', showIf: { key: 'shape', in: ['image'] } },
+      { key: 'x', label: 'Posição horizontal (%)', type: 'number', min: 0, max: 100, step: 1, showIf: positioned },
+      { key: 'y', label: 'Posição vertical (%)', type: 'number', min: 0, max: 100, step: 1, showIf: positioned },
+      { key: 'size', label: 'Altura de cada faixa (%)', type: 'number', min: 0, max: 50, step: 1, showIf: { key: 'shape', in: ['bars'] } },
+      { key: 'size', label: 'Tamanho (% da altura)', type: 'number', min: 0, max: 200, step: 1, showIf: positioned },
+      { key: 'color', label: 'Cor', type: 'color', showIf: masked },
+      { key: 'strength', label: 'Força', type: 'number', min: 0, max: 1, step: 0.05, showIf: masked },
+      fadeField,
+      { key: 'untilScene', label: 'Tirar na próxima cena', type: 'bool', showIf: masked },
+    ],
+    defaults: () => ({ shape: 'bars', assetId: null, x: 50, y: 50, size: 12, color: '#000000', strength: 1, duration: 0.6, untilScene: true }),
   },
   {
     type: 'camera',
@@ -751,6 +775,7 @@ const DEFS: NodeDef[] = [
   fxNode('fxSilhouette', 'silhouette'),
   fxNode('fxMono', 'mono'),
   fxNode('fxSepia', 'sepia'),
+  fxNode('fxOutline', 'outline'),
   // ------------------------------------------------------------ sistema
   {
     type: 'gameBoot',

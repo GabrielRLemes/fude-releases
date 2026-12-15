@@ -1,6 +1,6 @@
 /**
  * FxPreview recebe nodeType e data do catálogo, width em px (240 por padrão),
- * assetUrl resolvida para playAudio e reducedMotion para forçar a amostra estática.
+ * assetUrl resolvida para playAudio, imageUrl para as imagens do projeto (mascara e transicao por desenho) e reducedMotion para forçar a amostra estática.
  * hasFxPreview(nodeType) indica suporte. Não lê o projeto nem executa o grafo.
  */
 import { memo, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -11,6 +11,7 @@ import { normalizeAct } from '../../core/fx/acts';
 import { clampCamera, frameCharacter } from '../../core/fx/camera';
 import { normalizeLook } from '../../core/fx/look';
 import { stageLight, stageParticles } from '../../core/fx/particles';
+import { MASK_SHAPES, stageMask } from '../../core/fx/rules';
 import { normalizeEffect, normalizeQuickEffect } from '../../core/fx/registry';
 import { transitionOf } from '../../core/interpreter';
 import { parseMarkup, typingDuration } from '../../core/text/markup';
@@ -18,6 +19,7 @@ import { isReveal, textDuration, textOptions } from '../../core/text/stageText';
 import type { MoveEase, Project, ScreenEffect, StageCharacter, Transition } from '../../core/types';
 import { Stage, type StageProps } from '../../preview/Stage';
 import { TypingText } from '../../preview/TypingText';
+import { isMissing, loadImage } from '../../preview/imageGate';
 import './fxPreview.css';
 
 export interface FxPreviewProps {
@@ -25,10 +27,11 @@ export interface FxPreviewProps {
   data: Record<string, unknown>;
   width?: number;
   assetUrl?: string;
+  imageUrl?: (assetId: string) => string | null;
   reducedMotion?: boolean;
 }
 
-const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'moveCharacter', 'camera', 'particles', 'light', 'characterAction', 'screenEffect', 'colorLook', 'dialogue', 'textStyle', 'showText', 'hideText', 'playAudio', 'titleCard', 'passage', 'credits', 'end'];
+const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'moveCharacter', 'camera', 'particles', 'light', 'sceneMask', 'characterAction', 'screenEffect', 'colorLook', 'dialogue', 'textStyle', 'showText', 'hideText', 'playAudio', 'titleCard', 'passage', 'credits', 'end'];
 export function hasFxPreview(nodeType: string): boolean {
   const def = getDef(nodeType);
   return supported.includes(nodeType) || (def?.category === 'Efeitos' && def.pure === true);
@@ -42,6 +45,9 @@ const project: Project = {
     expressions: [{ id: 'neutral', name: '', assetId: 'mascote' }], defaultExpressionId: 'neutral',
   }],
 };
+// a transicao por desenho recorta o fundo novo num canvas: precisa de uma imagem de verdade
+const sky = (from: string, to: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='640' height='360'><linearGradient id='g' x1='0' y1='0' x2='.4' y2='1'><stop stop-color='${from}'/><stop offset='1' stop-color='${to}'/></linearGradient><rect width='640' height='360' fill='url(#g)'/></svg>`)}`;
+const skies: Record<string, string> = { antes: sky('#30223f', '#d28468'), depois: sky('#192236', '#658c9f') };
 const still: Transition = { kind: 'none', duration: 0 };
 const phrase = '[wave]O mar[/wave] [shake]treme[/shake]…[pause=0.45] [neon=#6cfff2]A luz[/neon] [rainbow]dança[/rainbow] [glow]e[/glow] [bounce]salta[/bounce] [speed=2][size=1.3]no céu![/size][/speed]';
 const query = '(prefers-reduced-motion: reduce)';
@@ -74,20 +80,35 @@ function AudioSample({ url, volume }: { url?: string; volume: number }) {
   </>;
 }
 
-export function FxPreview({ nodeType, data, width = 240, assetUrl, reducedMotion }: FxPreviewProps) {
+export function FxPreview({ nodeType, data, width = 240, assetUrl, imageUrl, reducedMotion }: FxPreviewProps) {
+  const [, loaded] = useState(0);
   const system = useSyncExternalStore(subscribe, () => window.matchMedia(query).matches, () => true);
-  if (!hasFxPreview(nodeType)) return null;
   const d = { ...getDef(nodeType)?.defaults(), ...data };
+  const rule = nodeType === 'background' ? d.transition as Partial<Transition> | undefined : undefined;
+  const pictures: Record<string, string> = rule?.kind === 'rule' ? { ...skies } : {};
+  const picture = rule?.kind === 'rule' && rule.rule === 'image' ? rule.ruleAssetId : nodeType === 'sceneMask' && d.shape === 'image' ? d.assetId : null;
+  const url = typeof picture === 'string' ? imageUrl?.(picture) : null;
+  if (url) pictures[picture as string] = url;
+  // o canvas da transicao so desenha imagem ja decodificada
+  const waiting = Object.values(pictures).map(loadImage).filter((e) => e.state === 'loading');
+  const pending = waiting.length > 0;
+  useEffect(() => {
+    if (!pending) return;
+    let alive = true;
+    void Promise.all(waiting.map((e) => e.done)).then(() => { if (alive) loaded((n) => n + 1); });
+    return () => { alive = false; };
+  });
+  if (!hasFxPreview(nodeType)) return null;
   const reduced = !!reducedMotion || system;
-  const signature = JSON.stringify([nodeType, d, reduced]);
+  const signature = JSON.stringify([nodeType, d, reduced, url]);
   return <div className={nodeType === 'background' ? 'fxp-root fxp-background' : 'fxp-root'} style={{ width }}>
     {nodeType === 'playAudio'
       ? <AudioSample key={assetUrl} url={assetUrl} volume={Number(d.volume)} />
-      : <Sample key={signature} type={nodeType} d={d} reduced={reduced} />}
+      : !pending && <Sample key={signature} type={nodeType} d={d} reduced={reduced} pictures={pictures} />}
   </div>;
 }
 
-const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Record<string, unknown>; reduced: boolean }) {
+const Sample = memo(function Sample({ type, d, reduced, pictures }: { type: string; d: Record<string, unknown>; reduced: boolean; pictures: Record<string, string> }) {
   const [cycle, setCycle] = useState(0);
   const playing = !reduced || cycle > 0;
   const show = type === 'showCharacter';
@@ -112,9 +133,13 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
   const stops = ambient && d.kind === 'stop';
   const fall = type === 'particles' ? stageParticles(stops ? { duration: d.duration } : d, here) ?? stageParticles({ kind: 'rain', duration: d.duration }, here) : undefined;
   const glow = type === 'light' ? stageLight(stops ? { duration: d.duration } : d, here) ?? stageLight({ kind: 'halo', duration: d.duration }, here) : undefined;
-  const toggles = !!look || camera || move || stops;
+  // mascara: entra e sai no mesmo palco; "tirar" parte das faixas
+  const masks = type === 'sceneMask';
+  const mask = masks ? stageMask(d.shape === 'stop' ? { ...d, shape: Object.keys(MASK_SHAPES)[0], size: 12 } : d, here) : undefined;
+  const toggles = !!look || camera || move || stops || masks;
   const glide = camera || move ? { duration: Math.max(0, Number(d.duration) || 0), ease: (d.ease ?? 'smooth') as MoveEase } : null;
   const transition = d.transition ? transitionOf(d.transition, !bg) : still;
+  const ruled = bg && transition.kind === 'rule';
   const sided = (show || hide) && (transition.kind === 'slide' || transition.kind === 'offscreen') && transition.duration > 0;
   const effect = show ? normalizeQuickEffect(d) : getDef(type)?.category === 'Efeitos' ? normalizeEffect(d) : null;
   const effects = effect ? [effect] : [];
@@ -129,7 +154,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
   const line = type === 'dialogue' ? String(d.text || phrase) : Number(d.size) > 2 ? 'Luz' : 'A noite chegou.';
   const speed = Number(d.speed ?? 1);
   const duration = text ? typingDuration(parseMarkup(line), 14, speed)
-    : card ? card.fade * 1.35 + 1 : fall || glow ? (fall ?? glow)!.duration : floating ? floating.duration : glide ? glide.duration : look ? look.fade : act ? act.duration * act.times : screen[0]?.duration ?? (transition.kind === 'none' ? 0 : transition.duration);
+    : card ? card.fade * 1.35 + 1 : fall || glow ? (fall ?? glow)!.duration : mask ? mask.duration : floating ? floating.duration : glide ? glide.duration : look ? look.fade : act ? act.duration * act.times : screen[0]?.duration ?? (transition.kind === 'none' ? 0 : transition.duration);
   const continuous = (effects.length > 0 && !show) || (ambient && !stops);
   const period = Math.max(2.2, duration + 1, ...effects.map(f => (f.kind === 'flash' ? 2 + .5 / f.speed : (f.kind === 'breathe' ? 3.6 : 2.4) / f.speed)));
   useEffect(() => {
@@ -173,9 +198,10 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
       d.framing === 'custom' ? Number(d.height) : d.framing === 'bust' ? 0.66 : d.framing === 'body' ? 0.5 : 0.82);
     // "voltar ao normal" parte de um close, para se ver a volta
     const lens = !camera || there === (d.mode === 'reset') ? undefined : clampCamera(spot.x, spot.y, d.mode === 'reset' ? 1.6 : Number(d.zoom));
-    const old = { assetId: null, name: '', transition: still };
+    const old = { assetId: ruled ? 'antes' : null, name: '', transition: still };
+    const masked = !!mask && there === (d.shape !== 'stop');
     const frame: StageProps['frame'] = {
-      background: { ...old, transition: bg ? transition : still },
+      background: { ...old, ...(ruled && !before && { assetId: 'depois' }), transition: bg ? transition : still },
       characters: (hide && !before) || (show && before) || text ? [] : [character],
       // a caixa de fala deixa ver o alcance do efeito de tela
       blocker: card && !before ? { kind: 'wait', ref: { graphId: '', nodeId: '' }, seconds: duration, card } : type === 'screenEffect' ? {
@@ -187,15 +213,17 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
       ...(lens && { camera: lens }),
       ...(fall && !(stops && there) && { particles: fall }),
       ...(glow && !(stops && there) && { light: glow }),
+      ...(masked && { mask }),
       ...(look?.value && there && { look: { [look.target]: look.value } }),
       // parado, entrar ou sair com lado mostra o meio do caminho; assim cada lado tem um quadro proprio
       // sem motion o Stage trata o quadro como restaurado e descarta os efeitos de tela
-      motion: playing || toggles || screen.length > 0 || ((act || sided) && !before) ? {
+      motion: playing || toggles || screen.length > 0 || ((act || sided || ruled) && !before) ? {
         background: bg ? old : undefined, entering: show ? ['sample'] : [],
         ...(act && !before && { acting: [{ ...act, characterId: 'sample' }] }),
         ...(glide && playing && (camera ? { camera: glide } : { moving: { sample: glide } })),
         ...(fall && playing && { particles: stops && there ? { entering: false, out: fall } : { entering: !reduced || !stops } }),
         ...(glow && playing && { light: stops && there ? { entering: false, out: glow } : { entering: !reduced || !stops } }),
+        ...(mask && playing && { mask: masked ? { entering: true } : { entering: false, out: mask } }),
         ...(look && playing && { look: { [look.target]: look.fade } }),
         ...(floating && { texts: type === 'showText' ? { entering: [floating.name], exiting: [] } : { entering: [], exiting: [floating] } }),
         ...(card && { card: { enter: true, same: false } }),
@@ -206,7 +234,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
       {/* reduzido: parado mostra um quadro congelado; o movimento so toca no clique (pedido explicito), flash nunca */}
       <Stage key={toggles ? `look${reduced && playing}` : cycle} project={project} frame={frame} animKey={cycle} effectsKey={cycle}
         comfort={reduced && playing ? { reduceMotion: false, noFlashes: true } : ambient && !playing ? { reduceMotion: true, noFlashes: true } : undefined}
-        cardClock="run" screenEffects={before ? [] : screen} cps={0} assetUrl={id => id === 'mascote' ? corpo : null}
+        cardClock="run" screenEffects={before ? [] : screen} cps={0} ruleAt={playing ? undefined : 0.5} assetUrl={id => id === 'mascote' ? corpo : pictures[id ?? ''] && !isMissing(pictures[id!]!) ? pictures[id!]! : null}
         overlay={text && <div className="fxp-text">
           <TypingText text={line} cps={14} nodeSpeed={speed} style={type === 'textStyle' && !before ? d : null}
             playKey={cycle} complete={!playing} reveal={isReveal(d.reveal) ? d.reveal : 'type'} />

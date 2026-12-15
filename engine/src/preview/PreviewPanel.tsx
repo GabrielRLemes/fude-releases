@@ -430,6 +430,7 @@ export function PreviewPanel() {
             if (findNode(project, source)?.node.type === 'showText') place(source, { x, y });
           }}
           onLightMove={(source, x, y) => place(source, { x, y })}
+          onMaskMove={(source, x, y) => place(source, { x, y })}
           onTextClick={(source) => select(source, true)}
           cardClock={ticking ? 'run' : 'hold'}
           onAdvance={() => tooSoon() || step({ kind: 'continue' })}
