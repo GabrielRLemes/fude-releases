@@ -226,6 +226,15 @@ export function createSafeProjects(projectsRoot: string, profile?: string) {
       for (let i = 2; fs.existsSync(path.join(root, target)); i++) target = name.slice(0, 170) + '-' + i;
       return create(target, project, root, f => assets.get(f)!);
     },
+    listAssets(ref: string) {
+      const dir = path.join(path.dirname(current(ref)), 'assets');
+      checkPath(dir);
+      if (!fs.lstatSync(dir, { throwIfNoEntry: false })) return [];
+      return fs.readdirSync(dir).filter(name => {
+        const stat = fs.lstatSync(path.join(dir, name));
+        return stat.isFile() && stat.nlink === 1;
+      });
+    },
     writeAsset(ref: string, originalName: string, bytes: Buffer) {
       if (bytes.length > MAX_ASSET_BYTES) throw new SafeFsError(413, 'Arquivo grande demais (máx. 50 MB).');
       const ext = path.extname(originalName).slice(1).toLowerCase();

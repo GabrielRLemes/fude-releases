@@ -20,6 +20,7 @@ export interface ProjectStore {
   forget(ref: string): Promise<void>;              // tira dos recentes (não apaga nada)
   reveal(ref: string): Promise<void>;              // mostra a pasta no Explorer
   onOpenRequest(cb: (ref: string) => void | Promise<void>): () => void; // argv / second-instance / duplo-clique, enfileirado até o 1º assinante
+  listAssets(ref: string): Promise<string[]>;
   uploadAsset(ref: string, file: File): Promise<{ file: string; kind: Asset['kind'] }>;
   assetUrl(ref: string, asset: Asset): string;
 }
@@ -74,6 +75,10 @@ export const httpProjectStore: ProjectStore = {
         body: JSON.stringify(project, null, 1),
       }),
     );
+  },
+  async listAssets(ref) {
+    const r = await check(await fetch('/api/projects/' + encodeURIComponent(ref) + '/assets'));
+    return (await r.json()).files;
   },
   async uploadAsset(name, file) {
     const r = await check(

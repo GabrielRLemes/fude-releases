@@ -320,4 +320,6 @@ export interface ValidationIssue {
   severity: 'error' | 'warning';
   message: string;
   ref?: GraphRef;
+  assetId?: ID;
+  characterId?: ID;
 }

@@ -177,10 +177,15 @@ code { background: #000; padding: 0 4px; border-radius: 3px; }
 .card img { max-width: 100%; max-height: 80px; display: block; border-radius: 3px; }
 .row { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
 .row > input:not([type=checkbox]):not([type=color]), .row > select { flex: 1; min-width: 0; }
+.asset.missing { border-color: var(--t3-warn); }
+.asset.missing .asset-lost { flex-basis: 100%; display: flex; align-items: center; gap: 8px; color: var(--t3-warn); font-size: 12px; }
+.card.found { animation: cardFound 1.6s ease-out; }
+@keyframes cardFound { from { box-shadow: 0 0 0 3px var(--t3-accent); } to { box-shadow: 0 0 0 3px transparent; } }
 .asset-kind { display: inline-block; padding: 10px; background: #000; border-radius: 3px; }
 .issue { padding: 5px 8px; border-radius: var(--t3-radius-s); border-left: 3px solid var(--t3-warn); background: var(--t3-bg-3); }
 .issue.error { border-left-color: var(--t3-danger); }
 .issue.clickable { cursor: pointer; }
+.issue-file { display: block; margin-top: 5px; font-size: 12px; }
 .issue.clickable:hover { background: var(--t3-bg-4); }
 .empty-ok { color: var(--t3-ok); padding: 10px; }
 
@@ -404,7 +409,7 @@ code { background: #000; padding: 0 4px; border-radius: 3px; }
 /* ---------- modo jogador ---------- */
 .player { position: fixed; inset: 0; z-index: 1000; background: #000; display: flex; flex-direction: column; }
 .player-bar { display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; background: #111; }
-.player-stage { flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
+.player-stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; container-type: size; }
 .player-stage > .stage-outer { width: min(100cqw, 100cqh * 16 / 9); }
 .player-screen {
   position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
@@ -571,7 +576,7 @@ input.num-s { width: 60px !important; }
 .preview-toolbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 .preview-toolbar button { white-space: nowrap; flex: none; }
 .preview-toolbar .cps input { width: 90px; min-width: 50px; }
-.preview-fit { overflow: hidden; min-height: 0; }
+.preview-fit { position: relative; overflow: hidden; min-height: 0; }
 .preview-msg { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .preview-toolbar::-webkit-scrollbar { height: 4px; }
 .script-tools { flex-wrap: nowrap; }

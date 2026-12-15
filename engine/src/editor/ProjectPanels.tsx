@@ -1,8 +1,36 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { create } from 'zustand';
 import { newId } from '../core/ids';
-import type { Character, ValidationIssue, VariableDef, VarType } from '../core/types';
+import type { Asset, Character, ValidationIssue, VariableDef, VarType } from '../core/types';
+import { brokenImages } from '../preview/imageGate';
+import { useAssetDisk } from './assetDisk';
 import { FudeEmpty } from './fude';
+import { areaOf, openPanel } from './layout/model';
+import { focusPopout } from './layout/PopoutHost';
+import { usePrefs } from './prefs';
 import { useEditor } from './store';
+
+/** cartao que Problemas pediu para mostrar; o proprio cartao rola ate ele, em qualquer janela */
+const useFound = create<{ id: string | null }>(() => ({ id: null }));
+
+function showCard(panel: 'characters' | 'assets', id: string) {
+  const prefs = usePrefs.getState();
+  if (prefs.popouts[panel]) focusPopout(panel);
+  else prefs.setLayout((l) => openPanel(l, panel, areaOf(l, panel) ?? 'left'));
+  useFound.setState({ id });
+}
+
+function useFoundCard(id: string) {
+  const el = useRef<HTMLDivElement>(null);
+  const found = useFound((s) => s.id === id);
+  useEffect(() => {
+    if (!found) return;
+    el.current?.scrollIntoView({ block: 'nearest' });
+    const t = setTimeout(() => useFound.setState({ id: null }), 1600);
+    return () => clearTimeout(t);
+  }, [found]);
+  return { ref: el, found: found ? ' found' : '' };
+}
 
 export function CharactersPanel() {
   const project = useEditor((s) => s.project)!;
@@ -30,7 +58,7 @@ export function CharactersPanel() {
       {project.characters.map((c) => {
         const put = (patch: Partial<Character>) => upsertCharacter({ ...c, ...patch });
         return (
-          <div key={c.id} className="card">
+          <CharacterCard key={c.id} id={c.id}>
             <div className="row">
               <input type="color" value={c.color} onChange={(e) => put({ color: e.target.value })} />
               <input type="text" value={c.name} onChange={(e) => put({ name: e.target.value })} />
@@ -80,11 +108,16 @@ export function CharactersPanel() {
             <button onClick={() => put({ expressions: [...c.expressions, { id: newId('expr'), name: `expressão ${c.expressions.length + 1}`, assetId: null }] })}>
               + expressão
             </button>
-          </div>
+          </CharacterCard>
         );
       })}
     </div>
   );
+}
+
+function CharacterCard({ id, children }: { id: string; children: ReactNode }) {
+  const { ref, found } = useFoundCard(id);
+  return <div ref={ref} className={'card' + found}>{children}</div>;
 }
 
 const NAME_RE = /^[A-Za-z_][\w]*$/;
@@ -174,7 +207,7 @@ export function AssetsPanel() {
   const project = useEditor((s) => s.project)!;
   const projectName = useEditor((s) => s.projectName)!;
   const store = useEditor((s) => s.store);
-  const { addAsset, removeAsset, setStatus, mutate } = useEditor.getState();
+  const { addAsset, setStatus } = useEditor.getState();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const upload = async (files: FileList | null) => {
@@ -204,23 +237,71 @@ export function AssetsPanel() {
         </FudeEmpty>
       )}
       {project.assets.map((a) => (
-        <div key={a.id} className="card asset">
-          {a.kind === 'image' ? <img src={store.assetUrl(projectName, a)} alt="" /> : <span className="asset-kind">{a.kind}</span>}
-          <input
-            type="text"
-            value={a.name}
-            onChange={(e) =>
-              mutate((p) => {
-                const x = p.assets.find((y) => y.id === a.id);
-                if (x) x.name = e.target.value;
-              })
-            }
-          />
-          <button className="icon danger" title="Remover do projeto (o arquivo fica na pasta)" onClick={() => removeAsset(a.id)}>
-            ✕
+        <AssetCard key={a.id} asset={a} />
+      ))}
+    </div>
+  );
+}
+
+const KIND_NAME: Record<Asset['kind'], string> = { image: 'uma imagem', audio: 'um áudio', video: 'um vídeo' };
+const KIND_ACCEPT: Record<Asset['kind'], string> = { image: 'image/*', audio: 'audio/*', video: 'video/mp4,video/webm' };
+
+function AssetCard({ asset: a }: { asset: Asset }) {
+  const projectName = useEditor((s) => s.projectName)!;
+  const store = useEditor((s) => s.store);
+  const { commit, mutate, removeAsset, setStatus } = useEditor.getState();
+  const lost = useAssetDisk((s) => s.ref === projectName && s.files !== null && !s.files.has(a.file));
+  const url = store.assetUrl(projectName, a);
+  const [failed, setFailed] = useState<string | null>(null); // url que nao abriu
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const { ref, found } = useFoundCard(a.id);
+  const broken = useSyncExternalStore(brokenImages.subscribe, brokenImages.get);
+  const bad = lost || failed === url || broken.has(url);
+
+  const replace = async (file?: File) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const r = await store.uploadAsset(projectName, file);
+      if (useEditor.getState().projectName !== projectName) return;
+      if (r.kind !== a.kind) return setStatus(`"${file.name}" não é ${KIND_NAME[a.kind]}.`);
+      commit('Substituir arquivo', (p) => {
+        const x = p.assets.find((y) => y.id === a.id);
+        if (x) x.file = r.file;
+      });
+    } catch (e) {
+      setStatus(`Falha ao enviar ${file.name}: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div ref={ref} className={'card asset' + (bad ? ' missing' : '') + found}>
+      {a.kind === 'image' && !bad ? <img src={url} alt="" onError={() => setFailed(url)} /> : <span className="asset-kind">{a.kind}</span>}
+      <input
+        type="text"
+        value={a.name}
+        onChange={(e) =>
+          mutate((p) => {
+            const x = p.assets.find((y) => y.id === a.id);
+            if (x) x.name = e.target.value;
+          })
+        }
+      />
+      <button className="icon danger" title="Remover do projeto (o arquivo fica na pasta)" onClick={() => removeAsset(a.id)}>
+        ✕
+      </button>
+      {bad && (
+        <div className="asset-lost">
+          <span>{lost ? 'Não está mais na pasta.' : 'Não abriu.'}</span>
+          <input ref={input} type="file" hidden accept={KIND_ACCEPT[a.kind]} onChange={(e) => { void replace(e.target.files?.[0]); e.target.value = ''; }} />
+          <button disabled={busy} title="Escolher outro arquivo. Os nodes que usam este continuam ligados." onClick={() => input.current?.click()}>
+            {busy ? 'Enviando…' : 'Substituir arquivo'}
           </button>
         </div>
-      ))}
+      )}
     </div>
   );
 }
@@ -236,16 +317,25 @@ export function ProblemsPanel({ issues }: { issues: ValidationIssue[] }) {
     );
   return (
     <div className="panel">
-      {issues.map((i, k) => (
-        <div
-          key={k}
-          className={`issue ${i.severity} ${i.ref ? 'clickable' : ''}`}
-          onClick={() => i.ref && select(i.ref, true)}
-          title={i.ref ? 'Clique para ir ao node' : undefined}
-        >
-          {i.severity === 'error' ? '⛔' : '⚠'} {i.message}
-        </div>
-      ))}
+      {issues.map((i, k) => {
+        const { ref, characterId, assetId } = i;
+        const go = ref ? () => select(ref, true)
+          : characterId ? () => showCard('characters', characterId)
+          : assetId ? () => showCard('assets', assetId) : undefined;
+        return (
+          <div
+            key={k}
+            className={`issue ${i.severity} ${go ? 'clickable' : ''}`}
+            onClick={go}
+            title={ref ? 'Clique para ir ao node' : characterId ? 'Clique para ir ao personagem' : assetId ? 'Clique para ir ao arquivo' : undefined}
+          >
+            {i.severity === 'error' ? '⛔' : '⚠'} {i.message}
+            {assetId && (ref || characterId) && (
+              <button className="issue-file" onClick={(e) => { e.stopPropagation(); showCard('assets', assetId); }}>Ver arquivo</button>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

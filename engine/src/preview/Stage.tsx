@@ -312,7 +312,7 @@ export function Stage(props: StageProps) {
     const anim = !under && change ? { animation: `stage-${bg.transition.kind} ${bg.transition.duration}s ease both` } : undefined;
     return (
       <div className={`bg ${under ? 'bg-under' : ''}`} style={anim}>
-        {url ? <img src={url} alt="" draggable={false} /> : <div className="bg-placeholder">{under ? '' : bg.name || 'Fundo'}</div>}
+        {url ? <img src={url} alt="" draggable={false} decoding="sync" /> : <div className="bg-placeholder">{under ? '' : bg.name || 'Fundo'}</div>}
       </div>
     );
   };
@@ -374,7 +374,7 @@ export function Stage(props: StageProps) {
                   <EffectStack effects={c.effects} still={calm}>
                     {url ? (
                       <div className="char-img" style={{ '--mask': `url("${url}")` } as React.CSSProperties}>
-                        <img src={url} alt={hidden ? 'Silhueta' : ch?.name ?? ''} draggable={false} style={hidden ? { filter: 'brightness(0)' } : undefined} />
+                        <img src={url} alt={hidden ? 'Silhueta' : ch?.name ?? ''} draggable={false} decoding="sync" style={hidden ? { filter: 'brightness(0)' } : undefined} />
                         {tintLayers(c.effects)}
                       </div>
                     ) : (

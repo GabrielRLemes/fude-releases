@@ -2,6 +2,7 @@
 // integrados SO pela API de core/systems/api.ts (R1.11).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { frameImages, upcomingImages } from '../core/assets';
 import { allDialogueKeys, configOf } from '../core/graph';
 import { advance, frameOf, startGame, type AdvanceOutcome } from '../core/interpreter';
 import { validateSaveAgainstProject } from '../core/saveValidation';
@@ -25,6 +26,8 @@ import { stripMarkup } from '../core/text/markup';
 import type { AdvanceInput, Blocker, Project, RunState, ScreenEffect } from '../core/types';
 import { refKey } from '../core/types';
 import { Stage } from '../preview/Stage';
+import { ImageGate, loadImage, urlsOf, useShownUrl } from '../preview/imageGate';
+import { LoadingNotice } from '../preview/LoadingNotice';
 import { useSystemReducedMotion } from '../preview/systemMotion';
 import { comfortOf } from '../core/fx/registry';
 import { askConfirm } from '../editor/dialogs';
@@ -95,9 +98,23 @@ export function Player(props: Props) {
     window.setTimeout(() => setToast((t) => (t === msg ? '' : t)), 2500);
   };
 
-  /** aplica um resultado de advance em modo run: sistemas, audio, efeitos */
+  // Quadro so entra com as imagens prontas. Ate la vale o anterior inteiro: progresso, autosave, audio e relogios.
+  const [gate] = useState(() => new ImageGate());
+  const shownUrl = useShownUrl(project, assetUrl);
+  useEffect(() => gate.cancel, [gate]);
+  const present = useCallback(
+    (state: RunState, commit: () => void) => gate.present(urlsOf(frameImages(project, state), assetUrl), commit),
+    [gate, project, assetUrl],
+  );
+  // adianta as imagens dos proximos trechos
+  useEffect(() => {
+    if (run) urlsOf(upcomingImages(project, run), assetUrl).forEach(loadImage);
+  }, [run, project, assetUrl]);
+
+  /** aplica um resultado de advance em modo run: sistemas, audio, efeitos. `before` roda junto, na hora de apresentar */
   const apply = useCallback(
-    (r: AdvanceOutcome) => {
+    (r: AdvanceOutcome, before?: () => void) => present(r.state, () => {
+      before?.();
       const b = r.state.blocker;
       lastSeenBefore.current = b?.kind === 'dialogue' && sys.progress.profile().seenDialogues.includes(refKey(b.ref));
       if (r.events.some((e) => e.type === 'newGame')) {
@@ -118,12 +135,13 @@ export function Player(props: Props) {
       const fx = r.events.flatMap((e) => (e.type === 'screenEffect' ? [e.effect] : []));
       setEffects(fx);
       if (fx.length) setEffectsKey((k) => k + 1);
-    },
-    [sys, audio],
+    }),
+    [sys, audio, present],
   );
 
   const restore = useCallback(
-    (state: RunState) => {
+    (state: RunState, before?: () => void) => present(state, () => {
+      before?.();
       lastSeenBefore.current = state.blocker?.kind === 'dialogue' && sys.progress.profile().seenDialogues.includes(refKey(state.blocker.ref));
       audio.stopTransient();
       setRun(state);
@@ -131,16 +149,16 @@ export function Player(props: Props) {
       setAnimKey((k) => k + 1);
       setEffects([]);
       audio.syncMusic(state.music);
-    },
-    [audio, sys],
+    }),
+    [audio, sys, present],
   );
 
   const step = useCallback(
     (input: AdvanceInput) => {
-      if (!run) return;
+      if (!run || gate.waiting) return;
       apply(advance(project, run, input));
     },
-    [run, project, apply],
+    [run, project, apply, gate],
   );
 
   // inicio
@@ -157,12 +175,13 @@ export function Player(props: Props) {
         say(`Não foi possível carregar: ${r.error.message}`);
         return false;
       }
-      setSuspended(null);
-      sys.rewind.clear(); // R1.9: load limpa a pilha de rewind
-      sys.rewind.push(r.value, []);
-      restore(r.value);
-      setOverlay(null);
-      say('Jogo carregado.');
+      restore(r.value, () => {
+        setSuspended(null);
+        sys.rewind.clear(); // R1.9: load limpa a pilha de rewind
+        sys.rewind.push(r.value, []);
+        setOverlay(null);
+        say('Jogo carregado.');
+      });
       return true;
     },
     [sys, restore],
@@ -360,7 +379,7 @@ export function Player(props: Props) {
     const back = () => step({ kind: 'screen', result: 'back' });
     switch (b.screen) {
       case 'mainMenu': {
-        const bg = assetUrl(b.data.backgroundAssetId as string | null);
+        const bg = shownUrl(b.data.backgroundAssetId as string | null);
         return (
           <div className="player-screen main-menu" style={bg ? { backgroundImage: `url("${bg}")` } : undefined}>
             <h1>{String(b.data.title ?? '')}</h1>
@@ -450,11 +469,12 @@ export function Player(props: Props) {
             onClick={() => {
               const r = sys.saves.quickload();
               if (r.ok) {
-                setSuspended(null);
-                sys.rewind.clear();
-                sys.rewind.push(r.value, []);
-                restore(r.value);
-                say('Quickload.');
+                restore(r.value, () => {
+                  setSuspended(null);
+                  sys.rewind.clear();
+                  sys.rewind.push(r.value, []);
+                  say('Quickload.');
+                });
               } else say(`Sem quicksave: ${r.error.message}`);
             }}
           >
@@ -466,10 +486,11 @@ export function Player(props: Props) {
       <button
         onClick={() => {
           // a partida fica suspensa: a tela de salvar do menu pode grava-la
-          if (inStory && run) setSuspended(run);
-          sys.rewind.clear();
-          audio.dispose();
-          apply(startGame(project));
+          apply(startGame(project), () => {
+            if (inStory && run) setSuspended(run);
+            sys.rewind.clear();
+            audio.dispose();
+          });
         }}
       >
         Menu
@@ -483,7 +504,8 @@ export function Player(props: Props) {
         <span>▶ Jogando: {project.meta.title}</span>
         <button onClick={onClose}>Fechar (Esc)</button>
       </div>
-      <div className="player-stage">
+      <div className={`player-stage ${comfort.reduceMotion ? 'calm' : ''}`}>
+        <LoadingNotice gate={gate} />
         {run && (
           <Stage
             project={project}
@@ -493,7 +515,7 @@ export function Player(props: Props) {
             effectsKey={effectsKey}
             cps={skip ? 0 : settings.textSpeed}
             comfort={comfort}
-            assetUrl={assetUrl}
+            assetUrl={shownUrl}
             onAdvance={() => step({ kind: 'continue' })}
             onChoose={(optionId) => step({ kind: 'choose', optionId })}
             onScreen={(result) => step({ kind: 'screen', result })}

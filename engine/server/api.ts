@@ -89,6 +89,9 @@ export function createProjectsApi(projectsRoot: string | ReturnType<typeof creat
         const body = await req.readBody(MAX_ASSET_BYTES);
         return json(200, store.writeAsset(name, original, body));
       }
+      if (sub === 'assets' && parts.length === 2 && method === 'GET') {
+        return json(200, { files: store.listAssets(name) });
+      }
       if (sub === 'assets' && file && parts.length === 3 && method === 'GET') {
         const a = store.assetPath(name, file);
         const size = fs.statSync(a.path).size;

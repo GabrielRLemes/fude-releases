@@ -7,6 +7,7 @@ import { stripMarkup } from '../../core/text/markup';
 import { refKey } from '../../core/types';
 import type { Shot } from '../../core/walk';
 import { Stage } from '../../preview/Stage';
+import { useThumbUrl } from '../assetDisk';
 import { FudeEmpty } from '../fude';
 import { STORYBOARD_SIZE, usePrefs } from '../prefs';
 import { activeGraph, useEditor } from '../store';
@@ -91,14 +92,7 @@ export function StoryboardPanel() {
   const walk = useWalk(graph?.id);
   const grid = useRef<HTMLDivElement>(null);
 
-  const assetUrl = useCallback(
-    (assetId: string | null | undefined) => {
-      if (!assetId || !project || !projectName) return null;
-      const a = project.assets.find((x) => x.id === assetId);
-      return a ? store.assetUrl(projectName, a) : null;
-    },
-    [project, projectName, store],
-  );
+  const assetUrl = useThumbUrl(project, projectName, store);
 
   // node selecionado: o cartao dele entra na tela
   const on = shotIndexOf(walk, selected);

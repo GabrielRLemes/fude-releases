@@ -32,6 +32,34 @@ describe('createProjectsApi', () => {
     ...p,
   });
 
+  it('lista arquivos regulares sem seguir links e recusa projetos desconhecidos', async () => {
+    const created = await api(req({ method: 'POST', path: '/create', query: new URLSearchParams({ name: 'lista' }),
+      readBody: async () => Buffer.from(JSON.stringify(createEmptyProject())) }));
+    const ref = JSON.parse((created as { body: string }).body);
+    const dir = path.join(root, 'lista', 'assets');
+    const list = () => api(req({ path: `/${ref}/assets`, trusted: false }));
+    fs.rmdirSync(dir);
+    expect(await list()).toMatchObject({ status: 200, body: JSON.stringify({ files: [] }) });
+    fs.writeFileSync(dir, 'não é uma pasta');
+    expect((await list()).status).toBe(500);
+    fs.unlinkSync(dir);
+    fs.mkdirSync(path.join(root, 'pasta-externa'));
+    fs.symlinkSync(path.join(root, 'pasta-externa'), dir, 'junction');
+    expect((await list()).status).toBe(400);
+    fs.unlinkSync(dir);
+    fs.mkdirSync(dir);
+    fs.mkdirSync(path.join(dir, 'sub'));
+    fs.writeFileSync(path.join(dir, 'a.png'), '');
+    fs.writeFileSync(path.join(root, 'externo'), '');
+    fs.linkSync(path.join(root, 'externo'), path.join(dir, 'link.png'));
+    expect(await list()).toMatchObject({ status: 200, body: JSON.stringify({ files: ['a.png'] }) });
+    expect((await api(req({ path: '/..%2Flista/assets' }))).status).toBe(404);
+    expect((await api(req({ path: '/desconhecido/assets' }))).status).toBe(404);
+    fs.unlinkSync(path.join(dir, 'link.png'));
+    fs.unlinkSync(path.join(root, 'lista', 'lista.feng'));
+    expect((await list()).status).toBe(404);
+  });
+
   it('write sem confianca = 403; asset com Range = 206', async () => {
     expect((await api(req({ method: 'PUT', path: '/p1', trusted: false }))).status).toBe(403);
     const body = Buffer.from(JSON.stringify(createEmptyProject()));

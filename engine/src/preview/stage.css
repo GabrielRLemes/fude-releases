@@ -114,6 +114,14 @@
 .scr-wipe::before { content: ''; position: absolute; inset: 0; background: var(--wipe-c, #000); opacity: var(--wipe-i); z-index: 20; pointer-events: none; animation: scrWipe var(--wipe-d) ease-in-out both; }
 @keyframes scrWipe { from { transform: translateX(0); } to { transform: translateX(101%); } }
 
+/* carga de imagem (etapa 8): neutro, por cima do palco, fora da escala dele */
+.stage-loading { position: absolute; right: 16px; top: 16px; z-index: 40; width: auto !important; display: flex; align-items: center; gap: 10px; padding: 8px 14px;
+  background: rgba(0,0,0,.8); color: #fff; border-radius: 6px; font: 15px system-ui, sans-serif; }
+.stage-loading button { font: inherit; color: #fff; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.35); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+.stage-loading-spin { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.3); border-top-color: #fff; border-radius: 50%; animation: stageSpin .9s linear infinite; }
+@keyframes stageSpin { to { rotate: 360deg; } }
+.calm > .stage-loading .stage-loading-spin { animation: none; }
+
 /* alcance "so o cenario": acima dos atores, abaixo da caixa de fala; a sobra cobre a borda quando o mundo treme junto */
 .stage-world > [class^="scr-"]::before, .stage-world > [class^="scr-"]::after { z-index: 4; inset: -40px; }
 

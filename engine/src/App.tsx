@@ -4,7 +4,9 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createDemoProject, createEmptyProject } from './core/demo';
 import { refKey } from './core/types';
+import { assetIssues } from './core/assets';
 import { validateProject } from './core/validate';
+import { useBrokenIssues, useWatchAssets } from './editor/assetDisk';
 import { desktop } from './desktopApi';
 import { BootError } from './editor/BootError';
 import { askText, DialogHost, notify } from './editor/dialogs';
@@ -216,7 +218,9 @@ export function App() {
     return () => window.removeEventListener('beforeunload', onUnload);
   }, []);
 
-  const issues = useMemo(() => (project ? validateProject(project) : []), [project]);
+  const files = useWatchAssets(project, projectName, store);
+  const broken = useBrokenIssues(project, projectName, store);
+  const issues = useMemo(() => (project ? [...validateProject(project), ...assetIssues(project, files), ...broken] : []), [project, files, broken]);
   const issuesByNode = useMemo(() => {
     const m = new Map<string, number>();
     for (const i of issues) if (i.ref) m.set(refKey(i.ref), (m.get(refKey(i.ref)) ?? 0) + 1);
