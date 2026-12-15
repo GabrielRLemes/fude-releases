@@ -145,6 +145,8 @@ export function StoryboardPanel() {
           const caption =
             shot.kind === 'dialogue'
               ? stripMarkup(shot.text)
+              : shot.kind === 'end' || (shot.frame.blocker?.kind === 'wait' && shot.frame.blocker.card)
+                ? shot.text
               : shot.kind === 'jump' && shot.jumpTo
                 ? (project.graphs.find((g) => g.id === shot.jumpTo!.graphId)?.name ?? '')
                 : shot.kind === 'wait' && shot.seconds !== undefined
@@ -165,7 +167,7 @@ export function StoryboardPanel() {
                     <b className="sb-who">{shot.speakerName ?? 'Narrador'}</b>
                   ) : (
                     <b className="sb-who">
-                      {KIND_ICON[shot.kind]} {KIND_LABEL[shot.kind]}
+                      {KIND_ICON[shot.kind]} {shot.frame.blocker?.kind === 'wait' && shot.frame.blocker.card ? `Cartão · ${shot.seconds} s` : KIND_LABEL[shot.kind]}
                     </b>
                   )}
                   {caption && <span className="sb-text">{caption}</span>}

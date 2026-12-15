@@ -27,6 +27,7 @@ import type { AdvanceInput, Blocker, Project, RunState, ScreenEffect } from '../
 import { refKey } from '../core/types';
 import { Stage } from '../preview/Stage';
 import { ImageGate, loadImage, urlsOf, useShownUrl } from '../preview/imageGate';
+import { CLICK_GRACE } from '../preview/CardLayer';
 import { LoadingNotice } from '../preview/LoadingNotice';
 import { useSystemReducedMotion } from '../preview/systemMotion';
 import { comfortOf } from '../core/fx/registry';
@@ -86,6 +87,8 @@ export function Player(props: Props) {
   /** partida deixada pelo botao Menu do HUD; e o que a tela de salvar (node saveScreen) grava */
   const [suspended, setSuspended] = useState<RunState | null>(null);
   const lastSeenBefore = useRef(false);
+  /** Voltar parou num cartao: fica ate o clique, senao o relogio levaria o jogador para a frente de novo */
+  const [held, setHeld] = useState(false);
   const systemReduced = useSystemReducedMotion();
   const comfort = useMemo(() => comfortOf(settings, systemReduced), [settings, systemReduced]);
   const settingsRef = useRef(settings);
@@ -111,12 +114,16 @@ export function Player(props: Props) {
     if (run) urlsOf(upcomingImages(project, run), assetUrl).forEach(loadImage);
   }, [run, project, assetUrl]);
 
+  /** fala ou cartao ja visto em alguma partida (o skip so passa por esses) */
+  const wasSeen = useCallback((b: Blocker | null) =>
+    !!b?.ref && (b.kind === 'dialogue' || (b.kind === 'wait' && !!b.card)) && sys.progress.profile().seenDialogues.includes(refKey(b.ref)), [sys]);
+
   /** aplica um resultado de advance em modo run: sistemas, audio, efeitos. `before` roda junto, na hora de apresentar */
   const apply = useCallback(
     (r: AdvanceOutcome, before?: () => void) => present(r.state, () => {
       before?.();
-      const b = r.state.blocker;
-      lastSeenBefore.current = b?.kind === 'dialogue' && sys.progress.profile().seenDialogues.includes(refKey(b.ref));
+      lastSeenBefore.current = wasSeen(r.state.blocker);
+      setHeld(false);
       if (r.events.some((e) => e.type === 'newGame')) {
         setSuspended(null);
         sys.rewind.clear();
@@ -136,13 +143,14 @@ export function Player(props: Props) {
       setEffects(fx);
       if (fx.length) setEffectsKey((k) => k + 1);
     }),
-    [sys, audio, present],
+    [sys, audio, present, wasSeen],
   );
 
   const restore = useCallback(
-    (state: RunState, before?: () => void) => present(state, () => {
+    (state: RunState, before?: () => void, hold = false) => present(state, () => {
       before?.();
-      lastSeenBefore.current = state.blocker?.kind === 'dialogue' && sys.progress.profile().seenDialogues.includes(refKey(state.blocker.ref));
+      lastSeenBefore.current = wasSeen(state.blocker);
+      setHeld(hold);
       audio.stopTransient();
       setRun(state);
       setTypingDone(false);
@@ -150,13 +158,16 @@ export function Player(props: Props) {
       setEffects([]);
       audio.syncMusic(state.music);
     }),
-    [audio, sys, present],
+    [audio, present, wasSeen],
   );
 
+  /** quando o relogio trocou o quadro; um clique colado nisso era para o quadro anterior */
+  const timedAt = useRef(-Infinity);
+  const tooSoon = () => performance.now() - timedAt.current < CLICK_GRACE;
   const step = useCallback(
-    (input: AdvanceInput) => {
+    (input: AdvanceInput, timed = false) => {
       if (!run || gate.waiting) return;
-      apply(advance(project, run, input));
+      apply(advance(project, run, input), timed ? () => { timedAt.current = performance.now(); } : undefined);
     },
     [run, project, apply, gate],
   );
@@ -206,15 +217,18 @@ export function Player(props: Props) {
   useEffect(() => {
     waitLeft.current = run?.blocker?.kind === 'wait' ? run.blocker.seconds * 1000 : 0;
   }, [run]);
+  const card = run?.blocker?.kind === 'wait' ? run.blocker.card : undefined;
+  // cartao que espera o clique: o relogio so corre com o Auto ligado
+  const ticking = !overlay && run?.blocker?.kind === 'wait' && (!card || auto || !(card.manual || held));
   useEffect(() => {
-    if (overlay || run?.blocker?.kind !== 'wait') return;
+    if (!ticking) return;
     const started = performance.now();
-    const t = window.setTimeout(() => step({ kind: 'continue' }), waitLeft.current);
+    const t = window.setTimeout(() => step({ kind: 'continue' }, true), waitLeft.current);
     return () => {
       window.clearTimeout(t);
       waitLeft.current = Math.max(0, waitLeft.current - (performance.now() - started));
     };
-  }, [run, step, overlay]);
+  }, [run, step, ticking]);
 
   // auto: avanca apos terminar de digitar
   useEffect(() => {
@@ -223,11 +237,12 @@ export function Player(props: Props) {
     return () => window.clearTimeout(t);
   }, [auto, overlay, typingDone, run, step, settings.autoDelay]);
 
-  // skip: pula falas ja lidas; para em escolha ou fala nova
+  // skip: pula falas e cartoes ja vistos, e as esperas entre eles; para em escolha ou conteudo novo
   useEffect(() => {
     if (!skip || overlay) return;
     const b = run?.blocker;
-    if (b?.kind !== 'dialogue' || !lastSeenBefore.current) {
+    const pause = b?.kind === 'wait' && !b.card;
+    if (!pause && !lastSeenBefore.current) {
       setSkip(false);
       return;
     }
@@ -434,7 +449,7 @@ export function Player(props: Props) {
           disabled={!sys.rewind.canRewind()}
           onClick={() => {
             const st = sys.rewind.rewind();
-            if (st) restore(st);
+            if (st) restore(st, undefined, true);
           }}
         >
           ⏪ Voltar
@@ -516,8 +531,9 @@ export function Player(props: Props) {
             cps={skip ? 0 : settings.textSpeed}
             comfort={comfort}
             assetUrl={shownUrl}
-            onAdvance={() => step({ kind: 'continue' })}
-            onChoose={(optionId) => step({ kind: 'choose', optionId })}
+            cardClock={overlay ? 'pause' : ticking ? 'run' : 'hold'}
+            onAdvance={() => tooSoon() || step({ kind: 'continue' })}
+            onChoose={(optionId) => tooSoon() || step({ kind: 'choose', optionId })}
             onScreen={(result) => step({ kind: 'screen', result })}
             onTypingDone={() => setTypingDone(true)}
             renderScreen={renderScreen}

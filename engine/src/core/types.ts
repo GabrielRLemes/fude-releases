@@ -223,6 +223,21 @@ export interface MusicState {
 
 export type ScreenName = 'mainMenu' | 'load' | 'save' | 'settings' | 'continue' | 'quit';
 
+export interface CardValue {
+  kind: 'title' | 'passage' | 'credits' | 'end';
+  layout: 'full' | 'band' | 'corner';                       // só title usa band/corner
+  corner: 'topLeft' | 'topRight' | 'bottomLeft' | 'bottomRight';
+  kicker: string; title: string; subtitle: string; text: string;   // já interpolados; text = dica / corpo / mensagem
+  back: 'color' | 'image' | 'scene';
+  assetId: ID | null;      // null se back !== 'image' ou layout !== 'full'
+  backColor: string; dim: number;   // dim 0..1: backColor por cima da imagem/cena; em 'color' é opaco; na faixa é a opacidade dela
+  textColor: string;
+  enter: 'none' | 'fade' | 'rise' | 'zoom' | 'reveal'; fade: number;  // segundos de entrada e de saída
+  indicator: 'none' | 'dots' | 'bar';
+  manual: boolean;
+  page?: { index: number; total: number };   // créditos
+}
+
 export type Blocker =
   | {
       kind: 'dialogue';
@@ -238,12 +253,13 @@ export type Blocker =
   | { kind: 'choice'; ref: GraphRef; options: { id: ID; text: string }[] }
   | {
       kind: 'wait';
+      card?: CardValue;
       ref: GraphRef;
       seconds: number;
       /** 'self' = ao terminar, executa o proprio node de novo sem o atraso (atraso antes da fala) */
       resume?: 'next' | 'self';
     }
-  | { kind: 'end'; ref: GraphRef; endingName: string }
+  | { kind: 'end'; ref: GraphRef; endingName: string; card?: CardValue }
   | {
       kind: 'screen';
       ref: GraphRef;
@@ -314,6 +330,7 @@ export type GameEvent =
   | { type: 'variableChanged'; varId: ID; value: VarValue }
   | { type: 'memoryAdded'; varId: ID; text: string; ref: GraphRef }
   | { type: 'memoryRemoved'; varId: ID; ref: GraphRef }
+  | { type: 'cardShown'; ref: GraphRef }
   | { type: 'dialogueShown'; ref: GraphRef }
   | { type: 'endingReached'; ref: GraphRef; name: string }
   | { type: 'screenEffect'; effect: ScreenEffect }

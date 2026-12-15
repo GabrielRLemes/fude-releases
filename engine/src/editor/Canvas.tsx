@@ -26,6 +26,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { HandIcon, LassoIcon, SelectionIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent } from 'react';
+import { cardOf } from '../core/cards';
 import { getDef, type SocketDef } from '../core/catalog';
 import { LOOK_PRESETS } from '../core/fx/look';
 import { ACT_OPTIONS } from '../core/fx/acts';
@@ -104,6 +105,16 @@ export function summarize(project: Project, node: GNode): string {
       return String(d.name ?? '');
     case 'wait':
       return `${d.seconds}s`;
+    case 'titleCard':
+    case 'passage': {
+      const graph = project.graphs.find((g) => g.nodes.includes(node));
+      const card = graph && cardOf(graph, node);
+      return short([card?.kicker, card?.title, card?.subtitle, card?.text].filter(Boolean).join(' · '));
+    }
+    case 'credits': {
+      const n = Array.isArray(d.pages) ? d.pages.length : 0;
+      return `${n} ${n === 1 ? 'página' : 'páginas'}`;
+    }
     case 'screenEffect':
       return `${d.kind} ${d.duration}s`;
     case 'colorLook':

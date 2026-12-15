@@ -6,7 +6,11 @@ export const createRewindSystem: CreateRewindSystem = config => {
   // Voltar pula as esperas: parar numa delas traria o jogador de volta para a frente sozinho.
   const target = () => {
     let i = stack.length - 2;
-    while (i >= 0 && stack[i]!.blocker?.kind === 'wait') i--;
+    while (i >= 0) {
+      const b = stack[i]!.blocker;
+      if (b?.kind !== 'wait' || b.card) break;
+      i--;
+    }
     return i;
   };
   const canRewind = () => config.enabled && target() >= 0;

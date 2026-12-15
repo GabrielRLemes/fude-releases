@@ -61,8 +61,10 @@ export function walkChapter(project: Project, graphId: string,
       add('jump', result.path.at(-1) ?? null, events, { jumpTo: leftTo });
       break;
     }
+    const card = b?.kind === 'wait' || b?.kind === 'end' ? b.card : undefined;
+    const text = card ? [card.kicker, card.title, card.subtitle, card.text].filter(Boolean).join(' · ') : '';
     if (!b || b.kind === 'end' || b.kind === 'screen') {
-      add(b?.kind ?? 'end', b?.ref ?? null, events);
+      add(b?.kind ?? 'end', b?.ref ?? null, events, { text });
       break;
     }
     if (b.kind === 'error') {
@@ -70,7 +72,7 @@ export function walkChapter(project: Project, graphId: string,
       add(stuck ? 'stuck' : 'error', b.ref, events, { message: b.message });
       break;
     }
-    const key = JSON.stringify([refKey(b.ref), b.kind, b.kind === 'wait' && b.resume, state.vars]);
+    const key = JSON.stringify([refKey(b.ref), b.kind, b.kind === 'wait' && b.resume, card?.page?.index, state.vars]);
     if (visited.has(key)) {
       add('stuck', b.ref, events, { message: 'O caminho voltou ao mesmo ponto sem alterar as variáveis.' });
       break;
@@ -83,7 +85,7 @@ export function walkChapter(project: Project, graphId: string,
       add('choice', b.ref, events, { options: b.options, chosen });
       input = { kind: 'choose', optionId: chosen };
     } else if (b.kind === 'wait') {
-      add('wait', b.ref, events, { seconds: b.seconds });
+      add('wait', b.ref, events, { seconds: b.seconds, text });
     } else {
       reached.add(b.ref.nodeId);
       add('dialogue', b.ref, events, { text: b.text, speed: b.speed, speakerName: b.speakerName });

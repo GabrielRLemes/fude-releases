@@ -6,6 +6,7 @@
 import { memo, useLayoutEffect, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import corpo from '../../assets/fude/corpo.webp';
 import { getDef } from '../../core/catalog';
+import { cardOf } from '../../core/cards';
 import { normalizeAct } from '../../core/fx/acts';
 import { normalizeLook } from '../../core/fx/look';
 import { normalizeEffect, normalizeQuickEffect } from '../../core/fx/registry';
@@ -24,7 +25,7 @@ export interface FxPreviewProps {
   reducedMotion?: boolean;
 }
 
-const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'characterAction', 'screenEffect', 'colorLook', 'dialogue', 'textStyle', 'playAudio'];
+const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'characterAction', 'screenEffect', 'colorLook', 'dialogue', 'textStyle', 'playAudio', 'titleCard', 'passage', 'credits', 'end'];
 export function hasFxPreview(nodeType: string): boolean {
   const def = getDef(nodeType);
   return supported.includes(nodeType) || (def?.category === 'Efeitos' && def.pure === true);
@@ -92,6 +93,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
   const act = type === 'characterAction' ? normalizeAct(d) : null;
   const bg = type === 'background';
   const look = type === 'colorLook' ? normalizeLook(d) : null;
+  const card = cardOf({ id: '', name: 'Capítulo 1', kind: 'story', nodes: [], edges: [] }, { id: '', type, position: { x: 0, y: 0 }, data: d });
   const text = type === 'textStyle' || type === 'dialogue';
   const transition = d.transition ? transitionOf(d.transition, !bg) : still;
   const sided = (show || hide) && (transition.kind === 'slide' || transition.kind === 'offscreen') && transition.duration > 0;
@@ -108,7 +110,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
   const line = type === 'dialogue' ? String(d.text || phrase) : Number(d.size) > 2 ? 'Luz' : 'A noite chegou.';
   const speed = Number(d.speed ?? 1);
   const duration = text ? typingDuration(parseMarkup(line), 14, speed)
-    : look ? look.fade : act ? act.duration * act.times : screen[0]?.duration ?? (transition.kind === 'none' ? 0 : transition.duration);
+    : card ? card.fade * 1.35 + 1 : look ? look.fade : act ? act.duration * act.times : screen[0]?.duration ?? (transition.kind === 'none' ? 0 : transition.duration);
   const continuous = effects.length > 0 && !show;
   const period = Math.max(2.2, duration + 1, ...effects.map(f => (f.kind === 'flash' ? 2 + .5 / f.speed : (f.kind === 'breathe' ? 3.6 : 2.4) / f.speed)));
   useEffect(() => {
@@ -147,7 +149,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
       background: { ...old, transition: bg ? transition : still },
       characters: (hide && !before) || (show && before) || text ? [] : [character],
       // a caixa de fala deixa ver o alcance do efeito de tela
-      blocker: type === 'screenEffect' ? {
+      blocker: card && !before ? { kind: 'wait', ref: { graphId: '', nodeId: '' }, seconds: duration, card } : type === 'screenEffect' ? {
         kind: 'dialogue', ref: { graphId: '', nodeId: '' }, speakerId: null, speakerName: null, text: 'Fala', style: null, speed: 1,
       } : null,
       music: null,
@@ -159,6 +161,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
         background: bg ? old : undefined, entering: show ? ['sample'] : [],
         ...(act && !before && { acting: [{ ...act, characterId: 'sample' }] }),
         ...(look && playing && { look: { [look.target]: look.fade } }),
+        ...(card && { card: { enter: true, same: false } }),
         exiting: hide && transition.kind !== 'none' && transition.duration > 0 ? [{ character, transition }] : [],
       } : undefined,
     };
@@ -166,7 +169,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
       {/* reduzido: parado mostra um quadro congelado; o movimento so toca no clique (pedido explicito), flash nunca */}
       <Stage key={look ? 'look' : cycle} project={project} frame={frame} animKey={cycle} effectsKey={cycle}
         comfort={reduced && playing ? { reduceMotion: false, noFlashes: true } : undefined}
-        screenEffects={before ? [] : screen} cps={0} assetUrl={id => id === 'mascote' ? corpo : null}
+        cardClock="run" screenEffects={before ? [] : screen} cps={0} assetUrl={id => id === 'mascote' ? corpo : null}
         overlay={text && <div className="fxp-text">
           <TypingText text={line} cps={14} nodeSpeed={speed} style={type === 'textStyle' && !before ? d : null}
             playKey={cycle} complete={!playing} />

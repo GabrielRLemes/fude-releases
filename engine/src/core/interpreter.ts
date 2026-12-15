@@ -1,6 +1,7 @@
 // Interpretador puro (D7 + R1.4/R1.6/R1.9). Nao toca armazenamento nem DOM.
 // advance() resolve o bloqueante atual com a entrada do host e executa ate o proximo bloqueante.
 
+import { cardOf, cardSeconds } from './cards';
 import { pullInputs } from './data';
 import { normalizeAct, type StageAct } from './fx/acts';
 import { LOOK_PRESETS, normalizeLook } from './fx/look';
@@ -12,6 +13,7 @@ import type {
   AdvanceResult,
   AudioChannel,
   Blocker,
+  CardValue,
   Clause,
   Cond,
   EffectValue,
@@ -86,6 +88,7 @@ export function newRunState(project: Project, cursor: GraphRef | null = bootRef(
 
 // Eventos visuais de um unico advance. A associacao nao passa para clones nem saves.
 export interface StageMotion {
+  card?: { enter: boolean; out?: CardValue; same: boolean };
   background?: Frame['background'];
   look?: Partial<Record<LookTarget, number>>;
   entering: string[];
@@ -181,10 +184,10 @@ function discardActs(motion: StageMotion, characterId: string) {
 }
 
 /** Substitui {nomeDaVariavel} pelo valor atual. Chaves desconhecidas ficam como estao. */
-export function interpolate(project: Project, vars: Record<string, VarValue>, text: string): string {
+export function interpolate(project: Project, vars: Record<string, VarValue>, text: string, chapter?: string): string {
   return text.replace(/\{([A-Za-z_][\w]*)\}/g, (whole, name: string) => {
     const def = project.variables.find((v) => v.name === name);
-    return def ? String(vars[def.id] ?? def.default) : whole;
+    return def ? String(vars[def.id] ?? def.default) : name === 'capitulo' ? chapter ?? whole : whole;
   });
 }
 
@@ -259,10 +262,21 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       return { next: target };
     }
 
+    case 'titleCard':
+    case 'passage':
+    case 'credits': {
+      const card = cardOf(graph, node, s => interpolate(project, state.vars, s, graph.name));
+      if (!card) return { next: out() };
+      events.push({ type: 'cardShown', ref });
+      motion.card = { ...motion.card, enter: true, same: false };
+      return { block: { kind: 'wait', ref, seconds: cardSeconds(node), card } };
+    }
     case 'end': {
       const name = String(d.name ?? '');
       events.push({ type: 'endingReached', ref, name });
-      return { block: { kind: 'end', ref, endingName: name } };
+      const card = cardOf(graph, node, s => interpolate(project, state.vars, s, graph.name))!;
+      motion.card = { ...motion.card, enter: true, same: false };
+      return { block: { kind: 'end', ref, endingName: name, card } };
     }
 
     case 'background': {
@@ -529,7 +543,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
 
 // ---------------------------------------------------------------- resolucao do bloqueante
 
-function resolveBlocker(project: Project, state: RunState, input: AdvanceInput, events: GameEvent[]): GraphRef | null | Blocker {
+function resolveBlocker(project: Project, state: RunState, input: AdvanceInput, events: GameEvent[], motion: StageMotion): GraphRef | null | Blocker {
   const b = state.blocker;
   if (!b) return state.cursor;
   const ref = b.ref;
@@ -541,6 +555,20 @@ function resolveBlocker(project: Project, state: RunState, input: AdvanceInput, 
     case 'dialogue':
       return nextOf(graph, ref.nodeId, 'out');
     case 'wait':
+      if (b.card) {
+        motion.card = { enter: false, out: b.card, same: false };
+        const page = b.card.page;
+        if (page) {
+          const node = graph.nodes.find(n => n.id === ref.nodeId);
+          if (node?.type === 'credits' && Array.isArray(node.data.pages) && node.data.pages[page.index]) {
+            const card = cardOf(graph, node, s => interpolate(project, state.vars, s, graph.name), page.index + 1);
+            if (card) {
+              motion.card.enter = motion.card.same = true;
+              return { ...b, seconds: cardSeconds(node), card };
+            }
+          }
+        }
+      }
       return b.resume === 'self' ? { ...ref } : nextOf(graph, ref.nodeId, 'out');
     case 'choice': {
       if (input.kind !== 'choose') return b; // continua esperando
@@ -577,9 +605,9 @@ export function advance(project: Project, prev: RunState, input: AdvanceInput, o
   const maxSteps = opts.maxSteps ?? DEFAULT_MAX_STEPS;
   let beforeTarget: RunState | null = null;
 
-  const resolved = resolveBlocker(project, state, input, events);
+  const resolved = resolveBlocker(project, state, input, events, motion);
   if (isBlocker(resolved)) {
-    // bloqueante continua (entrada invalida) ou erro
+    // bloqueante continua (entrada invalida), muda de página ou erro
     state.blocker = resolved;
     return { state, events, path, stopped: false, beforeTarget, steps: 0 };
   }

@@ -114,8 +114,6 @@
 .choices { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; z-index: 6; background: rgba(0,0,0,.25); }
 .choice-btn { min-width: 520px; padding: 18px 28px; font-size: 26px; background: rgba(20,20,40,.9); color: #fff; border: 2px solid rgba(255,255,255,.4); border-radius: 8px; cursor: pointer; }
 .choice-btn:hover { background: rgba(60,60,110,.95); }
-.end-card { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0,0,0,.7); font-size: 72px; z-index: 7; cursor: pointer; }
-.end-card small { font-size: 28px; opacity: .8; }
 .wait-indicator { position: absolute; right: 20px; top: 16px; font-size: 22px; background: rgba(0,0,0,.5); padding: 4px 10px; border-radius: 6px; z-index: 7; }
 .error-card { position: absolute; left: 50%; top: 40%; transform: translate(-50%,-50%); max-width: 900px; background: #5a1010; border: 2px solid #ff6b6b; padding: 22px 28px;
   border-radius: 8px; font-size: 26px; z-index: 9; }
@@ -126,6 +124,53 @@
 .menu-btn:hover:not(:disabled) { background: #33335a; }
 .menu-btn:disabled { opacity: .45; cursor: default; }
 .stage .muted, .player-screen .muted { opacity: .7; font-size: 22px; }
+
+/* cartoes (etapa 10). Quem sai fica acima dos efeitos de tela: cobre a troca de cena ate sumir */
+.vcard { position: absolute; inset: 0; z-index: 7; cursor: pointer; display: flex; align-items: center; justify-content: center; text-align: center; }
+.vcard-leaving { z-index: 21; pointer-events: none; }
+/* enquanto um cartao cheio sai, o clique e dele (termina a saida), nao do que ainda esta coberto */
+.vcard-covering { pointer-events: auto; }
+.vcard-back, .vcard-back > * { position: absolute; inset: 0; }
+.vcard-back > img { width: 100%; height: 100%; object-fit: cover; }
+.vcard-body { position: relative; max-width: 1120px; max-height: 660px; overflow: hidden; padding: 12px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 14px; overflow-wrap: anywhere; }
+.vcard-kicker { font-size: 26px; letter-spacing: .16em; opacity: .85; }
+.vcard-title { font-size: 72px; line-height: 1.15; }
+.vcard-sub { font-size: 28px; opacity: .85; }
+.vcard-text { line-height: 1.5; white-space: pre-wrap; opacity: .95; }
+/* faixa no meio e canto: por cima da cena */
+.vcard-strip { inset: 250px 0; }
+.vcard-l-band .vcard-body { max-height: 220px; gap: 6px; }
+.vcard-l-band .vcard-title { font-size: 48px; }
+.vcard-l-band .vcard-kicker, .vcard-l-band .vcard-sub { font-size: 22px; }
+.vcard-l-corner .vcard-body { position: absolute; max-width: 760px; gap: 4px; align-items: flex-start; text-align: left; text-shadow: 0 2px 8px #000, 0 0 3px #000; }
+.vcard-l-corner .vcard-title { font-size: 42px; }
+.vcard-l-corner .vcard-kicker, .vcard-l-corner .vcard-sub { font-size: 24px; opacity: 1; }
+.vcard-c-topLeft .vcard-body { top: 36px; left: 44px; } .vcard-c-topRight .vcard-body { top: 36px; right: 44px; align-items: flex-end; text-align: right; }
+.vcard-c-bottomLeft .vcard-body { bottom: 60px; left: 44px; } .vcard-c-bottomRight .vcard-body { bottom: 60px; right: 44px; align-items: flex-end; text-align: right; }
+.vcard-l-full .vcard-body, .vcard-l-band .vcard-body { position: relative; inset: auto; align-items: center; text-align: center; }
+/* passagem: texto embaixo, para a arte respirar */
+.vcard-k-passage { align-items: flex-end; }
+.vcard-k-passage .vcard-body { margin-bottom: 92px; max-width: 980px; text-shadow: 0 2px 10px rgba(0,0,0,.6); }
+.vcard-k-credits .vcard-title { font-size: 34px; letter-spacing: .06em; }
+.vcard-dots, .vcard-bar, .vcard-next { position: absolute; bottom: 48px; left: 50%; translate: -50% 0; }
+.vcard-dots { display: flex; gap: 12px; }
+.vcard-dots i { width: 12px; height: 12px; border-radius: 50%; background: currentColor; animation: card-dot 1.2s ease-in-out infinite; }
+.vcard-dots i:nth-child(2) { animation-delay: .2s; } .vcard-dots i:nth-child(3) { animation-delay: .4s; }
+.vcard-static i { animation: none; }
+.vcard-bar { width: 420px; height: 6px; border-radius: 3px; overflow: hidden; background: rgba(128,128,128,.45); }
+.vcard-bar i { display: block; height: 100%; background: currentColor; transform-origin: 0 50%; }
+.vcard-next { bottom: 16px; margin: 0; }
+.vcard-l-corner .vcard-next { display: none; }
+@keyframes card-show { from { opacity: 0; } to { opacity: 1; } }
+@keyframes card-hide { from { opacity: 1; } to { opacity: 0; } }
+@keyframes card-rise { from { opacity: 0; translate: 0 36px; } to { opacity: 1; translate: 0 0; } }
+@keyframes card-zoom { from { opacity: 0; scale: .86; } to { opacity: 1; scale: 1; } }
+@keyframes card-reveal { from { clip-path: inset(0 50%); opacity: 0; } to { clip-path: inset(0); opacity: 1; } }
+@keyframes card-dot { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
+@keyframes card-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+/* cartao de tela cheia: os botoes do jogo so aparecem quando o jogador procura */
+.hud-quiet { transition: opacity .2s; }
+.hud-quiet:not(:hover, :focus-within) { opacity: 0; }
 
 /* efeitos de tela (screenEffect) */
 .scr-flash::after { content: ''; position: absolute; inset: 0; background: var(--flash-c, #fff); z-index: 20; pointer-events: none; animation: scrFlash var(--flash-d) ease-out both; }

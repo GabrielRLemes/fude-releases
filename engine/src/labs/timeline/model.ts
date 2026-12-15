@@ -102,7 +102,7 @@ export function buildTimeline(walk: Walk, project: Project): Timeline {
       lines.push({
         start: t,
         end: t + d,
-        label: shot.kind === 'choice' ? 'Escolha' : shot.kind === 'wait' ? `Espera ${shot.seconds ?? ''} s` : shot.kind === 'jump' ? 'Outro capítulo' : shot.kind === 'end' ? 'Fim' : (shot.message ?? shot.kind),
+        label: shot.kind === 'choice' ? 'Escolha' : shot.kind === 'wait' ? (shot.frame.blocker?.kind === 'wait' && shot.frame.blocker.card ? 'Cartão' : `Espera ${shot.seconds ?? ''} s`) : shot.kind === 'jump' ? 'Outro capítulo' : shot.kind === 'end' ? 'Fim' : (shot.message ?? shot.kind),
         shot: shot.index,
         ref: shot.ref,
         kind: shot.kind,

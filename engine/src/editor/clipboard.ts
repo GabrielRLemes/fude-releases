@@ -93,6 +93,7 @@ function validFields(fields: FieldDef[], data: GNode['data']): boolean {
   return fields.every(field => {
     const v = data[field.key];
     if (v == null) return true;
+    if (field.type === 'longtext') return typeof v === 'string';
     if (field.type === 'items') return Array.isArray(v) && unique(v)
       && v.every(item => validFields(field.itemFields ?? [], item));
     if (field.type === 'cond') {

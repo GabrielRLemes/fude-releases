@@ -1,5 +1,6 @@
 // R2.2: um save so e carregavel se tudo o que a retomada precisa ainda existir no projeto.
 
+import { CARD_TYPES, validCard } from './cards';
 import { validStageLook } from './fx/look';
 import { isHexColor } from './fx/transitions';
 import { getDef } from './catalog';
@@ -15,7 +16,7 @@ const SCREEN_NODE_TYPES: Record<ScreenName, string> = {
 const BLOCKER_NODE_TYPES: Record<string, string[]> = {
   dialogue: ['dialogue'],
   choice: ['choice'],
-  wait: ['wait', 'scene', 'dialogue', 'background'], // scene: espera de inicio; dialogue: atraso antes da fala
+  wait: [...CARD_TYPES.filter(t => t !== 'end'), 'wait', 'scene', 'dialogue', 'background'], // scene: espera de inicio; dialogue: atraso antes da fala
   end: ['end'],
   error: [],
 };
@@ -28,12 +29,23 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
   if (state.look !== undefined && !validStageLook(state.look)) return 'Clima de cor do save inválido.';
   const transition = state.background?.transition;
   if (transition?.kind === 'color' && !isHexColor(transition.color)) return 'Cor de transição do save inválida.';
+  const b = state.blocker;
+  if (b?.kind === 'wait' || b?.kind === 'end') {
+    const type = b.ref && findNode(project, b.ref)?.node.type;
+    if (b.card !== undefined) {
+      if (!validCard(b.card) || (b.kind === 'end') !== (b.card.kind === 'end')
+        || type !== (b.card.kind === 'title' ? 'titleCard' : b.card.kind)
+        || (b.kind === 'wait' && (b.resume === 'self' || !Number.isFinite(b.seconds) || b.seconds < 0)))
+        return 'Cartão do save inválido.';
+    } else if (b.kind === 'wait' && type && CARD_TYPES.includes(type)) {
+      return 'Cartão ausente no save.';
+    }
+  }
   if (save.revision === project.meta.revision) return null;
 
   const exists = (ref: GraphRef | null | undefined) => !ref || !!findNode(project, ref);
   if (!exists(state.cursor)) return 'A história mudou: o ponto do save não existe mais.';
 
-  const b = state.blocker;
   if (b) {
     if (b.kind === 'error') return 'Save parado num erro.';
     const found = findNode(project, b.ref);

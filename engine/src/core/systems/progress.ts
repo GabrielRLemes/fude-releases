@@ -29,7 +29,7 @@ export const createProgressSystem: CreateProgressSystem = ({ storage, projectId 
     onAdvance(events) {
       const before = seen.size + endings.size;
       for (const event of events) {
-        if (event.type === 'dialogueShown') seen.add(refKey(event.ref));
+        if (event.type === 'dialogueShown' || event.type === 'cardShown') seen.add(refKey(event.ref));
         if (event.type === 'endingReached') endings.add(refKey(event.ref));
       }
       if (seen.size + endings.size !== before) dirty = true;

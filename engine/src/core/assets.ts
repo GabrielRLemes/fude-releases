@@ -78,6 +78,7 @@ export function frameImages(project: Project, state: RunState): ID[] {
     add(ch?.expressions.find(e => e.id === actor.expressionId)?.assetId);
   }
   const b = state.blocker;
+  if (b?.kind === 'wait' || b?.kind === 'end') add(b.card?.assetId);
   if (b?.kind === 'screen' && b.screen === 'mainMenu') add(b.data.backgroundAssetId);
   return [...ids];
 }

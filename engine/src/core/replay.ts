@@ -2,7 +2,7 @@
 // A restauracao por snapshot do historico (com editVersion) fica no editor; aqui so replay e modo isolado.
 
 import { advance, DEFAULT_MAX_STEPS, newRunState } from './interpreter';
-import { findNode, graphById, startOf } from './graph';
+import { findNode, graphById, nextOf, startOf } from './graph';
 import type { AdvanceInput, GameEvent, GraphRef, Project, RunState } from './types';
 import { refKey } from './types';
 
@@ -70,6 +70,12 @@ export function stateAtNode(project: Project, target: GraphRef, opts: ReplayOpti
     switch (b.kind) {
       case 'dialogue':
       case 'wait':
+        // As páginas seguintes não executam nodes nem alteram variáveis. Não consomem a profundidade da busca.
+        if (b.kind === 'wait' && b.card?.page) {
+          const graph = graphById(project, b.ref.graphId);
+          const cursor = graph && nextOf(graph, b.ref.nodeId, 'out');
+          return cursor ? dfs({ ...r.state, blocker: null, cursor }, { kind: 'continue' }, depth + 1) : null;
+        }
         return dfs(r.state, { kind: 'continue' }, depth + 1);
       case 'choice': {
         // R2.1: a preferencia do historico so vale se a opcao estiver visivel agora (b.options ja filtra)

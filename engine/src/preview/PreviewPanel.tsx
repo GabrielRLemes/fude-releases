@@ -14,6 +14,7 @@ import { useUi } from '../editor/layout/uiStore';
 import { useEditor } from '../editor/store';
 import { Stage } from './Stage';
 import { ImageGate, loadImage, urlsOf, useShownUrl } from './imageGate';
+import { CLICK_GRACE } from './CardLayer';
 import { LoadingNotice } from './LoadingNotice';
 import { usePreviewSession } from './previewSession';
 import { useEditorComfort } from '../editor/comfort';
@@ -153,14 +154,25 @@ export function PreviewPanel() {
     if (waitTimer.current) win().clearTimeout(waitTimer.current);
   };
 
+  /** momento do node para quando ele for selecionado. Creditos guardam a primeira pagina. */
+  const remember = (state: RunState) => {
+    const b = state.blocker;
+    if (!b || b.kind === 'error' || (b.kind === 'wait' && b.card?.page?.index)) return;
+    S().snapshots.set(refKey(b.ref), { state, editVersion });
+  };
+
+  /** quando o relogio trocou o quadro; um clique colado nisso era para o quadro anterior */
+  const timedAt = useRef(-Infinity);
+  const tooSoon = () => performance.now() - timedAt.current < CLICK_GRACE;
   const step = useCallback(
-    (input: AdvanceInput) => {
+    (input: AdvanceInput, timed = false) => {
       if (!project || !run || gate.waiting) return;
       const r = advance(project, run, input);
       if (r.state === run) return;
       present([r.state], () => {
+        if (timed) timedAt.current = performance.now();
         S().history.push({ state: run, editVersion });
-        if (r.state.blocker && r.state.blocker.kind !== 'error') S().snapshots.set(refKey(r.state.blocker.ref), { state: r.state, editVersion });
+        remember(r.state);
         show(r.state, r.events, true);
         // o node que estava bloqueando (fala, escolha...) e a origem do primeiro fio percorrido
         const from = run.blocker?.ref;
@@ -187,7 +199,7 @@ export function PreviewPanel() {
       const res = stateAtNode(project, sceneRef, { preferredChoices: S().prefs });
       const r = advance(project, res.before, { kind: 'continue' });
       present([res.before, r.state], () => {
-        if (r.state.blocker && r.state.blocker.kind !== 'error') S().snapshots.set(refKey(r.state.blocker.ref), { state: r.state, editVersion });
+        remember(r.state);
         setRun(res.before);
         pendingFrame.current = win().requestAnimationFrame(() => show(r.state, r.events, true));
         setLivePath(r.path);
@@ -248,23 +260,27 @@ export function PreviewPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.graphId, selected?.nodeId, editVersion]);
 
-  // espera automatica no play
+  // espera automatica no play. Cartao que espera o clique nunca anda sozinho.
+  // atraso antes de uma fala (resume 'self') tambem corre no preview estatico, senao a fala selecionada nunca aparece
+  const ticking = run?.blocker?.kind === 'wait' && (playing ? !run.blocker.card?.manual : run.blocker.resume === 'self');
   useEffect(() => {
-    // atraso antes de uma fala (resume 'self') tambem corre no preview estatico, senao a fala selecionada nunca aparece
-    if (run?.blocker?.kind !== 'wait' || (!playing && run.blocker.resume !== 'self')) return;
+    if (!ticking || run?.blocker?.kind !== 'wait') return;
     const w = win();
-    waitTimer.current = w.setTimeout(() => step({ kind: 'continue' }), run.blocker.seconds * 1000);
+    waitTimer.current = w.setTimeout(() => step({ kind: 'continue' }, true), run.blocker.seconds * 1000);
     return () => {
       if (waitTimer.current) w.clearTimeout(waitTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, run, step]);
+  }, [ticking, run, step]);
 
-  // Voltar pula as esperas: parar numa delas traria a previa de volta para a frente sozinha
+  // Voltar pula as esperas: parar numa delas traria a previa de volta para a frente sozinha. Cartao tem o que ler: para nele e segura.
   const backTarget = () => {
     const { history } = S();
     let i = history.length - 1;
-    while (i >= 0 && history[i]!.state.blocker?.kind === 'wait') i--;
+    for (; i >= 0; i--) {
+      const b = history[i]!.state.blocker;
+      if (b?.kind !== 'wait' || b.card) break;
+    }
     return i;
   };
   const back = () => {
@@ -272,6 +288,7 @@ export function PreviewPanel() {
     const prev = S().history[at];
     if (prev) present([prev.state], () => {
       S().history.length = at;
+      if (prev.state.blocker?.kind === 'wait') setPlaying(false);
       show(prev.state, [], false);
     });
     setLivePath(null);
@@ -344,8 +361,10 @@ export function PreviewPanel() {
             if (n?.type === 'showCharacter') updateNodeData(source, { x, y });
           }}
           onCharacterClick={(source) => select(source, true)}
-          onAdvance={() => step({ kind: 'continue' })}
+          cardClock={ticking ? 'run' : 'hold'}
+          onAdvance={() => tooSoon() || step({ kind: 'continue' })}
           onChoose={(optionId) => {
+            if (tooSoon()) return;
             const b = run?.blocker;
             if (b?.kind === 'choice') S().prefs[refKey(b.ref)] = optionId;
             step({ kind: 'choose', optionId });

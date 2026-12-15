@@ -60,6 +60,9 @@ import {
   UserIcon,
   WarningIcon,
   FilmStripIcon,
+  ArticleIcon,
+  CardsIcon,
+  DoorOpenIcon,
 } from '@phosphor-icons/react';
 import type { CorePanelId, PanelId } from './layout/model';
 import { isLabId, labById } from '../labs/registry';
@@ -86,6 +89,9 @@ export const NODE_ICON: Record<string, Icon> = {
   scene: FilmSlateIcon,
   jump: ArrowBendUpRightIcon,
   end: FlagCheckeredIcon,
+  titleCard: CardsIcon,
+  passage: DoorOpenIcon,
+  credits: ArticleIcon,
   background: ImageIcon,
   showCharacter: UserPlusIcon,
   hideCharacter: UserMinusIcon,

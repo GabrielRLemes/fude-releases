@@ -10,6 +10,7 @@ import {
 import { ACT_OPTIONS, normalizeAct } from './fx/acts';
 import { LOOK_LIMITS, LOOK_PRESETS, NEUTRAL_LOOK } from './fx/look';
 import { FX_DEFS, intensityParam, QUICK_FX_OPTIONS, speedParam } from './fx/registry';
+import { CARD_LIMITS, cardDefaults } from './cards';
 import { newId } from './ids';
 import type { DataType, EffectKind, GraphKind } from './types';
 
@@ -24,6 +25,7 @@ export interface SocketDef {
 
 export type FieldType =
   | 'text'
+  | 'longtext'
   | 'richtext'
   | 'number'
   | 'bool'
@@ -39,11 +41,13 @@ export type FieldType =
   | 'items'
   | 'transition';
 
+type FieldCondition = { key: string; in: string[] };
+
 export interface FieldDef {
   key: string;
   label: string;
   type: FieldType;
-  showIf?: { key: string; in: string[] };
+  showIf?: FieldCondition | FieldCondition[];
   options?: { value: string; label: string }[];
   min?: number;
   max?: number;
@@ -88,6 +92,32 @@ const FLOW_OUT: SocketDef = { id: 'out', label: '', kind: 'flow' };
 const none = (): SocketDef[] => [];
 const flowIn = (): SocketDef[] => [FLOW_IN];
 const flowOut = (): SocketDef[] => [FLOW_OUT];
+
+function cardSelect(key: string, label: string, choices: Record<string, string>): FieldDef {
+  return { key, label, type: 'select', options: Object.entries(choices).map(([value, label]) => ({ value, label })) };
+}
+function cardNumber(key: keyof typeof CARD_LIMITS, label: string): FieldDef {
+  const [min, max] = CARD_LIMITS[key];
+  return { key, label, type: 'number', min, max, step: key === 'dim' ? 0.05 : 0.1 };
+}
+function cardStyle(title = false): FieldDef[] {
+  const full = { key: 'layout', in: ['full'] };
+  const image = { key: 'back', in: ['image'] };
+  return [
+    { ...cardSelect('back', 'Fundo', { color: 'Cor sólida', image: 'Imagem', scene: 'Cena atual' }), showIf: title ? full : undefined },
+    { key: 'bgAssetId', label: 'Imagem de fundo', type: 'asset', assetKind: 'image', showIf: title ? [full, image] : image },
+    { key: 'backColor', label: 'Cor de fundo', type: 'color' },
+    cardNumber('dim', 'Opacidade da cor sobre a cena ou imagem'),
+    { key: 'textColor', label: 'Cor do texto', type: 'color' },
+    cardSelect('enter', 'Entrada', { none: 'Sem animação', fade: 'Aparecer aos poucos', rise: 'Subir', zoom: 'Aproximar', reveal: 'Revelar' }),
+    cardNumber('fade', 'Duração de cada animação (segundos)'),
+  ];
+}
+const cardTime: FieldDef[] = [
+  cardNumber('seconds', 'Tempo por tela (segundos)'),
+  { key: 'manual', label: 'Só passar com clique', type: 'bool' },
+];
+const cardNode = { category: 'Cena', graphKinds: ['story'], blocking: true, inputs: flowIn, outputs: flowOut } satisfies Partial<NodeDef>;
 
 const customLook = { key: 'preset', in: ['custom'] };
 function lookField(key: keyof typeof LOOK_LIMITS, label: string): FieldDef {
@@ -182,8 +212,50 @@ const DEFS: NodeDef[] = [
     blocking: true,
     inputs: flowIn,
     outputs: none,
-    fields: [{ key: 'name', label: 'Nome do final', type: 'text' }],
-    defaults: () => ({ name: 'Final' }),
+    fields: [
+      { key: 'name', label: 'Nome do final', type: 'text' },
+      { key: 'title', label: 'Título', type: 'text' },
+      { key: 'showName', label: 'Mostrar nome do final', type: 'bool' },
+      { key: 'text', label: 'Mensagem', type: 'longtext' },
+      ...cardStyle(),
+    ],
+    defaults: () => ({ ...cardDefaults('end'), name: 'Final', enter: 'fade' }),
+  },
+  {
+    ...cardNode, type: 'titleCard', label: 'Cartão de título',
+    fields: [
+      cardSelect('layout', 'Formato', { full: 'Tela cheia', band: 'Faixa no meio', corner: 'Canto' }),
+      { ...cardSelect('corner', 'Posição', {
+        topLeft: 'Em cima à esquerda', topRight: 'Em cima à direita',
+        bottomLeft: 'Embaixo à esquerda', bottomRight: 'Embaixo à direita',
+      }), showIf: { key: 'layout', in: ['corner'] } },
+      { key: 'kicker', label: 'Linha de cima', type: 'text' },
+      { key: 'title', label: 'Título', type: 'text' },
+      { key: 'subtitle', label: 'Linha de baixo', type: 'text' },
+      ...cardStyle(true), ...cardTime,
+    ],
+    defaults: () => cardDefaults('titleCard'),
+  },
+  {
+    ...cardNode, type: 'passage', label: 'Tela de passagem',
+    fields: [
+      { key: 'title', label: 'Título', type: 'text' },
+      { key: 'text', label: 'Dica', type: 'longtext' },
+      cardSelect('indicator', 'Animação de espera', { none: 'Nenhuma', dots: 'Pontinhos', bar: 'Barra' }),
+      ...cardStyle(), ...cardTime,
+    ],
+    defaults: () => cardDefaults('passage'),
+  },
+  {
+    ...cardNode, type: 'credits', label: 'Créditos',
+    fields: [
+      { key: 'pages', label: 'Páginas', type: 'items', itemLabel: 'Página', itemFields: [
+        { key: 'title', label: 'Título', type: 'text' },
+        { key: 'text', label: 'Texto', type: 'longtext' },
+      ] },
+      ...cardStyle(), ...cardTime,
+    ],
+    defaults: () => ({ ...cardDefaults('credits'), pages: [{ id: newId('page'), title: 'Créditos', text: 'Obrigado por jogar!' }] }),
   },
   // ------------------------------------------------------------ cena
   {

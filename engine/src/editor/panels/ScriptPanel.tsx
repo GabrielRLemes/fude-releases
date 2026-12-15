@@ -19,7 +19,7 @@ export interface ScriptLine {
   nodeId?: string;
 }
 
-const ACTION_TYPES = new Set(['background', 'showCharacter', 'hideCharacter', 'characterAction', 'expression', 'screenEffect', 'colorLook', 'setVariable', 'remember', 'forget', 'wait', 'playAudio', 'stopAudio', 'textStyle']);
+const ACTION_TYPES = new Set(['background', 'showCharacter', 'hideCharacter', 'characterAction', 'expression', 'screenEffect', 'colorLook', 'setVariable', 'remember', 'forget', 'wait', 'passage', 'credits', 'playAudio', 'stopAudio', 'textStyle']);
 
 /** roteiro de um grafo, na ordem dos fios; nodes soltos no fim */
 export function buildScript(project: Project, graph: Graph): ScriptLine[] {
@@ -68,6 +68,7 @@ export function buildScript(project: Project, graph: Graph): ScriptLine[] {
     else if (t === 'jump') push({ kind: 'jump', depth, what: `Ir para: ${summarize(project, n)}`, nodeId: n.id });
     else if (t === 'end') push({ kind: 'end', depth, what: `Fim${n.data.name ? `: ${String(n.data.name)}` : ''}`, nodeId: n.id });
     else if (t === 'start') push({ kind: 'scene', depth, what: 'Início', nodeId: n.id });
+    else if (t === 'titleCard') push({ kind: 'scene', depth, what: `Cartão: ${summarize(project, n)}`, nodeId: n.id });
     else if (ACTION_TYPES.has(t) || t === 'condition' || t === 'switch')
       push({ kind: 'action', depth, what: `${getDef(t)?.label ?? t}: ${summarize(project, n)}`, nodeId: n.id });
   };

@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { CARD_TYPES, cardDefaults } from '../core/cards';
 import { FX_TYPES, getDef, type FieldDef } from '../core/catalog';
 import { ACTOR_TRANSITIONS, BACKGROUND_TRANSITIONS } from '../core/fx/transitions';
 import { NEUTRAL_LOOK, normalizeLook } from '../core/fx/look';
@@ -307,6 +308,8 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
   switch (f.type) {
     case 'text':
       return <input type="text" value={String(v ?? '')} onChange={(e) => put(e.target.value)} />;
+    case 'longtext':
+      return <textarea rows={3} value={String(v ?? '')} onChange={(e) => put(e.target.value)} />;
     case 'richtext':
       return <RichTextEditor project={project} value={v} onChange={put} />;
     case 'number':
@@ -589,11 +592,13 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
       ? normalizeLook(found.node.data).value ?? NEUTRAL_LOOK : null;
     updateNodeData(selected, from ? { ...from, ...patch } : patch);
   };
-  const data = found.node.data;
+  // node Fim antigo nao tem os campos do cartao: mostra o que o jogo usa no lugar
+  const data = CARD_TYPES.includes(def.type) ? { ...cardDefaults(def.type), ...found.node.data } : found.node.data;
   // o efeito rapido so mostra os ajustes que o efeito escolhido tem (silhueta: nenhum; preto e branco: so intensidade)
   const quick = fxDef(data.quickFx);
+  const defaults = def.defaults();
   const fields = def.fields.filter((f) => {
-    if (f.showIf) return f.showIf.in.includes(String(data[f.showIf.key] ?? def.defaults()[f.showIf.key]));
+    if (f.showIf) return [f.showIf].flat().every((c) => c.in.includes(String(data[c.key] ?? defaults[c.key])));
     if (quick && f.key === 'quickIntensity') return quick.params.some((p) => p.key === 'intensity');
     if (quick && f.key === 'quickSpeed') return quick.params.some((p) => p.key === 'speed');
     return true;
@@ -608,7 +613,7 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
           Apagar
         </button>
       </div>
-      <InspectorHelp type={def.type} data={found.node.data} project={project} />
+      <InspectorHelp type={def.type} data={data} project={project} />
       {mine.map((i, k) => (
         <div key={k} className={`issue ${i.severity}`}>
           {i.severity === 'error' ? '⛔' : '⚠'} {i.message}
@@ -616,9 +621,9 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
       ))}
       {def.fields.length === 0 && <small className="hint">Este node não tem campos.</small>}
       {fields.map((f) => (
-        <label key={f.key} className={`field ${f.type === 'richtext' || f.type === 'items' || f.type === 'cond' ? 'field-block' : ''}`}>
+        <label key={f.key} className={`field ${f.type === 'richtext' || f.type === 'longtext' || f.type === 'items' || f.type === 'cond' ? 'field-block' : ''}`}>
           <span>{f.label}</span>
-          <Field f={f} data={found.node.data} set={set} project={project} />
+          <Field f={f} data={data} set={set} project={project} />
         </label>
       ))}
       {found.node.type === 'showCharacter' && <EffectsList graphId={selected.graphId} nodeId={selected.nodeId} />}

@@ -1,8 +1,10 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
+import { validCard } from '../core/cards';
 import { createDemoProject, GraphBuilder } from '../core/demo';
 import { advance, frameOf, newRunState } from '../core/interpreter';
+import { cardMoves, cardOfBlocker, fitSize } from './CardLayer';
 import { Stage } from './Stage';
 
 it('still mostra a fala inteira sem digitação, animação, efeitos ou HUD', () => {
@@ -181,4 +183,17 @@ it('cada vaga do clima tem a sua camada e o seu tempo', () => {
   expect(html).toMatch(/class="stage-look" style="[^"]*transition:filter 5s ease/);
   expect(html).toMatch(/class="stage-back" style="filter:[^"]*saturate\(0\)[^"]*blur\(6px\)[^"]*transition:filter 0s ease/);
   expect(html).toMatch(/class="stage-back-blur" style="filter:blur\(2px\)[^"]*transition:filter 5s ease/);
+});
+
+it('cartões: letra encolhe com o texto e o Fim antigo mantém o visual', () => {
+  expect(fitSize('O Presente', 72, 34, 1080, 230)).toBe(72);
+  expect(fitSize('palavra '.repeat(20), 72, 34, 1080, 230)).toBeLessThan(60);
+  expect(fitSize('x\n'.repeat(200), 28, 14, 1040, 500)).toBe(14);
+  expect(fitSize('', 72, 34, 1080, 230)).toBe(72);
+  // save gravado antes do cartao existir
+  const old = cardOfBlocker({ kind: 'end', ref: { graphId: 'g', nodeId: 'n' }, endingName: 'Final bom' })!;
+  expect(old).toMatchObject({ title: 'FIM', subtitle: 'Final bom', back: 'scene', backColor: '#000000', dim: 0.7 });
+  expect(cardMoves(old)).toBe(false);
+  expect(validCard(old)).toBe(true);
+  expect(cardOfBlocker({ kind: 'wait', ref: { graphId: 'g', nodeId: 'n' }, seconds: 1 })).toBeUndefined();
 });

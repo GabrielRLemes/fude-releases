@@ -35,6 +35,10 @@ export function validateProject(project: Project): ValidationIssue[] {
       if (def.singleton === 'graph') graphCount.set(node.type, (graphCount.get(node.type) ?? 0) + 1);
 
       const d = node.data;
+      if (node.type === 'credits' && (!Array.isArray(d.pages) || !d.pages.length))
+        warn('Créditos sem páginas. A história vai passar direto.', ref);
+      if (node.type === 'titleCard' && ![d.kicker, d.title ?? graph.name, d.subtitle].some(v => typeof v === 'string' && v.trim()))
+        warn('Cartão de título sem texto. Preencha pelo menos uma linha.', ref);
       if (node.type === 'colorLook' && !LOOK_PRESETS.some(p => p.id === d.preset))
         warn('Clima de cor desconhecido, será ignorado.', ref);
       if (d.transition != null && def.fields.some(f => f.type === 'transition')

@@ -1,8 +1,8 @@
 // Renderizador do jogo (D9). Usado pelo preview do editor e pelo modo jogador.
 // Resolucao virtual 1280x720 escalada para o container.
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Blocker, EffectValue, Frame, GraphRef, LookTarget, LookValue, Project, ScreenEffect, StageCharacter, Transition } from '../core/types';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { Blocker, CardValue, EffectValue, Frame, GraphRef, LookTarget, LookValue, Project, ScreenEffect, StageCharacter, Transition } from '../core/types';
 import type { StageMotion } from '../core/interpreter';
 import { configOf } from '../core/graph';
 import { actKeyframes, type StageAct } from '../core/fx/acts';
@@ -10,6 +10,7 @@ import { FULL_COMFORT, fxDef, type Comfort } from '../core/fx/registry';
 import { DEFAULT_HUD_CONFIG } from '../core/systems/api';
 import { dialogBoxClass, dialogBoxStyle, dialogTextStyle, hudBarStyle, hudButtonVars, HudMock } from './dialogBox';
 import { stripMarkup } from '../core/text/markup';
+import { CardLayer, cardCovers, cardMoves, cardOfBlocker, type CardClock } from './CardLayer';
 import { TypingText } from './TypingText';
 import './stage.css';
 
@@ -36,6 +37,8 @@ export interface StageProps {
   still?: boolean;
   /** conforto do jogador (etapa 6): movimento reduzido e sem flashes. Ausente = completo. */
   comfort?: Comfort;
+  /** relogio do cartao em cena; parado (padrao) espera o clique */
+  cardClock?: CardClock;
   /** id do node selecionado no editor (destaca o personagem de origem) */
   highlight?: GraphRef | null;
   onCharacterMove?: (source: GraphRef, x: number, y: number) => void;
@@ -170,6 +173,10 @@ export function Stage(props: StageProps) {
   const [exits, setExits] = useState<StageMotion['exiting']>([]);
   const [entries, setEntries] = useState(new Map<string, number>());
   const [backdrop, setBackdrop] = useState<{ key: number; under: Frame['background']; done?: boolean } | null>(null);
+  /** cartao que saiu, desenhado por cima do quadro novo: um cartao opaco cobre a troca de cena */
+  const [leaving, setLeaving] = useState<{ key: number; card: CardValue; same: boolean } | null>(null);
+  /** trecho restaurado ou cortado por uma troca de conforto: a entrada do cartao dele nao toca */
+  const cardCut = useRef<StageMotion | undefined>(undefined);
   const content = useRef<HTMLDivElement>(null);
   /** fundo e atores; a caixa de fala, as escolhas e as telas ficam fora */
   const world = useRef<HTMLDivElement>(null);
@@ -196,10 +203,17 @@ export function Stage(props: StageProps) {
         return old.key === props.effectsKey && old.effects === effects ? old : { effects, key: props.effectsKey };
       });
     }
+    const out = motion?.card?.out;
+    const covered = cardCovers(out);
     // Uma fala curta nao interrompe a saida. Reaparecer ou restaurar cancela a copia.
     if (drop || motion.background !== undefined) {
-      setBackdrop(!drop ? { key: props.animKey, under: motion.background ?? null } : null);
+      setBackdrop(!drop && !covered ? { key: props.animKey, under: motion.background ?? null } : null);
     }
+    if (drop) {
+      cardCut.current = motion;
+      setLeaving(null);
+    }
+    else if (out) setLeaving(cardMoves(out) ? { key: props.animKey, card: out, same: !!motion.card?.same } : null);
     setEntries(old => {
       if (drop) return new Map();
       const next = new Map(old);
@@ -208,7 +222,7 @@ export function Stage(props: StageProps) {
       return next;
     });
     // Saida sem animacao (nenhuma transicao ou movimento reduzido) some na hora: nao ha animationend para esperar.
-    setExits(old => !drop ? [
+    setExits(old => !drop && !covered ? [
       ...old.filter(e => !motion.entering.includes(e.character.characterId)
         && !motion.exiting.some(n => n.character.characterId === e.character.characterId)),
       ...motion.exiting.filter(e => animated(e.transition)),
@@ -219,6 +233,14 @@ export function Stage(props: StageProps) {
       setActs(old => old?.from === motion ? old : { from: motion, list });
     }
   }, [still, motion, props.animKey, props.effectsKey]);
+
+  // Sem animationend (palco escondido no meio da saida) o cartao sai pelo relogio: nada fica coberto para sempre.
+  useEffect(() => {
+    if (!leaving) return;
+    const view = outer.current?.ownerDocument.defaultView ?? window;
+    const t = view.setTimeout(() => setLeaving(old => (old === leaving ? null : old)), leaving.card.fade * 1000 + 300);
+    return () => view.clearTimeout(t);
+  }, [leaving]);
 
   // Trocar o conforto com o quadro montado descarta o que estava em andamento (saidas, entradas, efeitos de tela).
   // Sem isso, reativar o movimento ressuscitaria um ator que ja saiu ou repetiria um flash antigo.
@@ -231,6 +253,8 @@ export function Stage(props: StageProps) {
     setExits([]);
     setEntries(new Map());
     setBackdrop(null);
+    setLeaving(null);
+    cardCut.current = current.current;
     stopActs();
   }, [comfortKey]);
 
@@ -305,7 +329,13 @@ export function Stage(props: StageProps) {
   };
 
   const b = frame.blocker;
+  // cartao cheio ainda saindo: o primeiro clique termina a saida, como termina a digitacao de uma fala
+  const covering = !!leaving && !calm && leaving.card.layout === 'full' && !leaving.same;
   const clickAdvance = () => {
+    if (covering) {
+      setLeaving(null);
+      return;
+    }
     if (!b) return;
     if (b.kind === 'dialogue' && !typingDone) {
       setSkipKey((k) => k + 1);
@@ -315,6 +345,7 @@ export function Stage(props: StageProps) {
     if (b.kind === 'dialogue' || b.kind === 'end' || b.kind === 'wait') props.onAdvance?.();
   };
 
+  const card = cardOfBlocker(b);
   const background = frame.background;
   // sem clarões, passar por uma cor vira uma fusão simples
   const bgTransition: Transition | undefined = noFlash && background?.transition.kind === 'color'
@@ -325,7 +356,7 @@ export function Stage(props: StageProps) {
   const lookUsed = useRef(false);
   if (frame.look) lookUsed.current = true;
   const fresh = !!motion && (current.current === motion || !seen.has(motion));
-  const lookTime = (target: LookTarget) => calm || !fresh ? 0 : motion?.look?.[target] ?? 0;
+  const lookTime = (target: LookTarget) => calm || !fresh || cardCovers(motion?.card?.out) ? 0 : motion?.look?.[target] ?? 0;
   const { world: worldLook, background: backLook } = frame.look ?? {};
   // O desfoque e sempre so do fundo. Cada vaga tem a sua camada e o seu tempo: trocar uma nao arrasta a outra.
   const backStyle = (target: LookTarget, filter: string | undefined, blur = 0): React.CSSProperties => ({
@@ -482,7 +513,7 @@ export function Stage(props: StageProps) {
                 {!still && typingDone && <span className="next-arrow">▼</span>}
               </div>
               {hudButtons && hud.hudPosition === 'box' && (
-                <div className="dialogue-hud" style={hudButtonVars(hud)} onClick={still ? undefined : e => e.stopPropagation()}>
+                <div className="dialogue-hud" inert={covering} style={hudButtonVars(hud)} onClick={still ? undefined : e => e.stopPropagation()}>
                   {hudButtons}
                 </div>
               )}
@@ -490,7 +521,7 @@ export function Stage(props: StageProps) {
           )}
 
           {b?.kind === 'choice' && (
-            <div className="choices" onClick={still ? undefined : e => e.stopPropagation()}>
+            <div className="choices" inert={covering} onClick={still ? undefined : e => e.stopPropagation()}>
               {b.options.map((o) => (
                 <button key={o.id} className="choice-btn" onClick={still ? undefined : () => props.onChoose?.(o.id)}>
                   {o.text}
@@ -499,14 +530,25 @@ export function Stage(props: StageProps) {
             </div>
           )}
 
-          {b?.kind === 'end' && (
-            <div className="end-card">
-              <div>FIM</div>
-              <small>{b.endingName}</small>
-            </div>
+          {card && (
+            <CardLayer
+              key={`card${props.animKey}`}
+              card={card}
+              url={assetUrl(card.assetId)}
+              phase={fresh && motion?.card?.enter && cardCut.current !== motion ? 'in' : 'still'}
+              same={motion?.card?.same}
+              seconds={b?.kind === 'wait' ? b.seconds : 0}
+              clock={props.cardClock ?? 'hold'}
+              calm={calm}
+              arrow={!still && b?.kind === 'wait' && (card.manual || (props.cardClock ?? 'hold') === 'hold')}
+            />
+          )}
+          {leaving && !calm && (
+            <CardLayer key={`leaving${leaving.key}`} card={leaving.card} url={assetUrl(leaving.card.assetId)} phase="out" same={leaving.same}
+              clock="hold" calm={false} onOut={() => setLeaving(old => (old === leaving ? null : old))} />
           )}
 
-          {b?.kind === 'wait' && editable && <div className="wait-indicator">⏳ {b.seconds}s</div>}
+          {b?.kind === 'wait' && !card && editable && <div className="wait-indicator">⏳ {b.seconds}s</div>}
 
           {b?.kind === 'error' && (
             <div className="error-card" onClick={still ? undefined : e => e.stopPropagation()}>
@@ -532,7 +574,7 @@ export function Stage(props: StageProps) {
             ))}
         </div>
         {hudButtons && (hud.hudPosition !== 'box' || b?.kind !== 'dialogue') && (
-          <div className={`hud hud-${hud.hudPosition === 'box' ? 'bottom-right' : hud.hudPosition}`} style={hudBarStyle(hud.hudPosition === 'box' ? { ...hud, hudPosition: 'bottom-right' } : hud)} onClick={still ? undefined : e => e.stopPropagation()}>
+          <div className={`hud hud-${hud.hudPosition === 'box' ? 'bottom-right' : hud.hudPosition} ${card?.layout === 'full' ? 'hud-quiet' : ''}`} style={hudBarStyle(hud.hudPosition === 'box' ? { ...hud, hudPosition: 'bottom-right' } : hud)} inert={covering} onClick={still ? undefined : e => e.stopPropagation()}>
             {hudButtons}
           </div>
         )}
