@@ -13,8 +13,8 @@ import { FudeEmpty } from '../fude';
 import { NODE_ICON } from '../icons';
 import { useEditor } from '../store';
 
-const OP: Record<string, string> = { is: 'é', isNot: 'não é', '==': '=', '!=': '≠', '<=': '≤', '>=': '≥', contains: 'contém' };
-const say = (v: VarValue) => (typeof v === 'boolean' ? (v ? 'verdadeiro' : 'falso') : v === '' ? '(vazio)' : String(v));
+export const OP: Record<string, string> = { is: 'é', isNot: 'não é', '==': '=', '!=': '≠', '<=': '≤', '>=': '≥', contains: 'contém' };
+export const say = (v: VarValue) => (typeof v === 'boolean' ? (v ? 'verdadeiro' : 'falso') : v === '' ? '(vazio)' : String(v));
 
 /** passos que viram linha propria; os outros se juntam ("5 falas, 2 ações") */
 const own = (s: TrailStep) => !!(s.choice || s.cond || s.cases || s.changes?.length || s.jumpTo);
@@ -33,7 +33,7 @@ export function rowsOf(steps: TrailStep[]): Row[] {
   return rows;
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 function groupLabel(steps: TrailStep[]): string {
   const lines = steps.filter((s) => s.type === 'dialogue').length;
   const other = steps.length - lines;
@@ -75,6 +75,7 @@ function verdict(project: Project, trail: Trail): { tone: 'ok' | 'warn' | 'off';
     return { tone: 'ok', title: 'Caminho do play na prévia', hint: start ? `${start} As variáveis partiram do valor inicial.` : 'Clique em outra opção para seguir por ela.' };
   }
   if (trail.from === 'isolated') return trail.why ? alone[trail.why] : { tone: 'warn', title: 'Mostrando o node sozinho.' };
+  if (trail.from === 'route') return { tone: 'ok', title: `Caminho até ${name}, desde o começo do jogo`, ...(trail.steps.some((s) => s.choice) && { hint: 'Clique em outra opção para seguir por ela.' }) };
   return { tone: 'ok', title: `Como cheguei a ${name}`, ...(trail.steps.some((s) => s.choice) && { hint: 'Clique em outra opção para refazer o caminho dali.' }) };
 }
 

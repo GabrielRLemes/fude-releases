@@ -1,5 +1,6 @@
 // Trilha do play da previa (etapa 15): junta o que cada avanco executou numa lista so, com visitas numeradas.
 
+import type { RoutePick } from '../core/routes';
 import { pickAt, type ChoicePicks, type TrailStep } from '../core/trail';
 import { refKey, type AdvanceInput, type Blocker, type GraphRef } from '../core/types';
 
@@ -13,6 +14,10 @@ export function openVisit(trail: TrailStep[], ref: GraphRef): number {
   const last = seen.at(-1)?.choice;
   return last && last.chosen === null ? last.visit : seen.length + 1;
 }
+
+/** as escolhas ja tomadas, para refazer o caminho */
+export const picksOf = (trail: TrailStep[]): RoutePick[] =>
+  trail.flatMap((s) => (asks(s) && s.choice!.chosen !== null ? [{ ref: s.ref, optionId: s.choice!.chosen }] : []));
 
 /** o passo como estava antes da decisao */
 export const reopen = (s: TrailStep): TrailStep => ({ ...s, exit: null, ...(s.choice && { choice: { ...s.choice, chosen: null } }) });

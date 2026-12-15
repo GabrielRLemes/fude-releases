@@ -5,9 +5,7 @@ import type { Asset, Character, ValidationIssue, VariableDef, VarType } from '..
 import { brokenImages } from '../preview/imageGate';
 import { useAssetDisk } from './assetDisk';
 import { FudeEmpty } from './fude';
-import { areaOf, openPanel } from './layout/model';
-import { focusPopout } from './layout/PopoutHost';
-import { usePrefs } from './prefs';
+import { reveal } from './layout/reveal';
 import { useEditor } from './store';
 import { confirmRemove, expressionEffect, UsedIn } from './uses';
 
@@ -15,9 +13,7 @@ import { confirmRemove, expressionEffect, UsedIn } from './uses';
 const useFound = create<{ id: string | null }>(() => ({ id: null }));
 
 function showCard(panel: 'characters' | 'assets', id: string) {
-  const prefs = usePrefs.getState();
-  if (prefs.popouts[panel]) focusPopout(panel);
-  else prefs.setLayout((l) => openPanel(l, panel, areaOf(l, panel) ?? 'left'));
+  reveal(panel, 'left');
   useFound.setState({ id });
 }
 

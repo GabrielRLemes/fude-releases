@@ -35,6 +35,7 @@ import { ACT_OPTIONS } from '../core/fx/acts';
 import { edgePoints, graphFrames, refTargets, variableById } from '../core/graph';
 import { stripMarkup } from '../core/text/markup';
 import type { GEdge, GNode, Graph, Project, MaskShape, ParticleKind } from '../core/types';
+import { refKey } from '../core/types';
 import { canConnect } from '../core/validate';
 import { canvasApi, lastMouse, copy, cut, duplicate, frameSelection, paste, removeSelection, selectAll } from './commands';
 import { askConfirm } from './dialogs';
@@ -47,6 +48,7 @@ import { VNNodeView, type VNData } from './graph/VNNode';
 import { usePaneVisible } from './layout/paneCtx';
 import { useUi, type CtxMenuItem } from './layout/uiStore';
 import { usePrefs } from './prefs';
+import { exitKey, useFreshSearch, useRouteSearch } from './routeSearch';
 import { activeGraph, useEditor } from './store';
 
 /** onde a camera estava em cada grafo (sobrevive a troca de capitulo e de espaco de trabalho) */
@@ -200,6 +202,9 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
   const dragMode = usePrefs((s) => s.dragMode);
   const selectTool = usePrefs((s) => s.selectTool);
   const livePath = useUi((s) => s.livePath);
+  // "Mostrar no grafo" (Finais): por onde a busca passou; durante a busca nao redesenha a cada fatia
+  const fresh = useFreshSearch();
+  const reach = useRouteSearch((s) => s.onGraph && !s.running) && graph?.kind === 'story' ? fresh : null;
   // atalhos e gestos so com o grafo visivel e fora do modo jogador
   const paneVisible = usePaneVisible();
   const playerOpen = useEditor((s) => s.playerOpen);
@@ -235,13 +240,14 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
           id: n.id,
           type: 'vn' as const,
           position: n.position,
+          className: reach && !def.pure && !def.config && !reach.visited.has(refKey({ graphId: graph.id, nodeId: n.id })) ? 'unreached' : '',
           selected: selNodes.has(n.id),
           data: { node: n, def, graphId: graph.id, summary: summarize(project, n), issues: issuesByNode.get(`${graph.id}:${n.id}`) ?? 0 },
         },
       ];
     });
     return [...frames, ...nodes];
-  }, [graph, project, selNodes, selFrames, issuesByNode]);
+  }, [graph, project, selNodes, selFrames, issuesByNode, reach]);
 
   // nodes locais para arrastar suave; posicao so vai para o projeto no fim do arrasto
   const [nodes, setNodes] = useState<AnyNode[]>(derived);
@@ -276,6 +282,7 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
         sourceHandle: e.sourceHandle,
         target: e.target,
         targetHandle: e.targetHandle,
+        className: reach && !isData && !reach.taken.has(exitKey({ graphId: graph.id, nodeId: e.source }, e.sourceHandle)) ? 'unreached' : '',
         selected: selEdges.has(e.id),
         reconnectable: true,
         data: {
@@ -290,7 +297,7 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
         },
       };
     });
-  }, [graph, edgeAnim, edgeShape, reducedMotion, livePath, selEdges, cutIds, insertHint]);
+  }, [graph, edgeAnim, edgeShape, reducedMotion, livePath, selEdges, cutIds, insertHint, reach]);
 
   const [edges, setEdges] = useState<VNEdgeType[]>(derivedEdges);
   const edgesRef = useRef(edges);

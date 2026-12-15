@@ -702,6 +702,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
           (step.changes ??= []).push({ varId: def.id, name: def.name, from, to: def.default });
       }
       Object.assign(state, fresh);
+      state.route = { start: { graphId: target.graphId, nodeId: target.nodeId }, picks: [] };
       delete state.texts;
       delete state.look;
       delete state.particles;
@@ -739,7 +740,24 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
   }
 }
 
+/** Busca de rotas. Executa a mesma regra do jogo, sem copiar ou reter o palco do ramo anterior. */
+export function traceFlow(project: Project, ref: GraphRef, vars: RunState['vars'], resumed: boolean) {
+  const found = findNode(project, ref);
+  if (!found) return null;
+  const state = newRunState(project, ref);
+  state.vars = { ...vars };
+  const step: TrailStep = { ref, type: found.node.type, exit: null };
+  const result = execNode(project, found.graph, found.node, state, [], { entering: [], exiting: [] }, resumed, step);
+  if (result.next && !step.exit) step.jumpTo = result.next;
+  return { step, vars: state.vars, ...result };
+}
+
 // ---------------------------------------------------------------- resolucao do bloqueante
+
+/** Saída de uma opção já validada pelo jogo ou enumerada pelo explorador. */
+export function optionExit(b: Extract<Blocker, { kind: 'choice' | 'screen' }>, id: string) {
+  return b.kind === 'choice' || b.screen === 'mainMenu' ? 'out:' + id : id;
+}
 
 function resolveBlocker(project: Project, state: RunState, input: AdvanceInput, events: GameEvent[], motion: StageMotion): GraphRef | null | Blocker {
   const b = state.blocker;
@@ -774,15 +792,16 @@ function resolveBlocker(project: Project, state: RunState, input: AdvanceInput, 
       if (!node) return errorBlocker(ref, 'Escolha não existe mais.');
       const visible = visibleOptions(project, state, node);
       if (!visible.some((o) => o.id === input.optionId)) return b;
+      state.route?.picks.push({ ref, optionId: input.optionId });
       events.push({ type: 'choiceMade', ref, optionId: input.optionId });
-      return nextOf(graph, ref.nodeId, `out:${input.optionId}`);
+      return nextOf(graph, ref.nodeId, optionExit(b, input.optionId));
     }
     case 'end':
       return bootRef(project);
     case 'screen': {
       if (input.kind !== 'screen') return b;
       if (!b.results.some((r) => r.id === input.result)) return b;
-      const handle = b.screen === 'mainMenu' ? `out:${input.result}` : input.result;
+      const handle = optionExit(b, input.result);
       return nextOf(graph, ref.nodeId, handle);
     }
     case 'error':

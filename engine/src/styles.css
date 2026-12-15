@@ -820,6 +820,25 @@ button:has(> svg) { display: inline-flex; align-items: center; justify-content: 
 .recover-screen p { color: var(--t3-text-2); }
 .recover-screen .boot-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
+/* ------------------------------------------------------------------ finais (etapa 16) */
+.endings-panel { gap: 5px; }
+.endings-bar { display: flex; flex-wrap: wrap; gap: 5px; }
+.endings-sum { padding: 2px 4px; color: var(--t3-text-2); font-size: var(--t3-font-s); }
+.endings-sum i { color: var(--t3-text-3); font-style: normal; }
+.endings-stale { padding: 2px 4px; color: var(--t3-warn); font-size: var(--t3-font-s); }
+.endings-old { opacity: 0.45; }
+.ending { border-left: 3px solid var(--t3-text-3); margin-bottom: 3px; border-radius: var(--t3-radius-s); background: var(--t3-bg-3); }
+.ending.ok { border-left-color: var(--t3-accent); }
+.ending.no { border-left-color: var(--t3-warn); }
+.ending-head { display: flex; align-items: center; gap: 4px; padding: 2px 4px 2px 2px; }
+.ending-head > button:last-child:not(.path-go) { flex: none; min-height: 24px; font-size: var(--t3-font-s); }
+.ending-picks { margin: 0; padding: 0 8px 5px 34px; color: var(--t3-text-3); font-size: var(--t3-font-s); }
+.ending-why { padding: 0 4px 5px 24px; font-size: var(--t3-font-s); }
+.ending-file-go { display: flex; gap: 5px; margin-top: 4px; }
+.react-flow__node.unreached { opacity: 0.35; }
+.react-flow__edge.unreached { opacity: 0.25; }
+.player-bar .push { margin-left: auto; margin-right: 6px; }
+
 /* etapa 5: storyboard */
 .storyboard { height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .sb-tools { display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-bottom: 1px solid var(--t3-line); flex: none; }

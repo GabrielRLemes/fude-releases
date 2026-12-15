@@ -2,6 +2,7 @@
 // mas o jogo simulado, o historico, as escolhas e a velocidade continuam. Nunca salvo em disco.
 
 import { create } from 'zustand';
+import type { FollowResult } from '../core/routes';
 import type { ReplayResult } from '../core/replay';
 import type { ChoicePicks, TrailStep } from '../core/trail';
 import type { GraphRef, RunState, ScreenEffect } from '../core/types';
@@ -14,12 +15,14 @@ export interface Snap {
 
 /** como a previa chegou ao quadro que mostra (etapa 15) */
 export interface Trail {
-  from: 'replay' | 'isolated' | 'play';
+  from: 'replay' | 'isolated' | 'play' | 'route';
   steps: TrailStep[];
   /** por que nao ha caminho; no play, o comeco foi isolado */
   why?: ReplayResult['why'];
   /** node pedido */
   target: GraphRef;
+  /** veio de um caminho que atravessa capitulos: trocar uma opcao refaz dali, e nao do Inicio do capitulo */
+  start?: GraphRef;
   /** estado parado em cada escolha deste mesmo caminho, para tomar outra opcao dali */
   moments: { step: number; state: RunState }[];
   /** de que projeto e versao: o painel Caminho continua aberto sem a previa */
@@ -46,6 +49,8 @@ interface PreviewSession {
   trail: Trail | null;
   /** painel Caminho: trocar a opcao tomada neste passo; a previa refaz dali */
   redo: { trail: Trail; step: number; optionId: string } | null;
+  /** painel Finais: mostrar o fim deste caminho exato */
+  travel: { result: FollowResult; start: GraphRef; message: string; playing: boolean; projectId: string; editVersion: number } | null;
   /** o que a sessao ja processou: remontar a vista nao pode refazer selecao/edicao */
   seenEdit: number | null;
   seenSel: string | null;
@@ -68,6 +73,7 @@ const fresh = () => ({
   prefs: {} as ChoicePicks,
   trail: null,
   redo: null,
+  travel: null,
   seenEdit: null,
   seenSel: null,
 });

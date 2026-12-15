@@ -338,7 +338,7 @@ export const DEFAULT_AREA = {
   variables: 'left',
   assets: 'left',
   gameUi: 'left',
-  problems: 'bottomA', path: 'bottomA',
+  problems: 'bottomA', path: 'bottomA', endings: 'bottomA',
   script: 'bottomB',
   storyboard: 'bottomB',
   generator: 'rightTop',

@@ -40,6 +40,8 @@ interface Props {
   project: Project;
   assetUrl: (assetId: string | null | undefined) => string | null;
   onClose: () => void;
+  /** so quando o jogo roda dentro do editor: grava a trilha da partida num arquivo */
+  onSaveTrail?: (state: RunState) => boolean;
 }
 
 const slotLabel = (s: SlotStatus) => (s.kind === 'manual' ? `Slot ${s.slotId.slice(1)}` : s.kind === 'auto' ? `Auto ${s.slotId.slice(1)}` : 'Quicksave');
@@ -47,7 +49,7 @@ const slotLabel = (s: SlotStatus) => (s.kind === 'manual' ? `Slot ${s.slotId.sli
 export function Player(props: Props) {
   // O autosave do editor muda a revisão sem mudar a partida em andamento.
   const [{ project, assetUrl }] = useState(props);
-  const { onClose } = props;
+  const { onClose, onSaveTrail } = props;
   const sys = useMemo(() => {
     const storage = createLocalStorage();
     const projectId = project.meta.projectId;
@@ -119,6 +121,11 @@ export function Player(props: Props) {
     !!b?.ref && (b.kind === 'dialogue' || (b.kind === 'wait' && !!b.card)) && sys.progress.profile().seenDialogues.includes(refKey(b.ref)), [sys]);
 
   /** aplica um resultado de advance em modo run: sistemas, audio, efeitos. `before` roda junto, na hora de apresentar */
+  /** ultima partida com trilha: o menu do fim do jogo nao a apaga */
+  const trailed = useRef<RunState | null>(null);
+  const track = (state: RunState) => {
+    if (state.blocker?.kind !== 'screen') trailed.current = state.route ? state : null;
+  };
   const apply = useCallback(
     (r: AdvanceOutcome, before?: () => void) => present(r.state, () => {
       before?.();
@@ -136,6 +143,7 @@ export function Player(props: Props) {
       else if (sv.value) setSlotsVersion((v) => v + 1);
       sys.rewind.push(r.state, r.events);
       audio.handle(r.events);
+      track(r.state);
       setRun(r.state);
       setTypingDone(false);
       setAnimKey((k) => k + 1);
@@ -152,6 +160,7 @@ export function Player(props: Props) {
       lastSeenBefore.current = wasSeen(state.blocker);
       setHeld(hold);
       audio.stopTransient();
+      track(state);
       setRun(state);
       setTypingDone(false);
       setAnimKey((k) => k + 1);
@@ -523,6 +532,12 @@ export function Player(props: Props) {
     <div className="player">
       <div className="player-bar">
         <span>▶ Jogando: {project.meta.title}</span>
+        {onSaveTrail && (
+          <button className="push" disabled={!trailed.current} onClick={() => trailed.current && say(onSaveTrail(trailed.current) ? 'Trilha pronta: escolha onde guardar.' : 'Esta partida é longa demais para virar trilha.')}
+            title={trailed.current ? 'Grava as escolhas desta partida num arquivo .fudetrilha, para abrir no painel Finais. Não leva textos nem dados seus' : 'Esta partida não tem trilha: comece um Novo jogo'}>
+            Salvar trilha
+          </button>
+        )}
         <button onClick={onClose}>Fechar (Esc)</button>
       </div>
       <div className={`player-stage ${comfort.reduceMotion ? 'calm' : ''}`}>

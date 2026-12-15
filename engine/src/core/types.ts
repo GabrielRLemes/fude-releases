@@ -363,6 +363,7 @@ export interface MemoryEntry {
 
 /** Estado reversivel da partida (R1.7). Serializavel em JSON. */
 export interface RunState {
+  route?: import('./routes').Route;
   v: 1;
   /** proximo node a executar quando o bloqueante for resolvido */
   cursor: GraphRef | null;

@@ -24,6 +24,7 @@ import { PopoutHost } from './editor/layout/PopoutHost';
 import { useEditShortcuts } from './editor/commands';
 import { activeGraph, useEditor } from './editor/store';
 import { Player } from './player/Player';
+import { saveTrail } from './editor/saveTrail';
 
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 /** nome de projeto que vira nome de pasta/arquivo no Windows; o main valida de novo */
@@ -392,7 +393,7 @@ export function App() {
         <ContextMenuHost />
         <PopoutHost />
       </WorkbenchCtx.Provider>
-      {s.playerOpen && <Player project={project} assetUrl={assetUrl} onClose={() => s.setPlayerOpen(false)} />}
+      {s.playerOpen && <Player project={project} assetUrl={assetUrl} onClose={() => s.setPlayerOpen(false)} onSaveTrail={(state) => saveTrail(project, state)} />}
       <DialogHost />
     </ReactFlowProvider>
   );

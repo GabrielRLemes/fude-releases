@@ -1,7 +1,7 @@
 import { choicePosition, followOption, type ChoicePicks } from './trail';
 import { findNode, graphById, startOf } from './graph';
 import { advance, DEFAULT_MAX_STEPS, frameOf, newRunState } from './interpreter';
-import { refKey, type AdvanceInput, type Frame, type GameEvent, type GraphRef, type Project } from './types';
+import { refKey, type AdvanceInput, type Frame, type GameEvent, type GraphRef, type Project, type RunState } from './types';
 
 export type ShotKind = 'dialogue' | 'choice' | 'wait' | 'screen' | 'end' | 'jump' | 'error' | 'stuck' | 'limit';
 export interface Shot {
@@ -22,6 +22,11 @@ export interface Shot {
   message?: string;
 }
 export interface Walk { graphId: string; shots: Shot[]; unreached: GraphRef[] }
+
+export function trimHistory(state: RunState) {
+  state.log = [];
+  state.seenInRun = [];
+}
 
 export function walkChapter(project: Project, graphId: string,
   opts: { choices?: ChoicePicks; limit?: number; maxSteps?: number } = {}): Walk {
@@ -53,8 +58,7 @@ export function walkChapter(project: Project, graphId: string,
     }
     const result = advance(project, state, input, { stopBeforeLeavingGraph: graphId, stopOnError: true, maxSteps: remaining });
     state = result.state;
-    state.log = [];
-    state.seenInRun = [];
+    trimHistory(state);
     remaining -= result.steps;
     const { events, leftTo } = result;
     const b = state.blocker;

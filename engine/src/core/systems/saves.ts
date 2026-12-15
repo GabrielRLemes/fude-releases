@@ -1,3 +1,4 @@
+import { validRoute } from '../routeFile';
 import type { RunState } from '../types';
 import {
   SAVE_VERSION, storageKey, type CreateSaveSystem, type Result, type SaveMeta,
@@ -50,6 +51,7 @@ export const createSaveSystem: CreateSaveSystem = opts => {
       return failure('corrupt', 'Dados do save inválidos.');
     }
     try {
+      if (!validRoute(record.state.route)) delete record.state.route;
       const reason = validate(record);
       if (reason !== null) return incompatible(reason);
       return { ok: true, value: record };

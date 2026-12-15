@@ -88,6 +88,7 @@ export const PANEL_ICON: Record<CorePanelId, Icon> = {
   gameUi: LayoutIcon,
   problems: WarningIcon,
   path: PathIcon,
+  endings: FlagCheckeredIcon,
   script: ChatTextIcon,
   storyboard: FilmStripIcon,
   generator: SparkleIcon,

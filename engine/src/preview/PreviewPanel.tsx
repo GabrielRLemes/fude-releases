@@ -6,6 +6,7 @@ import { getDef } from '../core/catalog';
 import { findNode } from '../core/graph';
 import { advance, frameOf } from '../core/interpreter';
 import { stateAtNode, type ReplayResult } from '../core/replay';
+import { followRoute } from '../core/routes';
 import { followOption } from '../core/trail';
 import type { AdvanceInput, GameEvent, Graph, GraphRef, Project, RunState, ScreenEffect } from '../core/types';
 import { refKey } from '../core/types';
@@ -17,7 +18,7 @@ import { settle, Stage } from './Stage';
 import { ImageGate, loadImage, urlsOf, useShownUrl } from './imageGate';
 import { CLICK_GRACE } from './CardLayer';
 import { LoadingNotice } from './LoadingNotice';
-import { joinTrail, openVisit, reopen, withPick } from './playTrail';
+import { joinTrail, openVisit, picksOf, reopen, withPick } from './playTrail';
 import { usePreviewSession, type Trail } from './previewSession';
 import { useEditorComfort } from '../editor/comfort';
 import { usePrefs } from '../editor/prefs';
@@ -78,7 +79,7 @@ export function PreviewPanel() {
   const setLivePath = useUi((s) => s.setLivePath);
 
   // sessao no store (sobrevive a destacar/devolver a previa); history/snapshots/prefs sao mutaveis como os refs antigos
-  const { run, shown, animKey, effects, effectsKey, message, playing, cps, redo } = usePreviewSession();
+  const { run, shown, animKey, effects, effectsKey, message, playing, cps, redo, travel } = usePreviewSession();
   const S = usePreviewSession.getState;
   const put = S().set;
   const setRun = (r: RunState | null) => put({ run: r, shown: null });
@@ -408,6 +409,11 @@ export function PreviewPanel() {
     if (!moment) { // antes do play: refaz a busca com a opcao nova
       put({ prefs: picks });
       S().snapshots.clear();
+      if (trail.start) {
+        const route = { start: trail.start, picks: [...picksOf(trail.steps.slice(0, redo.step)), { ref: at.ref, optionId: redo.optionId }] };
+        put({ travel: { result: followRoute(project, route), start: trail.start, message: '', playing: true, projectId: trail.projectId, editVersion } });
+        return;
+      }
       if (trail.from === 'play') playScene(trail.target);
       else previewNode(trail.target);
       return;
@@ -433,6 +439,32 @@ export function PreviewPanel() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [redo]);
+
+  // painel Finais: o fim de um caminho exato, entre capitulos
+  useEffect(() => {
+    if (!travel || S().travel !== travel) return;
+    put({ travel: null });
+    if (!project || travel.projectId !== projectId || travel.editVersion !== editVersion) return;
+    const { result: r, start } = travel;
+    resetPlay();
+    // a selecao que ainda esperava a vez perde para o caminho
+    win().clearTimeout(debounce.current);
+    const pending = previewTarget(project, selected);
+    put({ seenSel: pending && keyOf(pending, editVersion) });
+    const trail: Trail = {
+      from: travel.playing ? 'play' : 'route', steps: r.step ? joinTrail(r.trail, [r.step], { kind: 'continue' }) : r.trail, target: r.at ?? start, start,
+      moments: [], projectId: project.meta.projectId, editVersion,
+    };
+    present([r.before, r.after], () => {
+      remember(r.after, trail);
+      put({ trail });
+      setRun(r.before);
+      applyNext(() => show(r.after, r.events, true, travel.playing ? null : r.at));
+      setPlaying(travel.playing);
+      setMessage(travel.message);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [travel]);
 
   const frame = useMemo(() => (run ? frameOf(run) : null), [run]);
   // node Camera de ponto selecionado e parado na previa: arrastar e roda mudam o enquadramento dele
