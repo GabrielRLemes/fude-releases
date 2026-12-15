@@ -259,6 +259,15 @@ export function InterfacePanel() {
         </select>
       </label>
       {BOX_SLIDERS.map(slider)}
+      <label className="field" title="Vale para todas as falas. Cada Fala pode ter o seu jeito">
+        <span>Como a fala aparece</span>
+        <select value={hud.textReveal} onChange={(e) => set({ textReveal: e.target.value as HudConfig['textReveal'] })}>
+          <option value="type">Letra por letra</option>
+          <option value="fade">Letras surgindo</option>
+          <option value="rise">Letras subindo</option>
+          <option value="word">Palavra por palavra</option>
+        </select>
+      </label>
       <div className="row">
         {color('dialogBg', 'Fundo')}
         {color('dialogBorderColor', 'Borda')}

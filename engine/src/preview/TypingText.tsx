@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { parseMarkup, typingDuration, visibleCount, type Glyph } from '../core/text/markup';
-import type { TextStyleValue } from '../core/types';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { glyphTimes, parseMarkup, typingDuration, wordSpans, type Glyph, type ParsedText } from '../core/text/markup';
+import type { TextReveal, TextStyleValue } from '../core/types';
 
 interface Props {
   text: string;
@@ -13,6 +13,14 @@ interface Props {
   /** mostrar tudo imediatamente */
   complete: boolean;
   onDone?: () => void;
+  /** como cada letra aparece; a duracao total e a mesma em todos */
+  reveal?: TextReveal;
+  /** digita o texto todo neste tempo (s), com pausas e velocidades em proporcao, no lugar de cps */
+  seconds?: number;
+  /** recebe quantas letras ja apareceram; undefined = todas */
+  progress?: { current?: number };
+  /** parado, so com as primeiras letras: copia de um texto que saiu no meio da digitacao */
+  only?: number;
 }
 
 function glyphClass(g: Glyph): string {
@@ -45,13 +53,41 @@ function glyphStyle(g: Glyph, n: number): React.CSSProperties {
   return s;
 }
 
-export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onDone }: Props) {
+/**
+ * As letras, agrupadas por palavra: a linha so quebra entre palavras. Espaco fica em linha, para sumir na quebra.
+ * Quem mostra cada letra e a classe `on`, posta fora do React: nada e redesenhado enquanto o texto aparece.
+ */
+const Glyphs = memo(function Glyphs({ parsed, words, only = 0 }: { parsed: ParsedText; words: ReturnType<typeof wordSpans>; only?: number }) {
+  const glyph = (i: number, loose: boolean) => {
+    const g = parsed.glyphs[i]!;
+    return g.ch === '\n' ? <br key={i} className="g" /> : (
+      <span key={i} className={`${glyphClass(g)} ${loose ? 'g-space' : ''} ${i < only ? 'on' : ''}`} style={glyphStyle(g, i)}>{g.ch}</span>
+    );
+  };
+  const out: React.ReactNode[] = [];
+  let at = 0;
+  const loose = (until: number) => { for (; at < until; at++) out.push(glyph(at, true)); };
+  for (const { start, end } of words) {
+    loose(start);
+    out.push(<span key={`w${start}`} className="word">{Array.from({ length: end - start }, (_, k) => glyph(start + k, false))}</span>);
+    at = end;
+  }
+  loose(parsed.glyphs.length);
+  return <>{out}</>;
+});
+
+export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onDone, reveal = 'type', seconds, progress, only }: Props) {
   const root = useRef<HTMLSpanElement>(null);
   const parsed = useMemo(() => parseMarkup(text), [text]);
-  const [shown, setShown] = useState(complete ? parsed.glyphs.length : 0);
+  const words = useMemo(() => wordSpans(parsed.glyphs), [parsed]);
+  const atOnce = only === undefined && (complete || (seconds === undefined ? cps <= 0 : seconds <= 0));
+  /** tudo de uma vez, sem a animacao das letras. Terminar sozinho nao liga isto: cortaria as ultimas letras no meio */
+  const [whole, setWhole] = useState(atOnce);
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
   const fired = useRef<number | null>(null);
+  /** o texto que ja terminou de aparecer sozinho: as letras dele estao todas com `on` */
+  const typed = useRef<ParsedText | null>(null);
   const fire = () => {
     if (fired.current === playKey) return; // avisa "terminou" uma unica vez por texto
     fired.current = playKey;
@@ -59,22 +95,36 @@ export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onD
   };
 
   useEffect(() => {
-    if (complete || cps <= 0) {
-      setShown(parsed.glyphs.length);
+    if (only !== undefined) return;
+    if (atOnce) {
+      if (progress) progress.current = undefined;
+      if (typed.current !== parsed) setWhole(true); // inclui trocar o texto com a mesma chave (voltar na previa)
       fire();
       return;
     }
-    setShown(0);
-    const total = typingDuration(parsed, cps, nodeSpeed);
+    setWhole(false);
+    typed.current = null;
     const view = root.current?.ownerDocument.defaultView;
     if (!view) return;
+    const letters = [...root.current!.querySelectorAll('.g')];
+    letters.forEach(el => el.classList.remove('on'));
+    // instante em que cada letra aparece, calculado uma vez
+    const rate = seconds === undefined ? cps : 40;
+    const natural = typingDuration(parsed, rate, nodeSpeed);
+    const stretch = seconds === undefined || !natural ? 1 : seconds / natural;
+    const times = glyphTimes(parsed, rate, nodeSpeed, reveal === 'word' ? words : undefined).map(t => t * stretch);
+    const total = natural * stretch;
     const t0 = view.performance.now();
+    let n = 0;
+    if (progress) progress.current = 0;
     let raf = 0;
     const tick = () => {
       const elapsed = (view.performance.now() - t0) / 1000;
-      setShown(visibleCount(parsed, elapsed, cps, nodeSpeed));
-      if (elapsed >= total) {
-        setShown(parsed.glyphs.length);
+      const over = elapsed >= total;
+      while (n < times.length && (over || times[n]! <= elapsed)) letters[n++]?.classList.add('on');
+      if (progress) progress.current = over ? undefined : n;
+      if (over) {
+        typed.current = parsed;
         fire();
         return;
       }
@@ -82,7 +132,7 @@ export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onD
     };
     raf = view.requestAnimationFrame(tick);
     return () => view.cancelAnimationFrame(raf);
-  }, [parsed, cps, nodeSpeed, playKey, complete]);
+  }, [parsed, words, cps, nodeSpeed, playKey, atOnce, reveal, seconds, only]);
 
   const box: React.CSSProperties = {};
   if (style?.color) box.color = style.color;
@@ -91,16 +141,8 @@ export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onD
   if (style?.outline) box.textShadow = `-1px -1px 0 ${style.outline}, 1px -1px 0 ${style.outline}, -1px 1px 0 ${style.outline}, 1px 1px 0 ${style.outline}`;
 
   return (
-    <span ref={root} className="typing" style={box}>
-      {parsed.glyphs.map((g, i) =>
-        g.ch === '\n' ? (
-          <br key={i} />
-        ) : (
-          <span key={i} className={glyphClass(g)} style={{ ...glyphStyle(g, i), visibility: i < shown ? 'visible' : 'hidden' }}>
-            {g.ch === ' ' ? ' ' : g.ch}
-          </span>
-        ),
-      )}
+    <span ref={root} className={`typing typing-${reveal} ${whole ? 'typing-whole' : ''}`} style={box}>
+      <Glyphs parsed={parsed} words={words} only={only} />
     </span>
   );
 }

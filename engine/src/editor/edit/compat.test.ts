@@ -10,7 +10,7 @@ it('filtra saída por tipo de dados e ignora portas ausentes', () => {
   const g = p.graphs[0]!;
   g.nodes.push(node('textStyle'));
   const end = { nodeId: 'textStyle', handleId: 'value', side: 'source' } as const;
-  expect(candidatesFor(p, g.id, end)).toEqual([{ type: 'dialogue', socketId: 'style' }]);
+  expect(candidatesFor(p, g.id, end)).toEqual([{ type: 'dialogue', socketId: 'style' }, { type: 'showText', socketId: 'style' }]);
   expect(candidatesFor(p, g.id, { ...end, handleId: 'in' })).toEqual([]);
   expect(candidatesFor(p, 'ausente', end)).toEqual([]);
 });

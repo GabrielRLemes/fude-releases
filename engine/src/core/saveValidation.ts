@@ -1,5 +1,6 @@
 // R2.2: um save so e carregavel se tudo o que a retomada precisa ainda existir no projeto.
 
+import { isPlace, isReveal, validTexts } from './text/stageText';
 import { CARD_TYPES, validCard } from './cards';
 import { validStageLook } from './fx/look';
 import { isHexColor } from './fx/transitions';
@@ -27,9 +28,14 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
   const state = save.state;
   if (!state || state.v !== 1) return 'Estado do save inválido.';
   if (state.look !== undefined && !validStageLook(state.look)) return 'Clima de cor do save inválido.';
+  if (state.texts !== undefined && (!validTexts(state.texts)
+    || state.texts.some(t => findNode(project, t.source)?.node.type !== 'showText')))
+    return 'Texto na tela do save inválido.';
   const transition = state.background?.transition;
   if (transition?.kind === 'color' && !isHexColor(transition.color)) return 'Cor de transição do save inválida.';
   const b = state.blocker;
+  if (b?.kind === 'dialogue' && ((b.reveal !== undefined && !isReveal(b.reveal))
+    || (b.place !== undefined && !isPlace(b.place)))) return 'Apresentação da fala do save inválida.';
   if (b?.kind === 'wait' || b?.kind === 'end') {
     const type = b.ref && findNode(project, b.ref)?.node.type;
     if (b.card !== undefined) {

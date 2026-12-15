@@ -62,6 +62,10 @@ export function summarize(project: Project, node: GNode): string {
       return String(d.name ?? '');
     case 'dialogue':
       return `${d.speakerId ? charName(d.speakerId) : 'Narrador'}: ${short(stripMarkup(String(d.text ?? '')))}`;
+    case 'showText':
+      return `${d.name || 'Texto'}: ${short(stripMarkup(String(d.text ?? '')))}`;
+    case 'hideText':
+      return String(d.name || 'todos');
     case 'background': {
       const a = project.assets.find((x) => x.id === d.assetId);
       return a?.name ?? String(d.name ?? '');

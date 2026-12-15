@@ -354,6 +354,12 @@ export function Player(props: Props) {
             <input type="range" min={0} max={6} step={0.1} value={settings.autoDelay} onChange={(e) => updateSettings({ autoDelay: Number(e.target.value) })} />
           </label>
         )}
+        {/* sempre disponivel, como o conforto: ler bem nao depende do que o autor mostra */}
+        <label className="settings-size">
+          Tamanho do texto ({Math.round(settings.textScale * 100)}%)
+          <input type="range" min={0.8} max={1.6} step={0.1} value={settings.textScale} onChange={(e) => updateSettings({ textScale: Number(e.target.value) })} />
+          <span className="settings-sample">Assim fica a fala.</span>
+        </label>
         {show.showVolumes === true &&
           (['masterVolume', 'musicVolume', 'sfxVolume', 'voiceVolume'] as const).map((k) => (
             <label key={k}>
@@ -530,6 +536,7 @@ export function Player(props: Props) {
             effectsKey={effectsKey}
             cps={skip ? 0 : settings.textSpeed}
             comfort={comfort}
+            textScale={settings.textScale}
             assetUrl={shownUrl}
             cardClock={overlay ? 'pause' : ticking ? 'run' : 'hold'}
             onAdvance={() => tooSoon() || step({ kind: 'continue' })}

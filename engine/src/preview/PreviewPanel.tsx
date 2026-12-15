@@ -361,6 +361,10 @@ export function PreviewPanel() {
             if (n?.type === 'showCharacter') updateNodeData(source, { x, y });
           }}
           onCharacterClick={(source) => select(source, true)}
+          onTextMove={(source, x, y) => {
+            if (findNode(project, source)?.node.type === 'showText') updateNodeData(source, { x, y });
+          }}
+          onTextClick={(source) => select(source, true)}
           cardClock={ticking ? 'run' : 'hold'}
           onAdvance={() => tooSoon() || step({ kind: 'continue' })}
           onChoose={(optionId) => {

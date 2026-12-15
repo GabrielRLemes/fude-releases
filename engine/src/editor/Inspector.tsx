@@ -143,6 +143,16 @@ const RICH_BUTTONS: { tag: string; label: string; value?: string; title: string 
   { tag: 'pause', label: '⏸', value: '0.5', title: 'Pausa de 0,5s' },
 ];
 
+/** jeitos prontos: varias marcas de uma vez, que depois se ajustam uma a uma */
+const TEXT_PRESETS: { label: string; open: string; close: string }[] = [
+  { label: 'Grito', open: '[b][size=1.4][shake=2.5]', close: '[/shake][/size][/b]' },
+  { label: 'Sussurro', open: '[i][size=0.8][speed=0.6]', close: '[/speed][/size][/i]' },
+  { label: 'Medo', open: '[shake=1][speed=0.7]', close: '[/speed][/shake]' },
+  { label: 'Fantasma', open: '[color=#bfe3ff][glow=1.5][wave=5,0.5]', close: '[/wave][/glow][/color]' },
+  { label: 'Magia', open: '[rainbow=0.6][glow=1.2]', close: '[/glow][/rainbow]' },
+  { label: 'Alegria', open: '[bounce=6,0.8]', close: '[/bounce]' },
+];
+
 // ---- parametros de efeito de texto editaveis com o cursor dentro da tag
 type ParamDef = { label: string; min: number; max: number; step: number; def: number };
 const FX_PARAMS: Record<string, ParamDef[]> = {
@@ -234,6 +244,17 @@ function RichTextEditor({ project, value, onChange }: { project: Project; value:
       el.setSelectionRange(r.cursor, r.cursor);
     });
   };
+  const wrap = (open: string, close: string) => {
+    const el = ta.current;
+    if (!el) return;
+    const { selectionStart: a, selectionEnd: b } = el;
+    onChange(text.slice(0, a) + open + text.slice(a, b) + close + text.slice(b));
+    const at = b + open.length;
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(at, at);
+    });
+  };
   const insert = (s: string) => {
     const el = ta.current;
     if (!el) return;
@@ -260,6 +281,10 @@ function RichTextEditor({ project, value, onChange }: { project: Project; value:
             Neon
           </button>
         </span>
+        <select value="" onChange={(e) => { const p = TEXT_PRESETS[Number(e.target.value)]; if (e.target.value && p) wrap(p.open, p.close); }} title="Aplicar um jeito pronto ao trecho selecionado" aria-label="Jeito pronto">
+          <option value="">Jeito…</option>
+          {TEXT_PRESETS.map((p, i) => <option key={p.label} value={i}>{p.label}</option>)}
+        </select>
         {project.variables.length > 0 && (
           <select value="" onChange={(e) => e.target.value && insert(`{${e.target.value}}`)} title="Inserir variável">
             <option value="">{'{var}'}</option>

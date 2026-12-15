@@ -2,6 +2,7 @@
 // advance() resolve o bloqueante atual com a entrada do host e executa ate o proximo bloqueante.
 
 import { cardOf, cardSeconds } from './cards';
+import { isPlace, isReveal, MAX_TEXTS, textDuration, textName, textOptions } from './text/stageText';
 import { pullInputs } from './data';
 import { normalizeAct, type StageAct } from './fx/acts';
 import { LOOK_PRESETS, normalizeLook } from './fx/look';
@@ -27,6 +28,7 @@ import type {
   RunState,
   ScreenEffect,
   StageCharacter,
+  StageText,
   TextStyleValue,
   Transition,
   VarValue,
@@ -90,6 +92,7 @@ export function newRunState(project: Project, cursor: GraphRef | null = bootRef(
 export interface StageMotion {
   card?: { enter: boolean; out?: CardValue; same: boolean };
   background?: Frame['background'];
+  texts?: { entering: string[]; exiting: StageText[] };
   look?: Partial<Record<LookTarget, number>>;
   entering: string[];
   acting?: StageAct[];
@@ -101,6 +104,7 @@ const motions = new WeakMap<RunState, StageMotion>();
 export function frameOf(state: RunState): Frame & { motion?: StageMotion } {
   const frame: Frame = {
     background: state.background,
+    ...(state.texts && { texts: state.texts }),
     ...(state.look && { look: state.look }),
     characters: state.characters,
     blocker: state.blocker,
@@ -177,6 +181,22 @@ export function transitionOf(v: unknown, actor = false): Transition {
   return transition;
 }
 
+function removeTexts(state: RunState, motion: StageMotion, matches: (t: StageText) => boolean, duration?: number) {
+  if (!state.texts) return;
+  state.texts = state.texts.filter(t => {
+    if (!matches(t)) return true;
+    const changes = motion.texts ??= { entering: [], exiting: [] };
+    // entrou e saiu no mesmo avanço: nunca apareceu, entao nao ha saida para mostrar
+    if (changes.entering.includes(t.name)) {
+      changes.entering = changes.entering.filter(name => name !== t.name);
+      return false;
+    }
+    changes.exiting.push({ ...t, duration: duration ?? t.duration });
+    return false;
+  });
+  if (!state.texts.length) delete state.texts;
+}
+
 function discardActs(motion: StageMotion, characterId: string) {
   if (!motion.acting) return;
   motion.acting = motion.acting.filter(a => a.characterId !== characterId);
@@ -229,6 +249,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       return { next: out() };
 
     case 'scene': {
+      removeTexts(state, motion, t => t.untilScene);
       const name = String(d.name ?? '');
       state.sceneName = name;
       events.push({ type: 'sceneEnter', ref, name });
@@ -383,6 +404,28 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       return { next: out() };
     }
 
+    case 'showText': {
+      const text = interpolate(project, state.vars, typeof d.text === 'string' ? d.text : '', graph.name);
+      if (!text.trim()) return { next: out() };
+      const options = textOptions(d);
+      const style = (pullInputs(graph, node, 'style')[0] as TextStyleValue | undefined) ?? null;
+      const duration = options.enter === 'none' ? 0 : options.duration;
+      removeTexts(state, motion, t => t.name === options.name, duration);
+      if (state.texts && state.texts.length >= MAX_TEXTS) {
+        const oldest = state.texts[0]!;
+        removeTexts(state, motion, t => t === oldest, duration);
+      }
+      (state.texts ??= []).push({ ...options, text, style, source: ref });
+      (motion.texts ??= { entering: [], exiting: [] }).entering.push(options.name);
+      return { next: out() };
+    }
+
+    case 'hideText': {
+      const name = textName(d.name);
+      removeTexts(state, motion, t => !name || t.name === name, textDuration(d.duration));
+      return { next: out() };
+    }
+
     case 'dialogue': {
       const delay = Math.max(0, num(d.delayBefore, 0));
       if (delay > 0 && !resumed) return { block: { kind: 'wait', ref, seconds: delay, resume: 'self' } };
@@ -397,6 +440,8 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       return {
         block: {
           kind: 'dialogue',
+          ...(isReveal(d.reveal) && { reveal: d.reveal }),
+          ...(isPlace(d.place) && { place: d.place }),
           ref,
           speakerId: speaker?.id ?? null,
           speakerName: speaker?.name ?? null,
@@ -511,6 +556,8 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         return { block: errorBlocker(ref, 'Novo jogo: história (Início) não definida.') };
       const fresh = newRunState(project, null);
       Object.assign(state, fresh);
+      delete state.texts;
+      delete motion.texts;
       delete state.look;
       delete motion.look;
       events.push({ type: 'newGame', ref: target });

@@ -73,7 +73,8 @@ export function hudButtonVars(hud: HudConfig): CSSProperties {
   } as CSSProperties;
 }
 
-export const dialogTextStyle = (hud: HudConfig): CSSProperties => ({ fontSize: clamp(hud.textSize, 12, 72, 30) });
+/** --ts = tamanho de leitura escolhido pelo jogador (posto pelo Stage) */
+export const dialogTextStyle = (hud: HudConfig): CSSProperties => ({ fontSize: `calc(${clamp(hud.textSize, 12, 72, 30)}px * var(--ts, 1))` });
 
 export const HUD_BUTTON_LABELS: [keyof HudConfig, string][] = [
   ['rewind', '⏪ Voltar'],

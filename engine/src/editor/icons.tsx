@@ -3,6 +3,8 @@
 
 import type { Icon } from '@phosphor-icons/react';
 import {
+  TextTIcon,
+  TextTSlashIcon,
   ArrowBendUpRightIcon,
   ArrowCounterClockwiseIcon,
   ArrowsSplitIcon,
@@ -101,6 +103,8 @@ export const NODE_ICON: Record<string, Icon> = {
   colorLook: PaletteIcon,
   dialogue: ChatCircleTextIcon,
   choice: SignpostIcon,
+  showText: TextTIcon,
+  hideText: TextTSlashIcon,
   textStyle: TextAaIcon,
   setVariable: DatabaseIcon,
   remember: BrainIcon,

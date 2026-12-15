@@ -262,10 +262,10 @@ describe('perfil e configurações', () => {
     const settings = createSettingsSystem(opts);
     expect(settings.get()).toEqual(DEFAULT_SETTINGS);
     const limited = value(settings.update({
-      masterVolume: -1, musicVolume: 2, sfxVolume: 0.25, voiceVolume: 4, autoDelay: 11, textSpeed: 250,
+      masterVolume: -1, musicVolume: 2, sfxVolume: 0.25, voiceVolume: 4, autoDelay: 11, textSpeed: 250, textScale: 2,
     }));
     expect(limited).toEqual({
-      masterVolume: 0, musicVolume: 1, sfxVolume: 0.25, voiceVolume: 1, autoDelay: 10, textSpeed: 200,
+      masterVolume: 0, musicVolume: 1, sfxVolume: 0.25, voiceVolume: 1, autoDelay: 10, textSpeed: 200, textScale: 1.6,
       motion: 1, flashes: 1,
     });
     expect(value(settings.update({ textSpeed: NaN, musicVolume: '2' as unknown as number }))).toEqual(limited);
@@ -283,11 +283,11 @@ describe('perfil e configurações', () => {
     const old = '{"textSpeed":28,"autoDelay":2,"masterVolume":0.3,"musicVolume":1,"sfxVolume":0,"voiceVolume":1}';
     value(opts.storage.set(key, old));
     const settings = createSettingsSystem(opts);
-    expect(settings.get()).toEqual({ ...JSON.parse(old), motion: 1, flashes: 1 });
+    expect(settings.get()).toEqual({ ...JSON.parse(old), textScale: 1, motion: 1, flashes: 1 });
     expect(value(opts.storage.get(key))).toBe(old);
-    value(settings.update({ motion: 0 }));
+    expect(value(settings.update({ textScale: 0, motion: 0 })).textScale).toBe(0.8);
     const reopened = createSettingsSystem(opts);
-    expect(reopened.get()).toMatchObject({ motion: 0, flashes: 1, textSpeed: 28 });
+    expect(reopened.get()).toMatchObject({ motion: 0, flashes: 1, textScale: 0.8, textSpeed: 28 });
     value(reopened.update({ motion: 1, flashes: 0 }));
     expect(createSettingsSystem(opts).get()).toMatchObject({ motion: 1, flashes: 0, masterVolume: 0.3 });
     expect(value(reopened.update({ motion: -1, flashes: 7 }))).toMatchObject({ motion: 0, flashes: 1 });

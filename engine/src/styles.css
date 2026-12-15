@@ -157,7 +157,7 @@ code { background: #000; padding: 0 4px; border-radius: 3px; }
 .area-tools button:hover:not(:disabled) { color: var(--t3-text); background: var(--t3-bg-4); border-color: transparent; }
 .area-body { flex: 1; min-height: 0; position: relative; overflow: auto; }
 .area-body > .pane { position: absolute; inset: 0; overflow: auto; }
-.area-body > .pane.hidden { visibility: hidden; pointer-events: none; }
+.area-body > .pane.hidden { visibility: hidden; opacity: 0; pointer-events: none; } /* opacity: os nodes do grafo tem visibility propria e vazariam */
 .area-empty { height: 100%; display: grid; place-items: center; color: var(--t3-text-3); text-align: center; padding: 20px; }
 
 .resize-h, .resize-v { flex: none; position: relative; background: transparent; transition: background .15s; }
@@ -423,10 +423,14 @@ code { background: #000; padding: 0 4px; border-radius: 3px; }
 .slot em { font-size: 14px; color: #bbb; }
 .slot small { color: #999; }
 .slot-incompatible, .slot-corrupt { border-color: #a63; }
-.settings-form { display: flex; flex-direction: column; gap: 12px; width: min(560px, 92%); }
+.settings-form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 48px; width: min(960px, 92%); min-height: 0; overflow-y: auto; }
+.settings-form label.settings-size, .settings-form > .link { grid-column: 1 / -1; }
+.settings-form > .link { justify-self: center; }
+.player-screen > .menu-btn, .player-screen > h2 { flex: none; }
 .settings-form label { display: flex; flex-direction: column; gap: 4px; }
 .settings-form label.settings-check { flex-direction: row; align-items: center; gap: 8px; }
-.log .log-list { width: 70%; max-height: 70%; overflow: auto; font-size: 18px; }
+.log .log-list { width: 70%; max-height: 70%; overflow: auto; font-size: calc(18px * var(--ts, 1)); }
+.settings-sample { font-size: calc(30px * var(--ts, 1)); line-height: 1.3; min-height: 64px; display: flex; align-items: center; }
 .toast { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); z-index: 30; background: rgba(0, 0, 0, .85); padding: 8px 16px; border-radius: 6px; font-size: 20px; }
 
 /* ---------- dialogos proprios (editor/dialogs.tsx) ---------- */

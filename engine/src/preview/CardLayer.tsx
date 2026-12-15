@@ -1,7 +1,7 @@
 // Cartoes (etapa 10): titulo de capitulo, tela de passagem, creditos e fim.
 // O conteudo ja vem resolvido no bloqueante. Aqui so desenho: entrada e saida sao passageiras.
 
-import { useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { Blocker, CardValue } from '../core/types';
 
 /** relogio do cartao: correndo, congelado (menu aberto) ou parado a espera do clique */
@@ -52,15 +52,30 @@ export interface CardLayerProps {
   calm: boolean;
   /** mostra que o clique segue */
   arrow?: boolean;
+  /** tamanho de leitura do jogador: so nos textos corridos; o titulo e arte do autor */
+  scale?: number;
   onOut?: () => void;
 }
 
-export function CardLayer({ card, url, phase, same, seconds = 0, clock, calm, arrow, onOut }: CardLayerProps) {
+export function CardLayer({ card, url, phase, same, seconds = 0, clock, calm, arrow, scale = 1, onOut }: CardLayerProps) {
   const { layout, kind } = card;
   // a barra que ja andou para onde esta (Auto desligado) e continua dali, junto com o relogio do host
   const ran = useRef(false);
   if (clock === 'run') ran.current = true;
   const full = layout === 'full';
+  const textSize = (s: number) => kind === 'credits' ? fitSize(card.text, 28 * s, 14, 1040, 500) : fitSize(card.text, 28 * s, 16, 900, s > 1 && full ? 300 : 170);
+  // letra maior pedida pelo jogador: a estimativa erra a quebra de linha, entao mede e encolhe ate caber (no maximo volta ao tamanho do autor)
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    const text = el?.querySelector<HTMLElement>('.vcard-text');
+    if (!el || !text || scale <= 1) return;
+    const min = textSize(1);
+    for (let size = textSize(scale); el.scrollHeight > el.clientHeight && size > min;) {
+      size = Math.max(min, size - 2);
+      text.style.fontSize = `${size}px`;
+    }
+  }, [card, scale]);
   const time = same ? card.fade / 2 : card.fade;
   const moving = phase !== 'still' && !calm && cardMoves(card);
   const fade = moving ? (phase === 'out' ? `card-hide ${time}s ease both` : `card-show ${time}s ease both`) : undefined;
@@ -84,11 +99,11 @@ export function CardLayer({ card, url, phase, same, seconds = 0, clock, calm, ar
       {back && layout === 'band' && <div className="vcard-back vcard-strip" style={{ animation: same ? undefined : fade }}>
         <div style={{ background: card.backColor, opacity: card.dim }} />
       </div>}
-      <div className="vcard-body" style={{ animation: body }}>
+      <div ref={bodyRef} className="vcard-body" style={{ animation: body }}>
         {card.kicker && <div className="vcard-kicker">{card.kicker}</div>}
         {card.title && <div className="vcard-title" style={full && kind !== 'credits' ? { fontSize: fitSize(card.title, 72, 34, 1080, 230) } : undefined}>{card.title}</div>}
         {card.subtitle && <div className="vcard-sub">{card.subtitle}</div>}
-        {card.text && <div className="vcard-text" style={{ fontSize: kind === 'credits' ? fitSize(card.text, 28, 14, 1040, 500) : fitSize(card.text, 28, 16, 900, 170) }}>{card.text}</div>}
+        {card.text && <div className="vcard-text" style={{ fontSize: textSize(scale) }}>{card.text}</div>}
       </div>
       {card.indicator === 'dots' && phase !== 'out' && <div className={`vcard-dots ${calm ? 'vcard-static' : ''}`}><i /><i /><i /></div>}
       {card.indicator === 'bar' && phase !== 'out' && (

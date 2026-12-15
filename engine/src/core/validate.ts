@@ -1,5 +1,6 @@
 // Validacao do projeto (D7 + R1.1–R1.4, R1.9). Roda no editor e antes do preview/jogador.
 
+import { textName } from './text/stageText';
 import { getDef, socketOf } from './catalog';
 import { wouldCreateDataCycle } from './data';
 import { LOOK_PRESETS } from './fx/look';
@@ -15,6 +16,9 @@ export function validateProject(project: Project): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   const err = (message: string, ref?: GraphRef) => issues.push({ severity: 'error', message, ref });
   const warn = (message: string, ref?: GraphRef) => issues.push({ severity: 'warning', message, ref });
+
+  const textNames = new Set(project.graphs.flatMap(g =>
+    g.nodes.filter(n => n.type === 'showText').map(n => textName(n.data.name) || 'Texto')));
 
   // singletons de projeto
   const projectCount = new Map<string, GraphRef[]>();
@@ -35,6 +39,10 @@ export function validateProject(project: Project): ValidationIssue[] {
       if (def.singleton === 'graph') graphCount.set(node.type, (graphCount.get(node.type) ?? 0) + 1);
 
       const d = node.data;
+      if (node.type === 'showText' && (typeof d.text !== 'string' || !d.text.trim()))
+        warn('Texto na tela vazio. Escreva o que deve aparecer.', ref);
+      if (node.type === 'hideText' && textName(d.name) && !textNames.has(textName(d.name)))
+        warn(`Nenhum texto na tela usa o nome “${textName(d.name)}”. Confira o nome.`, ref);
       if (node.type === 'credits' && (!Array.isArray(d.pages) || !d.pages.length))
         warn('Créditos sem páginas. A história vai passar direto.', ref);
       if (node.type === 'titleCard' && ![d.kicker, d.title ?? graph.name, d.subtitle].some(v => typeof v === 'string' && v.trim()))

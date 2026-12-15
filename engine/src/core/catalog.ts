@@ -93,6 +93,8 @@ const none = (): SocketDef[] => [];
 const flowIn = (): SocketDef[] => [FLOW_IN];
 const flowOut = (): SocketDef[] => [FLOW_OUT];
 
+const textReveals = { type: 'Letra por letra', fade: 'Letras surgindo', rise: 'Letras subindo', word: 'Palavra por palavra' };
+
 function cardSelect(key: string, label: string, choices: Record<string, string>): FieldDef {
   return { key, label, type: 'select', options: Object.entries(choices).map(([value, label]) => ({ value, label })) };
 }
@@ -412,9 +414,49 @@ const DEFS: NodeDef[] = [
       { key: 'speakerId', label: 'Quem fala (vazio = narrador)', type: 'character' },
       { key: 'text', label: 'Texto', type: 'richtext' },
       { key: 'speed', label: 'Velocidade (x)', type: 'number', min: 0.1, max: 10, step: 0.1 },
+      cardSelect('reveal', 'Como aparece', { default: 'Padrão do jogo', ...textReveals }),
+      cardSelect('place', 'Onde aparece', { box: 'Na caixa de fala', center: 'No centro', bottom: 'Embaixo (legenda)', top: 'Em cima' }),
       { key: 'delayBefore', label: 'Atraso antes da fala (s) — caixa some', type: 'number', min: 0, max: 30, step: 0.1 },
     ],
-    defaults: () => ({ speakerId: null, text: '', speed: 1, delayBefore: 0 }),
+    defaults: () => ({ speakerId: null, text: '', speed: 1, delayBefore: 0, reveal: 'default', place: 'box' }),
+  },
+  {
+    type: 'showText',
+    label: 'Texto na tela',
+    category: 'Texto',
+    graphKinds: ['story'],
+    inputs: () => [FLOW_IN, { id: 'style', label: 'estilo', kind: 'data', dataType: 'textStyle' }],
+    outputs: flowOut,
+    fields: [
+      { key: 'name', label: 'Nome (repita para trocar o texto)', type: 'text' },
+      { key: 'text', label: 'Texto', type: 'richtext' },
+      { key: 'x', label: 'Centro na horizontal (%)', type: 'number', min: 0, max: 100, step: 1 },
+      { key: 'y', label: 'Centro na vertical (%)', type: 'number', min: 0, max: 100, step: 1 },
+      { key: 'width', label: 'Largura (%)', type: 'number', min: 1, max: 100, step: 1 },
+      cardSelect('align', 'Alinhamento', { left: 'Esquerda', center: 'Centro', right: 'Direita' }),
+      { key: 'size', label: 'Tamanho das letras', type: 'number', min: 12, max: 120, step: 1 },
+      { key: 'color', label: 'Cor das letras', type: 'color' },
+      { key: 'back', label: 'Cor do fundo', type: 'color' },
+      { key: 'backOpacity', label: 'Opacidade do fundo (0 = sem fundo)', type: 'number', min: 0, max: 1, step: 0.05 },
+      cardSelect('enter', 'Entrada', { none: 'Sem animação', fade: 'Aparecer aos poucos', rise: 'Subir', type: 'Letra por letra' }),
+      { key: 'duration', label: 'Duração da entrada (s)', type: 'number', min: 0, max: 30, step: 0.1, showIf: { key: 'enter', in: ['fade', 'rise', 'type'] } },
+      { key: 'untilScene', label: 'Sumir na próxima cena', type: 'bool' },
+    ],
+    defaults: () => ({ name: 'Texto', text: '', x: 50, y: 50, width: 80, align: 'center', size: 40,
+      color: '#ffffff', back: '#000000', backOpacity: 0, enter: 'fade', duration: 0.5, untilScene: true }),
+  },
+  {
+    type: 'hideText',
+    label: 'Tirar texto',
+    category: 'Texto',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      { key: 'name', label: 'Nome (vazio = todos)', type: 'text' },
+      { key: 'duration', label: 'Duração da saída (s)', type: 'number', min: 0, max: 30, step: 0.1 },
+    ],
+    defaults: () => ({ name: '', duration: 0.5 }),
   },
   {
     type: 'choice',
@@ -819,6 +861,7 @@ const DEFS: NodeDef[] = [
       { key: 'dialogBorderWidth', label: 'Caixa de diálogo: espessura da borda', type: 'number', min: 0, max: 12, step: 1 },
       { key: 'dialogRadius', label: 'Caixa de diálogo: arredondamento', type: 'number', min: 0, max: 60, step: 1 },
       { key: 'textColor', label: 'Texto: cor', type: 'color' },
+      cardSelect('textReveal', 'Como a fala aparece', textReveals),
       { key: 'textSize', label: 'Texto: tamanho', type: 'number', min: 12, max: 72, step: 1 },
       {
         key: 'hudPosition',

@@ -170,6 +170,25 @@ const baseStyle = (): GlyphStyle => ({
   fx: { ...FX_DEFAULTS },
 });
 
+const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+const cjk = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\u30fc\uff01-\uff60]/u;
+
+/** Intervalos [start, end) em glifos. A marcação não separa palavras. */
+export function wordSpans(glyphs: Glyph[]): { start: number; end: number }[] {
+  const spans = [];
+  let i = 0;
+  while (i < glyphs.length) {
+    const start = i;
+    const ch = glyphs[i++]!.ch;
+    if (/\s/u.test(ch)) continue;
+    if (!cjk.test(ch)) {
+      while (i < glyphs.length && !/\s/u.test(glyphs[i]!.ch) && !cjk.test(glyphs[i]!.ch)) i++;
+    }
+    spans.push({ start, end: i });
+  }
+  return spans;
+}
+
 export function parseMarkup(input: string): ParsedText {
   const glyphs: Glyph[] = [];
   const stack: Frame[] = [];
@@ -185,7 +204,8 @@ export function parseMarkup(input: string): ParsedText {
   const pushText = (text: string) => {
     if (!text) return;
     const { style, speed } = current();
-    for (const ch of Array.from(text)) {
+    const chars = segmenter ? Array.from(segmenter.segment(text), part => part.segment) : Array.from(text);
+    for (const ch of chars) {
       glyphs.push({ ch, style: { ...style, anim: [...style.anim], fx: { ...style.fx } }, speed, pauseBefore: pendingPause });
       pendingPause = 0;
     }
@@ -256,6 +276,18 @@ export function typingDuration(parsed: ParsedText, cps: number, nodeSpeed = 1): 
   let t = 0;
   for (const g of parsed.glyphs) t += g.pauseBefore + 1 / (cps * nodeSpeed * g.speed);
   return t + parsed.trailingPause;
+}
+
+/**
+ * Instante (s) em que cada glifo aparece. Com `words`, a palavra aparece inteira na vez da primeira letra;
+ * uma [pause] no meio dela ainda segura o resto.
+ */
+export function glyphTimes(parsed: ParsedText, cps: number, nodeSpeed = 1, words?: { start: number; end: number }[]): number[] {
+  let t = 0;
+  const times = parsed.glyphs.map((g) => (t += g.pauseBefore + 1 / (cps * nodeSpeed * g.speed)));
+  for (const { start, end } of words ?? [])
+    for (let i = start + 1; i < end; i++) if (!parsed.glyphs[i]!.pauseBefore) times[i] = times[i - 1]!;
+  return times;
 }
 
 /** Quantos glifos estao visiveis apos `elapsed` segundos de digitacao. */

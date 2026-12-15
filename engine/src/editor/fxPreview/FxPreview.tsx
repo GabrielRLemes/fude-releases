@@ -12,6 +12,7 @@ import { normalizeLook } from '../../core/fx/look';
 import { normalizeEffect, normalizeQuickEffect } from '../../core/fx/registry';
 import { transitionOf } from '../../core/interpreter';
 import { parseMarkup, typingDuration } from '../../core/text/markup';
+import { isReveal, textDuration, textOptions } from '../../core/text/stageText';
 import type { Project, ScreenEffect, StageCharacter, Transition } from '../../core/types';
 import { Stage, type StageProps } from '../../preview/Stage';
 import { TypingText } from '../../preview/TypingText';
@@ -25,7 +26,7 @@ export interface FxPreviewProps {
   reducedMotion?: boolean;
 }
 
-const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'characterAction', 'screenEffect', 'colorLook', 'dialogue', 'textStyle', 'playAudio', 'titleCard', 'passage', 'credits', 'end'];
+const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'characterAction', 'screenEffect', 'colorLook', 'dialogue', 'textStyle', 'showText', 'hideText', 'playAudio', 'titleCard', 'passage', 'credits', 'end'];
 export function hasFxPreview(nodeType: string): boolean {
   const def = getDef(nodeType);
   return supported.includes(nodeType) || (def?.category === 'Efeitos' && def.pure === true);
@@ -95,6 +96,11 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
   const look = type === 'colorLook' ? normalizeLook(d) : null;
   const card = cardOf({ id: '', name: 'Capítulo 1', kind: 'story', nodes: [], edges: [] }, { id: '', type, position: { x: 0, y: 0 }, data: d });
   const text = type === 'textStyle' || type === 'dialogue';
+  // texto na tela: o proprio bloco, no lugar e no tamanho dele; "tirar" mostra a saida
+  const floating = type === 'showText' || type === 'hideText' ? {
+    ...textOptions(type === 'showText' ? d : {}), text: String((type === 'showText' && d.text) || 'Três horas depois…'), style: null, source: { graphId: '', nodeId: '' },
+    ...(type === 'hideText' && { duration: textDuration(d.duration) }),
+  } : null;
   const transition = d.transition ? transitionOf(d.transition, !bg) : still;
   const sided = (show || hide) && (transition.kind === 'slide' || transition.kind === 'offscreen') && transition.duration > 0;
   const effect = show ? normalizeQuickEffect(d) : getDef(type)?.category === 'Efeitos' ? normalizeEffect(d) : null;
@@ -110,7 +116,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
   const line = type === 'dialogue' ? String(d.text || phrase) : Number(d.size) > 2 ? 'Luz' : 'A noite chegou.';
   const speed = Number(d.speed ?? 1);
   const duration = text ? typingDuration(parseMarkup(line), 14, speed)
-    : card ? card.fade * 1.35 + 1 : look ? look.fade : act ? act.duration * act.times : screen[0]?.duration ?? (transition.kind === 'none' ? 0 : transition.duration);
+    : card ? card.fade * 1.35 + 1 : floating ? floating.duration : look ? look.fade : act ? act.duration * act.times : screen[0]?.duration ?? (transition.kind === 'none' ? 0 : transition.duration);
   const continuous = effects.length > 0 && !show;
   const period = Math.max(2.2, duration + 1, ...effects.map(f => (f.kind === 'flash' ? 2 + .5 / f.speed : (f.kind === 'breathe' ? 3.6 : 2.4) / f.speed)));
   useEffect(() => {
@@ -141,7 +147,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
 
   function render(before: boolean) {
     const character: StageCharacter = {
-      characterId: 'sample', expressionId: show || hide || act || look || continuous ? 'neutral' : null, source: { graphId: '', nodeId: '' },
+      characterId: 'sample', expressionId: show || hide || act || look || floating || continuous ? 'neutral' : null, source: { graphId: '', nodeId: '' },
       x: 50, y: 100, flip: false, scale: 1, enter: show ? transition : still, effects: before ? [] : effects,
     };
     const old = { assetId: null, name: '', transition: still };
@@ -153,6 +159,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
         kind: 'dialogue', ref: { graphId: '', nodeId: '' }, speakerId: null, speakerName: null, text: 'Fala', style: null, speed: 1,
       } : null,
       music: null,
+      ...(floating && (type === 'showText' ? !before : before) && { texts: [floating] }),
       // o clima alterna entre ligado e desligado no mesmo palco, para a passagem aparecer
       ...(look?.value && !before && cycle % 2 === 0 && { look: { [look.target]: look.value } }),
       // parado, entrar ou sair com lado mostra o meio do caminho; assim cada lado tem um quadro proprio
@@ -161,6 +168,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
         background: bg ? old : undefined, entering: show ? ['sample'] : [],
         ...(act && !before && { acting: [{ ...act, characterId: 'sample' }] }),
         ...(look && playing && { look: { [look.target]: look.fade } }),
+        ...(floating && { texts: type === 'showText' ? { entering: [floating.name], exiting: [] } : { entering: [], exiting: [floating] } }),
         ...(card && { card: { enter: true, same: false } }),
         exiting: hide && transition.kind !== 'none' && transition.duration > 0 ? [{ character, transition }] : [],
       } : undefined,
@@ -172,7 +180,7 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
         cardClock="run" screenEffects={before ? [] : screen} cps={0} assetUrl={id => id === 'mascote' ? corpo : null}
         overlay={text && <div className="fxp-text">
           <TypingText text={line} cps={14} nodeSpeed={speed} style={type === 'textStyle' && !before ? d : null}
-            playKey={cycle} complete={!playing} />
+            playKey={cycle} complete={!playing} reveal={isReveal(d.reveal) ? d.reveal : 'type'} />
         </div>} />
     </div>;
   }

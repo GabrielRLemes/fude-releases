@@ -2,7 +2,7 @@
 // Resolucao virtual 1280x720 escalada para o container.
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Blocker, CardValue, EffectValue, Frame, GraphRef, LookTarget, LookValue, Project, ScreenEffect, StageCharacter, Transition } from '../core/types';
+import type { Blocker, CardValue, EffectValue, Frame, GraphRef, LookTarget, LookValue, Project, ScreenEffect, StageCharacter, StageText, Transition } from '../core/types';
 import type { StageMotion } from '../core/interpreter';
 import { configOf } from '../core/graph';
 import { actKeyframes, type StageAct } from '../core/fx/acts';
@@ -11,6 +11,7 @@ import { DEFAULT_HUD_CONFIG } from '../core/systems/api';
 import { dialogBoxClass, dialogBoxStyle, dialogTextStyle, hudBarStyle, hudButtonVars, HudMock } from './dialogBox';
 import { stripMarkup } from '../core/text/markup';
 import { CardLayer, cardCovers, cardMoves, cardOfBlocker, type CardClock } from './CardLayer';
+import { StageTextBox, useReadingFit } from './TextLayer';
 import { TypingText } from './TypingText';
 import './stage.css';
 
@@ -37,12 +38,16 @@ export interface StageProps {
   still?: boolean;
   /** conforto do jogador (etapa 6): movimento reduzido e sem flashes. Ausente = completo. */
   comfort?: Comfort;
+  /** tamanho de leitura do jogador (etapa 11). Ausente = 1, o tamanho do autor */
+  textScale?: number;
   /** relogio do cartao em cena; parado (padrao) espera o clique */
   cardClock?: CardClock;
   /** id do node selecionado no editor (destaca o personagem de origem) */
   highlight?: GraphRef | null;
   onCharacterMove?: (source: GraphRef, x: number, y: number) => void;
   onCharacterClick?: (source: GraphRef) => void;
+  onTextMove?: (source: GraphRef, x: number, y: number) => void;
+  onTextClick?: (source: GraphRef) => void;
   /** clique para avancar (fala/fim/espera) */
   onAdvance?: () => void;
   onChoose?: (optionId: string) => void;
@@ -172,6 +177,16 @@ export function Stage(props: StageProps) {
   const [screen, setScreen] = useState({ effects: props.screenEffects, key: props.effectsKey });
   const [exits, setExits] = useState<StageMotion['exiting']>([]);
   const [entries, setEntries] = useState(new Map<string, number>());
+  /** textos na tela: os que sairam (some a copia) e em que trecho cada um entrou */
+  const [textExits, setTextExits] = useState<{ key: string; text: StageText; only?: number }[]>([]);
+  const [textEntries, setTextEntries] = useState(new Map<string, number>());
+  /** letras ja digitadas de cada texto: sair no meio nao pode revelar o resto */
+  const textProgress = useRef(new Map<string, { current?: number }>());
+  const progressOf = (name: string) => {
+    let p = textProgress.current.get(name);
+    if (!p) textProgress.current.set(name, p = {});
+    return p;
+  };
   const [backdrop, setBackdrop] = useState<{ key: number; under: Frame['background']; done?: boolean } | null>(null);
   /** cartao que saiu, desenhado por cima do quadro novo: um cartao opaco cobre a troca de cena */
   const [leaving, setLeaving] = useState<{ key: number; card: CardValue; same: boolean } | null>(null);
@@ -227,6 +242,25 @@ export function Stage(props: StageProps) {
         && !motion.exiting.some(n => n.character.characterId === e.character.characterId)),
       ...motion.exiting.filter(e => animated(e.transition)),
     ] : []);
+    const texts = motion?.texts;
+    const shown = texts?.exiting.map(t => textProgress.current.get(t.name)?.current) ?? [];
+    setTextEntries(old => {
+      if (drop) return new Map();
+      if (!texts) return old;
+      const next = new Map(old);
+      for (const t of texts.exiting) next.delete(t.name);
+      for (const name of texts.entering) next.set(name, props.animKey);
+      return next;
+    });
+    setTextExits(old => drop || covered ? [] : !texts ? old : [
+      ...old.filter(e => !e.key.startsWith(`${props.animKey}-`) && !texts.entering.includes(e.text.name)),
+      ...texts.exiting.flatMap((text, i) => {
+        if (text.duration <= 0) return [];
+        // quem vai digitar no mesmo lugar precisa dele livre logo
+        const typed = texts.entering.includes(text.name) && frame.texts?.some(t => t.name === text.name && t.enter === 'type');
+        return [{ key: `${props.animKey}-${i}`, only: shown[i], text: typed ? { ...text, duration: Math.min(text.duration, 0.2) } : text }];
+      }),
+    ]);
     if (drop) stopActs();
     else if (motion.acting?.length) {
       const list = motion.acting;
@@ -252,6 +286,8 @@ export function Stage(props: StageProps) {
     setScreen(old => ({ effects: [], key: old.key }));
     setExits([]);
     setEntries(new Map());
+    setTextExits([]);
+    setTextEntries(new Map());
     setBackdrop(null);
     setLeaving(null);
     cardCut.current = current.current;
@@ -346,6 +382,11 @@ export function Stage(props: StageProps) {
   };
 
   const card = cardOfBlocker(b);
+  const textScale = props.textScale ?? 1;
+  /** fala fora da caixa: legenda embaixo, no centro ou em cima */
+  const place = b?.kind === 'dialogue' ? b.place : undefined;
+  const boxRef = useReadingFit(textScale, place ? place === 'center' : hud.dialogPosition === 'middle', [b, hud, place, hudButtons !== null]);
+  const hudInBox = hud.hudPosition === 'box' && !place;
   const background = frame.background;
   // sem clarões, passar por uma cor vira uma fusão simples
   const bgTransition: Transition | undefined = noFlash && background?.transition.kind === 'color'
@@ -407,7 +448,7 @@ export function Stage(props: StageProps) {
       <div
         className="stage"
         ref={inner}
-        style={{ width: VW, height: VH, transform: `scale(${scale})` }}
+        style={{ width: VW, height: VH, transform: `scale(${scale})`, ...(textScale !== 1 && { '--ts': textScale }) } as React.CSSProperties}
         onClick={still ? undefined : clickAdvance}
       >
         <div ref={content} className="stage-content">
@@ -489,8 +530,30 @@ export function Stage(props: StageProps) {
           {lookUsed.current && <div className="look-world"><LookLayers value={worldLook} time={lookTime('world')} /></div>}
           </div>
 
+          {(still ? frame.texts ?? [] : [...(frame.texts ?? []), ...textExits]).map((item) => {
+            const exit = 'key' in item ? item : null;
+            const text = exit ? exit.text : item as StageText;
+            const entry = calm || exit ? undefined : textEntries.get(text.name);
+            return (
+              <StageTextBox
+                key={`${text.name}:${exit ? `exit${exit.key}` : entry ?? 0}`}
+                text={text}
+                phase={exit ? 'out' : entry === undefined ? 'still' : 'in'}
+                plain={!!still}
+                progress={exit ? undefined : progressOf(text.name)}
+                only={exit?.only}
+                scale={textScale}
+                highlight={!still && !exit && sameRef(props.highlight, text.source)}
+                editable={editable}
+                onMove={props.onTextMove}
+                onPick={props.onTextClick}
+                onOut={exit ? () => setTextExits(old => old.filter(e => e !== exit)) : undefined}
+              />
+            );
+          })}
+
           {b?.kind === 'dialogue' && (
-            <div className={dialogBoxClass(hud)} style={boxStyle}>
+            <div ref={boxRef} className={place ? `dialogue-free free-${place} speaker-${hud.speakerStyle === 'hidden' ? 'hidden' : 'inside'}` : dialogBoxClass(hud)} style={place ? undefined : boxStyle}>
               {b.speakerName && (
                 <div className="speaker" style={{ background: project.characters.find((c) => c.id === b.speakerId)?.color ?? '#555' }}>
                   {b.speakerName}
@@ -505,6 +568,7 @@ export function Stage(props: StageProps) {
                   style={b.style}
                   playKey={props.animKey}
                   complete={typingDone}
+                  reveal={b.reveal ?? hud.textReveal}
                   onDone={() => {
                     setCompletedKey(props.animKey);
                     props.onTypingDone?.();
@@ -512,7 +576,7 @@ export function Stage(props: StageProps) {
                 />}
                 {!still && typingDone && <span className="next-arrow">▼</span>}
               </div>
-              {hudButtons && hud.hudPosition === 'box' && (
+              {hudButtons && hudInBox && (
                 <div className="dialogue-hud" inert={covering} style={hudButtonVars(hud)} onClick={still ? undefined : e => e.stopPropagation()}>
                   {hudButtons}
                 </div>
@@ -540,12 +604,13 @@ export function Stage(props: StageProps) {
               seconds={b?.kind === 'wait' ? b.seconds : 0}
               clock={props.cardClock ?? 'hold'}
               calm={calm}
+              scale={textScale}
               arrow={!still && b?.kind === 'wait' && (card.manual || (props.cardClock ?? 'hold') === 'hold')}
             />
           )}
           {leaving && !calm && (
             <CardLayer key={`leaving${leaving.key}`} card={leaving.card} url={assetUrl(leaving.card.assetId)} phase="out" same={leaving.same}
-              clock="hold" calm={false} onOut={() => setLeaving(old => (old === leaving ? null : old))} />
+              clock="hold" calm={false} scale={textScale} onOut={() => setLeaving(old => (old === leaving ? null : old))} />
           )}
 
           {b?.kind === 'wait' && !card && editable && <div className="wait-indicator">⏳ {b.seconds}s</div>}
@@ -573,8 +638,8 @@ export function Stage(props: StageProps) {
               </div>
             ))}
         </div>
-        {hudButtons && (hud.hudPosition !== 'box' || b?.kind !== 'dialogue') && (
-          <div className={`hud hud-${hud.hudPosition === 'box' ? 'bottom-right' : hud.hudPosition} ${card?.layout === 'full' ? 'hud-quiet' : ''}`} style={hudBarStyle(hud.hudPosition === 'box' ? { ...hud, hudPosition: 'bottom-right' } : hud)} inert={covering} onClick={still ? undefined : e => e.stopPropagation()}>
+        {hudButtons && (!hudInBox || b?.kind !== 'dialogue') && (
+          <div className={`hud hud-${hud.hudPosition === 'box' ? 'bottom-right' : hud.hudPosition} ${card?.layout === 'full' ? 'hud-quiet' : ''} ${place && hud.hudPosition === 'box' ? 'hud-dark' : ''}`} style={hudBarStyle(hud.hudPosition === 'box' ? { ...hud, hudPosition: 'bottom-right' } : hud)} inert={covering} onClick={still ? undefined : e => e.stopPropagation()}>
             {hudButtons}
           </div>
         )}

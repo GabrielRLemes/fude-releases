@@ -2,7 +2,7 @@
 // (saves.ts, rewind.ts, progress.ts, settings.ts, storage.ts). O editor/jogador integra SO por esta API.
 // Alteracoes neste arquivo exigem acordo da dupla.
 
-import type { GameEvent, GraphRef, Project, RunState } from '../types';
+import type { GameEvent, GraphRef, Project, RunState, TextReveal } from '../types';
 
 // ---------------------------------------------------------------- configuracoes (singletons do grafo system)
 
@@ -60,6 +60,7 @@ export interface HudConfig {
   dialogRadius: number;
   textColor: string;
   textSize: number;
+  textReveal: TextReveal;
   /** 'box' = barra de botoes dentro da caixa de dialogo (nao sobrepoe nada) */
   hudPosition: 'box' | 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'custom';
   /** posicao livre dos botoes (hudPosition 'custom'), % da tela */
@@ -108,6 +109,7 @@ export const DEFAULT_HUD_CONFIG: HudConfig = {
   dialogRadius: 10,
   textColor: '#ffffff',
   textSize: 30,
+  textReveal: 'type',
   hudPosition: 'box',
   dialogX: 3,
   dialogY: 68,
@@ -247,6 +249,7 @@ export type CreateRewindSystem = (config: RewindConfig) => RewindSystem;
 export interface PlayerSettings {
   /** caracteres por segundo; 0 = instantaneo */
   textSpeed: number;
+  textScale: number;
   /** segundos de espera no modo auto apos terminar de digitar */
   autoDelay: number;
   masterVolume: number;
@@ -261,6 +264,7 @@ export interface PlayerSettings {
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
   textSpeed: 40,
+  textScale: 1,
   autoDelay: 1.5,
   masterVolume: 1,
   musicVolume: 0.8,

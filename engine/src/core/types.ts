@@ -166,6 +166,27 @@ export interface TextStyleValue {
   outline?: string;
 }
 
+export type TextReveal = 'type' | 'fade' | 'rise' | 'word';
+export type TextPlace = 'center' | 'bottom' | 'top';
+
+export interface StageText {
+  name: string;
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  align: 'left' | 'center' | 'right';
+  size: number;
+  color: string;
+  back: string;
+  backOpacity: number;
+  style: TextStyleValue | null;
+  enter: 'none' | 'fade' | 'rise' | 'type';
+  duration: number;
+  untilScene: boolean;
+  source: GraphRef;
+}
+
 export type DataType = 'effect' | 'textStyle' | 'number' | 'bool' | 'string';
 
 // ---------------------------------------------------------------- runtime
@@ -241,6 +262,8 @@ export interface CardValue {
 export type Blocker =
   | {
       kind: 'dialogue';
+      reveal?: TextReveal;
+      place?: TextPlace;
       ref: GraphRef;
       speakerId: ID | null;
       speakerName: string | null;
@@ -290,6 +313,7 @@ export interface RunState {
   blocker: Blocker | null;
   vars: Record<ID, VarValue>;
   background: StageBackground | null;
+  texts?: StageText[];
   look?: StageLook;
   characters: StageCharacter[];
   music: MusicState | null;
@@ -305,6 +329,7 @@ export interface RunState {
 /** O que o Stage desenha. Derivado de RunState (sem efeitos transitorios). */
 export interface Frame {
   background: StageBackground | null;
+  texts?: StageText[];
   look?: StageLook;
   characters: StageCharacter[];
   blocker: Blocker | null;
