@@ -8,7 +8,7 @@ import { particleKind } from './fx/particles';
 import { LOOK_PRESETS } from './fx/look';
 import { isHexColor, transitionDef } from './fx/transitions';
 import { fxDef, normalizeQuickEffect } from './fx/registry';
-import { findNode, variableById } from './graph';
+import { projectRefs } from './refs';
 import type { GraphRef, Project, Transition, ValidationIssue } from './types';
 import { OPS_BY_TYPE } from './types';
 
@@ -18,6 +18,17 @@ export function validateProject(project: Project): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   const err = (message: string, ref?: GraphRef) => issues.push({ severity: 'error', message, ref });
   const warn = (message: string, ref?: GraphRef) => issues.push({ severity: 'warning', message, ref });
+
+  const variables = new Map(project.variables.map(v => [v.id, v]));
+  const reported = new Set<string>();
+  for (const use of projectRefs(project)) {
+    // assetIssues agrupa os arquivos por id e inclui o diagnóstico de disco.
+    if (use.kind === 'asset' || !use.problem) continue;
+    const key = JSON.stringify([use.ref, use.problem]);
+    if (reported.has(key)) continue;
+    reported.add(key);
+    (use.severity === 'warning' ? warn : err)(use.problem, use.ref ?? undefined);
+  }
 
   const textNames = new Set(project.graphs.flatMap(g =>
     g.nodes.filter(n => n.type === 'showText').map(n => textName(n.data.name) || 'Texto')));
@@ -101,47 +112,23 @@ export function validateProject(project: Project): ValidationIssue[] {
         if (n > 1) err(`"${def.label}": entrada ${s.label} aceita só uma ligação.`, ref);
       }
       // referencias
-      if (node.type === 'jump' || node.type === 'newGame') {
-        const want = node.type === 'jump' ? 'scene' : 'start';
-        const t = d.target as GraphRef | null;
-        const found = t ? findNode(project, t) : undefined;
-        if (!found || found.node.type !== want)
-          err(`"${def.label}": destino ${want === 'scene' ? 'de cena' : 'de história'} inexistente.`, ref);
+      const v = variables.get(String(d.varId));
+      if (v && (node.type === 'remember' || node.type === 'forget') && !v.isMemory)
+        warn(`"${def.label}": "${v.name}" não está marcada como memória.`, ref);
+      else if (v && node.type === 'setVariable') {
+        const op = String(d.op);
+        const ok = v.type === 'bool' ? ['set', 'toggle'] : v.type === 'number' ? ['set', 'add', 'sub'] : ['set'];
+        if (!ok.includes(op)) err(`"${def.label}": operação "${op}" inválida para ${v.type}.`, ref);
       }
-      for (const key of ['varId']) {
-        if (!(key in d) || d[key] === null) {
-          if (['setVariable', 'remember', 'forget', 'switch'].includes(node.type)) err(`"${def.label}": escolha uma variável.`, ref);
-          continue;
-        }
-        const v = variableById(project, d[key]);
-        if (!v) err(`"${def.label}": variável inexistente.`, ref);
-        else if ((node.type === 'remember' || node.type === 'forget') && !v.isMemory)
-          warn(`"${def.label}": "${v.name}" não está marcada como memória.`, ref);
-        else if (node.type === 'setVariable') {
-          const op = String(d.op);
-          const ok = v.type === 'bool' ? ['set', 'toggle'] : v.type === 'number' ? ['set', 'add', 'sub'] : ['set'];
-          if (!ok.includes(op)) err(`"${def.label}": operação "${op}" inválida para ${v.type}.`, ref);
-        }
-      }
-      const cameraTarget = node.type === 'camera' && d.mode !== 'point' && d.mode !== 'reset';
-      for (const key of ['characterId', 'speakerId']) {
-        if (node.type === 'camera' && !cameraTarget) continue;
-        const cid = d[key];
-        if (typeof cid === 'string' && cid && !project.characters.some((c) => c.id === cid))
-          err(`"${def.label}": personagem inexistente.`, ref);
-      }
-      if ((cameraTarget || ['showCharacter', 'moveCharacter', 'hideCharacter', 'expression', 'characterAction'].includes(node.type)) && !d.characterId)
-        err(`"${def.label}": escolha um personagem.`, ref);
       // condicoes tipadas
       const conds: unknown[] = [];
       if (node.type === 'condition') conds.push(d.cond);
       if (node.type === 'choice') for (const o of (d.options as Items) ?? []) if (o.cond) conds.push(o.cond);
       for (const c of conds) {
-        const clauses = (c as { all?: unknown[]; any?: unknown[] }).all ?? (c as { any?: unknown[] }).any ?? [];
+        const clauses = (c as { all?: unknown[]; any?: unknown[] })?.all ?? (c as { any?: unknown[] })?.any ?? [];
         for (const cl of clauses as { varId: string; op: string }[]) {
-          const v = variableById(project, cl.varId);
-          if (!v) err(`"${def.label}": condição usa variável inexistente.`, ref);
-          else if (!OPS_BY_TYPE[v.type].includes(cl.op as never)) err(`"${def.label}": operador "${cl.op}" inválido para ${v.type}.`, ref);
+          const v = variables.get(cl?.varId);
+          if (v && !OPS_BY_TYPE[v.type].includes(cl.op as never)) err(`"${def.label}": operador "${cl.op}" inválido para ${v.type}.`, ref);
         }
       }
       if (node.type === 'choice' && ((d.options as Items) ?? []).length === 0) err('Escolha sem opções.', ref);

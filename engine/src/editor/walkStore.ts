@@ -3,20 +3,28 @@
 
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import { walkChapter, type Walk } from '../core/walk';
+import { pickAt, type ChoicePicks } from '../core/trail';
+import { refKey } from '../core/types';
+import { walkChapter, type Shot, type Walk } from '../core/walk';
 import { useEditor } from './store';
 
 interface WalkChoices {
   projectId: string | null;
-  /** refKey da escolha -> opcao seguida */
-  choices: Record<string, string>;
-  choose(key: string, optionId: string): void;
+  /** refKey da escolha -> opcao seguida em cada visita */
+  choices: ChoicePicks;
+  /** segue outra opcao neste cartao; as visitas de antes ficam como estao */
+  choose(walk: Walk, shot: Shot, optionId: string): void;
 }
 
 export const useWalkChoices = create<WalkChoices>((set) => ({
   projectId: null,
   choices: {},
-  choose: (key, optionId) => set((s) => ({ choices: { ...s.choices, [key]: optionId } })),
+  choose: (walk, shot, optionId) => set((s) => {
+    const key = refKey(shot.ref!);
+    const before = walk.shots.filter((x) => x.kind === 'choice' && x.index < shot.index && refKey(x.ref!) === key)
+      .map((x, i) => x.chosen ?? pickAt(s.choices, key, i + 1) ?? '');
+    return { choices: { ...s.choices, [key]: [...before, optionId] } };
+  }),
 }));
 
 /** caminhada memoizada por projeto + versao da edicao + capitulo + escolhas */

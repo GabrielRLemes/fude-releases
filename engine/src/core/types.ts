@@ -434,6 +434,7 @@ export type AdvanceInput =
   | { kind: 'screen'; result: string };
 
 export interface AdvanceResult {
+  trail?: import('./trail').TrailStep[];
   state: RunState;
   events: GameEvent[];
 }

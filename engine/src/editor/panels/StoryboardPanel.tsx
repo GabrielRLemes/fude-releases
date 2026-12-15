@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowBendDownRightIcon, FlagIcon, GitForkIcon, HourglassIcon, MonitorIcon, WarningIcon } from '@phosphor-icons/react';
 import { stripMarkup } from '../../core/text/markup';
-import { refKey } from '../../core/types';
 import type { Shot } from '../../core/walk';
 import { Stage } from '../../preview/Stage';
 import { useThumbUrl } from '../assetDisk';
@@ -182,7 +181,7 @@ export function StoryboardPanel() {
                       aria-checked={o.id === shot.chosen}
                       className={o.id === shot.chosen ? 'on' : ''}
                       title="Seguir esta opção no storyboard (não muda o jogo)"
-                      onClick={() => choose(refKey(shot.ref!), o.id)}
+                      onClick={() => choose(walk, shot, o.id)}
                     >
                       {stripMarkup(o.text) || 'Opção'}
                     </button>

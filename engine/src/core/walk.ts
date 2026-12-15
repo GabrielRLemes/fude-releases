@@ -1,3 +1,4 @@
+import { choicePosition, followOption, type ChoicePicks } from './trail';
 import { findNode, graphById, startOf } from './graph';
 import { advance, DEFAULT_MAX_STEPS, frameOf, newRunState } from './interpreter';
 import { refKey, type AdvanceInput, type Frame, type GameEvent, type GraphRef, type Project } from './types';
@@ -14,6 +15,7 @@ export interface Shot {
   sceneName: string | null;
   events: GameEvent[];
   options?: { id: string; text: string }[];
+  visit?: number;
   chosen?: string;
   seconds?: number;
   jumpTo?: GraphRef;
@@ -22,12 +24,17 @@ export interface Shot {
 export interface Walk { graphId: string; shots: Shot[]; unreached: GraphRef[] }
 
 export function walkChapter(project: Project, graphId: string,
-  opts: { choices?: Record<string, string>; limit?: number; maxSteps?: number } = {}): Walk {
+  opts: { choices?: ChoicePicks; limit?: number; maxSteps?: number } = {}): Walk {
   const graph = graphById(project, graphId);
   const start = graph && startOf(graph);
   const shots: Shot[] = [];
   const reached = new Set<string>();
+  const visits: Record<string, number> = {};
+  let position = choicePosition(opts.choices, visits);
   const visited = new Set<string>();
+  /** opcoes ja seguidas, por escolha; cada uma nova conta como avanco */
+  const taken = new Map<string, Set<string>>();
+  let fresh = 0;
   const limit = Number.isFinite(opts.limit) ? Math.floor(opts.limit!) : 400;
   let remaining = Number.isFinite(opts.maxSteps) ? Math.floor(opts.maxSteps!) : DEFAULT_MAX_STEPS;
   let state = newRunState(project, start ?? null);
@@ -72,7 +79,7 @@ export function walkChapter(project: Project, graphId: string,
       add(stuck ? 'stuck' : 'error', b.ref, events, { message: b.message });
       break;
     }
-    const key = JSON.stringify([refKey(b.ref), b.kind, b.kind === 'wait' && b.resume, card?.page?.index, state.vars]);
+    const key = JSON.stringify([refKey(b.ref), b.kind, b.kind === 'wait' && b.resume, card?.page?.index, state.vars, position, fresh]);
     if (visited.has(key)) {
       add('stuck', b.ref, events, { message: 'O caminho voltou ao mesmo ponto sem alterar as variáveis.' });
       break;
@@ -80,9 +87,15 @@ export function walkChapter(project: Project, graphId: string,
     visited.add(key);
     input = { kind: 'continue' };
     if (b.kind === 'choice') {
-      const preferred = opts.choices?.[refKey(b.ref)];
-      const chosen = (b.options.find(o => o.id === preferred) ?? b.options[0]!).id;
-      add('choice', b.ref, events, { options: b.options, chosen });
+      const id = refKey(b.ref);
+      const visit = visits[id] = (visits[id] ?? 0) + 1;
+      position = choicePosition(opts.choices, visits);
+      const seen = taken.get(id) ?? new Set<string>();
+      taken.set(id, seen);
+      const chosen = followOption(opts.choices, id, visit, b.options.map(o => o.id), seen)!;
+      if (!seen.has(chosen)) fresh++;
+      seen.add(chosen);
+      add('choice', b.ref, events, { options: b.options, chosen, visit });
       input = { kind: 'choose', optionId: chosen };
     } else if (b.kind === 'wait') {
       add('wait', b.ref, events, { seconds: b.seconds, text });

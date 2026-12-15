@@ -9,6 +9,7 @@ import { Inspector } from '../Inspector';
 import { InterfacePanel } from '../InterfacePanel';
 import { Palette } from '../Palette';
 import { ChaptersPanel, ChapterSelect } from '../panels/ChaptersPanel';
+import { PathPanel } from '../panels/PathPanel';
 import { ScriptPanel } from '../panels/ScriptPanel';
 import { StoryboardPanel } from '../panels/StoryboardPanel';
 import { isLabId, labById } from '../../labs/registry';
@@ -88,6 +89,8 @@ export function PanelView({ id }: { id: PanelId }) {
       return <InterfacePanel />;
     case 'problems':
       return <ProblemsPanel issues={issues} />;
+    case 'path':
+      return <PathPanel />;
     case 'script':
       return <ScriptPanel />;
     case 'storyboard':

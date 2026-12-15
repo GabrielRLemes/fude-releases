@@ -5,7 +5,8 @@ import { frameImages, upcomingImages } from '../core/assets';
 import { getDef } from '../core/catalog';
 import { findNode } from '../core/graph';
 import { advance, frameOf } from '../core/interpreter';
-import { stateAtNode } from '../core/replay';
+import { stateAtNode, type ReplayResult } from '../core/replay';
+import { followOption } from '../core/trail';
 import type { AdvanceInput, GameEvent, Graph, GraphRef, Project, RunState, ScreenEffect } from '../core/types';
 import { refKey } from '../core/types';
 import { ArrowCounterClockwiseIcon, GridNineIcon, PlayIcon, SkipBackIcon, SkipForwardIcon } from '@phosphor-icons/react';
@@ -16,7 +17,8 @@ import { settle, Stage } from './Stage';
 import { ImageGate, loadImage, urlsOf, useShownUrl } from './imageGate';
 import { CLICK_GRACE } from './CardLayer';
 import { LoadingNotice } from './LoadingNotice';
-import { usePreviewSession } from './previewSession';
+import { joinTrail, openVisit, reopen, withPick } from './playTrail';
+import { usePreviewSession, type Trail } from './previewSession';
 import { useEditorComfort } from '../editor/comfort';
 import { usePrefs } from '../editor/prefs';
 
@@ -52,6 +54,11 @@ function sceneBefore(graph: Graph, nodeId: string): string | null {
 const screenEffectsOf = (events: GameEvent[]): ScreenEffect[] =>
   events.flatMap((e) => (e.type === 'screenEffect' ? [e.effect] : []));
 
+const trailOf = (project: Project, editVersion: number, res: ReplayResult, target: GraphRef): Trail => ({
+  from: res.mode, steps: res.step ? joinTrail(res.trail, [res.step], { kind: 'continue' }) : res.trail, why: res.why, target,
+  moments: [], projectId: project.meta.projectId, editVersion,
+});
+
 /** fora do componente, como a sessao: destacar a previa no meio de uma carga nao perde o quadro */
 const gate = new ImageGate();
 let gateProject: string | null = null;
@@ -71,7 +78,7 @@ export function PreviewPanel() {
   const setLivePath = useUi((s) => s.setLivePath);
 
   // sessao no store (sobrevive a destacar/devolver a previa); history/snapshots/prefs sao mutaveis como os refs antigos
-  const { run, shown, animKey, effects, effectsKey, message, playing, cps } = usePreviewSession();
+  const { run, shown, animKey, effects, effectsKey, message, playing, cps, redo } = usePreviewSession();
   const S = usePreviewSession.getState;
   const put = S().set;
   const setRun = (r: RunState | null) => put({ run: r, shown: null });
@@ -165,6 +172,7 @@ export function PreviewPanel() {
       if (snap && snap.editVersion === editVersion) {
         present([snap.state], () => {
           show(snap.state, [], true, target);
+          put({ trail: snap.trail });
           setMessage('Mostrando o momento salvo do play atual.');
         });
         return;
@@ -174,6 +182,7 @@ export function PreviewPanel() {
         present([res.after], () => {
           settle(frameOf(res.after));
           show(res.after, [], false, target);
+          put({ trail: trailOf(project, editVersion, res, target) });
         });
         return;
       }
@@ -181,6 +190,7 @@ export function PreviewPanel() {
       present([res.before, res.after], () => {
         setRun(res.before);
         applyNext(() => show(res.after, res.events, true, target));
+        put({ trail: trailOf(project, editVersion, res, target) });
         setMessage(res.message ?? (res.mode === 'replay' ? 'Estado reconstruído desde o Início.' : ''));
       });
     },
@@ -196,24 +206,36 @@ export function PreviewPanel() {
   };
 
   /** momento do node para quando ele for selecionado. Creditos guardam a primeira pagina. */
-  const remember = (state: RunState) => {
+  const remember = (state: RunState, trail: Trail) => {
     const b = state.blocker;
     if (!b || b.kind === 'error' || (b.kind === 'wait' && b.card?.page?.index)) return;
-    S().snapshots.set(refKey(b.ref), { state, editVersion });
+    S().snapshots.set(refKey(b.ref), { state, editVersion, trail });
   };
 
   /** quando o relogio trocou o quadro; um clique colado nisso era para o quadro anterior */
   const timedAt = useRef(-Infinity);
   const tooSoon = () => performance.now() - timedAt.current < CLICK_GRACE;
+  const current = (t: Trail | null) => !!t && t.projectId === projectId && t.editVersion === editVersion;
   const step = useCallback(
-    (input: AdvanceInput, timed = false) => {
+    (input: AdvanceInput, { timed = false, pick = false } = {}) => {
       if (!project || !run || gate.waiting) return;
-      const r = advance(project, run, input);
+      const r = advance(project, run, input, { trace: true });
       if (r.state === run) return;
       present([r.state], () => {
         if (timed) timedAt.current = performance.now();
-        S().history.push({ state: run, editVersion });
-        remember(r.state);
+        const known = S().trail;
+        const here = run.blocker?.ref ?? run.cursor ?? { graphId: '', nodeId: '' };
+        const old: Trail = known && current(known) ? known : { from: 'play', steps: [], target: here, moments: [], projectId: project.meta.projectId, editVersion };
+        const open = input.kind === 'choose' && old.steps.at(-1)?.choice?.chosen === null;
+        const trail: Trail = {
+          ...old, from: 'play', steps: joinTrail(old.steps, r.trail ?? [], input, run.blocker, r.state.blocker),
+          ...(open && { moments: [...old.moments.filter((m) => m.step < old.steps.length - 1), { step: old.steps.length - 1, state: run }] }),
+        };
+        // a preferencia so vale com o quadro: um clique durante a carga nao conta
+        if (pick && input.kind === 'choose') put({ prefs: withPick(S().prefs, old.steps, refKey(here), openVisit(old.steps, here), input.optionId) });
+        S().history.push({ state: run, editVersion, trail: old });
+        remember(r.state, trail);
+        put({ trail });
         show(r.state, r.events, true);
         // o node que estava bloqueando (fala, escolha...) e a origem do primeiro fio percorrido
         const from = run.blocker?.ref;
@@ -242,9 +264,11 @@ export function PreviewPanel() {
       const pending = previewTarget(project, selected);
       put({ seenSel: pending && keyOf(pending, editVersion) });
       const res = stateAtNode(project, sceneRef, { preferredChoices: S().prefs });
-      const r = advance(project, res.before, { kind: 'continue' });
+      const r = advance(project, res.before, { kind: 'continue' }, { trace: true });
+      const trail: Trail = { from: 'play', steps: joinTrail(res.trail, r.trail ?? [], { kind: 'continue' }), why: res.why, target: sceneRef, moments: [], projectId: project.meta.projectId, editVersion };
       present([res.before, r.state], () => {
-        remember(r.state);
+        remember(r.state, trail);
+        put({ trail });
         setRun(res.before);
         applyNext(() => show(r.state, r.events, true));
         setLivePath(r.path);
@@ -272,7 +296,7 @@ export function PreviewPanel() {
     const target = project && previewTarget(project, selected);
     // arraste na previa: o quadro fica ate o novo chegar
     if (target && direct.current === keyOf(target, editVersion)) put({ playing: false });
-    else put({ playing: false, run: null, shown: null });
+    else put({ playing: false, run: null, shown: null }); // a trilha velha fica, apagada, ate a nova chegar
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editVersion]);
 
@@ -321,7 +345,7 @@ export function PreviewPanel() {
   useEffect(() => {
     if (!ticking || run?.blocker?.kind !== 'wait') return;
     const w = win();
-    waitTimer.current = w.setTimeout(() => step({ kind: 'continue' }, true), run.blocker.seconds * 1000);
+    waitTimer.current = w.setTimeout(() => step({ kind: 'continue' }, { timed: true }), run.blocker.seconds * 1000);
     return () => {
       if (waitTimer.current) w.clearTimeout(waitTimer.current);
     };
@@ -345,6 +369,7 @@ export function PreviewPanel() {
       S().history.length = at;
       if (prev.state.blocker?.kind === 'wait') setPlaying(false);
       show(prev.state, [], false);
+      put({ trail: prev.trail });
     });
     setLivePath(null);
   };
@@ -355,14 +380,59 @@ export function PreviewPanel() {
       return;
     }
     if (b.kind === 'choice') {
-      const pref = S().prefs[refKey(b.ref)];
-      const opt = b.options.find((o) => o.id === pref) ?? b.options[0];
-      if (opt) step({ kind: 'choose', optionId: opt.id });
+      const key = refKey(b.ref);
+      const taken = new Set((S().trail?.steps ?? []).flatMap((s) => (s.choice?.chosen && refKey(s.ref) === key ? [s.choice.chosen] : [])));
+      const optionId = followOption(S().prefs, key, openVisit(S().trail?.steps ?? [], b.ref), b.options.map((o) => o.id), taken);
+      if (optionId) step({ kind: 'choose', optionId });
     } else if (b.kind === 'screen') {
       const r = b.results[0];
       if (r) step({ kind: 'screen', result: r.id });
     } else step({ kind: 'continue' });
   };
+
+  // painel Caminho: outra opcao num passo deste caminho
+  useEffect(() => {
+    if (!redo) return;
+    put({ redo: null });
+    const trail = S().trail;
+    const at = redo.trail === trail ? trail.steps[redo.step] : undefined;
+    if (!project || !trail || !at?.choice || !current(trail)) return;
+    const choose: AdvanceInput = { kind: 'choose', optionId: redo.optionId };
+    // a escolha que esta na tela: e o mesmo que clicar nela
+    if (at.choice.chosen === null) {
+      if (run?.blocker?.kind === 'choice' && refKey(run.blocker.ref) === refKey(at.ref)) step(choose, { pick: true });
+      return;
+    }
+    const picks = withPick(S().prefs, trail.steps, refKey(at.ref), at.choice.visit, redo.optionId);
+    const moment = trail.moments.find((m) => m.step === redo.step);
+    if (!moment) { // antes do play: refaz a busca com a opcao nova
+      put({ prefs: picks });
+      S().snapshots.clear();
+      if (trail.from === 'play') playScene(trail.target);
+      else previewNode(trail.target);
+      return;
+    }
+    const r = advance(project, moment.state, choose, { trace: true });
+    if (r.state === moment.state) return;
+    const before = [...trail.steps.slice(0, redo.step), reopen(at)];
+    const next: Trail = {
+      ...trail, from: 'play', moments: trail.moments.filter((m) => m.step <= redo.step),
+      steps: joinTrail(before, r.trail ?? [], choose, moment.state.blocker, r.state.blocker),
+    };
+    present([r.state], () => {
+      const { history } = S();
+      const back = history.findIndex((h) => h.state === moment.state);
+      if (back >= 0) history.length = back + 1;
+      else history.push({ state: moment.state, editVersion, trail: { ...next, moments: next.moments.slice(0, -1), steps: before } });
+      S().snapshots.clear();
+      remember(r.state, next);
+      put({ prefs: picks, trail: next });
+      show(r.state, r.events, true);
+      setLivePath(r.path);
+      setPlaying(true);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [redo]);
 
   const frame = useMemo(() => (run ? frameOf(run) : null), [run]);
   // node Camera de ponto selecionado e parado na previa: arrastar e roda mudam o enquadramento dele
@@ -436,9 +506,7 @@ export function PreviewPanel() {
           onAdvance={() => tooSoon() || step({ kind: 'continue' })}
           onChoose={(optionId) => {
             if (tooSoon()) return;
-            const b = run?.blocker;
-            if (b?.kind === 'choice') S().prefs[refKey(b.ref)] = optionId;
-            step({ kind: 'choose', optionId });
+            step({ kind: 'choose', optionId }, { pick: true });
           }}
           onScreen={(result) => step({ kind: 'screen', result })}
         />

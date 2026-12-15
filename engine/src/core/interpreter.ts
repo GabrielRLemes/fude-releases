@@ -1,6 +1,7 @@
 // Interpretador puro (D7 + R1.4/R1.6/R1.9). Nao toca armazenamento nem DOM.
 // advance() resolve o bloqueante atual com a entrada do host e executa ate o proximo bloqueante.
 
+import type { TrailStep } from './trail';
 import { cardOf, cardSeconds } from './cards';
 import { isPlace, isReveal, MAX_TEXTS, textDuration, textName, textOptions } from './text/stageText';
 import { pullInputs } from './data';
@@ -47,6 +48,9 @@ const SCREEN_FX: ScreenEffect['kind'][] = ['shake', 'flash', 'fade', 'blur', 'fa
 export const DEFAULT_MAX_STEPS = 5000;
 
 export interface AdvanceOptions {
+  trace?: boolean;
+  /** Busca do editor. Retornar false encerra este ramo antes de executar o node. */
+  visitNode?: (ref: GraphRef, vars: RunState['vars'], resumed: boolean) => boolean;
   /** limite de nodes executados neste advance (protecao contra loop sem bloqueante) */
   maxSteps?: number;
   /** para quando ESTE node for executado (usado pelo replay do preview) */
@@ -257,7 +261,28 @@ type Items = { id: string; [k: string]: unknown }[];
 const itemsOf = (node: GNode, key: string): Items =>
   Array.isArray(node.data[key]) ? (node.data[key] as Items).filter((i) => i && typeof i.id === 'string') : [];
 
-function visibleOptions(project: Project, state: RunState, node: GNode): { id: string; text: string }[] {
+function traceCondition(project: Project, vars: RunState['vars'], cond: unknown): NonNullable<TrailStep['cond']> {
+  const c = cond as { all?: Clause[]; any?: Clause[] } | null;
+  const mode = !Array.isArray(c?.all) && Array.isArray(c?.any) ? 'any' : 'all';
+  const list = c?.[mode];
+  const clauses = (Array.isArray(list) ? list : []).map(cl => {
+    const def = variableById(project, cl.varId);
+    return { varId: cl.varId, name: def?.name ?? cl.varId, op: cl.op, want: cl.value,
+      have: vars[cl.varId] ?? def?.default ?? '—', ok: evalClause(project, vars, cl) };
+  });
+  const ok = !clauses.length || (mode === 'all' ? clauses.every(c => c.ok) : clauses.some(c => c.ok));
+  return { mode, clauses, ok };
+}
+
+function visibleOptions(project: Project, state: RunState, node: GNode, step?: TrailStep): { id: string; text: string }[] {
+  if (step) {
+    const options = itemsOf(node, 'options').map(o => {
+      const cond = o.cond ? traceCondition(project, state.vars, o.cond) : undefined;
+      return { id: o.id, text: interpolate(project, state.vars, String(o.text ?? '')), visible: cond?.ok ?? true, cond };
+    });
+    step.choice = { visit: 1, chosen: null, options };
+    return options.filter(o => o.visible).map(({ id, text }) => ({ id, text }));
+  }
   return itemsOf(node, 'options')
     .filter((o) => evalCond(project, state.vars, o.cond))
     .map((o) => ({ id: o.id, text: interpolate(project, state.vars, String(o.text ?? '')) }));
@@ -280,9 +305,13 @@ function errorBlocker(ref: GraphRef | null, message: string): Blocker {
 
 type StepResult = { next: GraphRef | null; block?: undefined } | { block: Blocker; next?: undefined };
 
-function execNode(project: Project, graph: Graph, node: GNode, state: RunState, events: GameEvent[], motion: StageMotion, resumed = false): StepResult {
+function execNode(project: Project, graph: Graph, node: GNode, state: RunState, events: GameEvent[], motion: StageMotion, resumed = false, step?: TrailStep): StepResult {
   const ref: GraphRef = { graphId: graph.id, nodeId: node.id };
-  const out = (handle = 'out') => nextOf(graph, node.id, handle);
+  const out = (handle = 'out') => {
+    const next = nextOf(graph, node.id, handle);
+    if (step && next) step.exit = handle;
+    return next;
+  };
   const d = node.data;
 
   switch (node.type) {
@@ -555,7 +584,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
     }
 
     case 'choice': {
-      const options = visibleOptions(project, state, node);
+      const options = visibleOptions(project, state, node, step);
       if (options.length === 0) {
         const fb = out('fallback');
         if (fb) return { next: fb };
@@ -579,6 +608,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         const v = Number(coerce('number', d.value));
         value = op === 'add' ? Number(cur) + v : op === 'sub' ? Number(cur) - v : v;
       } else value = coerce('string', d.value);
+      if (step && cur !== value) step.changes = [{ varId: def.id, name: def.name, from: cur, to: value }];
       state.vars[def.id] = value;
       events.push({ type: 'variableChanged', varId: def.id, value });
       return { next: out() };
@@ -591,6 +621,8 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         return { next: out() };
       }
       const text = interpolate(project, state.vars, String(d.text ?? ''));
+      if (step && state.vars[def.id] !== true)
+        step.changes = [{ varId: def.id, name: def.name, from: state.vars[def.id] ?? def.default, to: true }];
       state.vars[def.id] = true;
       if (!state.memories.some((m) => m.varId === def.id)) state.memories.push({ varId: def.id, text, ref });
       events.push({ type: 'memoryAdded', varId: def.id, text, ref });
@@ -600,6 +632,8 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
     case 'forget': {
       const def = variableById(project, d.varId);
       if (def) {
+        if (step && state.vars[def.id] !== false)
+          step.changes = [{ varId: def.id, name: def.name, from: state.vars[def.id] ?? def.default, to: false }];
         state.vars[def.id] = false;
         state.memories = state.memories.filter((m) => m.varId !== def.id);
         events.push({ type: 'memoryRemoved', varId: def.id, ref });
@@ -608,13 +642,18 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
     }
 
     case 'condition':
-      return { next: out(evalCond(project, state.vars, d.cond) ? 'true' : 'false') };
+      if (step) step.cond = traceCondition(project, state.vars, d.cond);
+      return { next: out((step?.cond?.ok ?? evalCond(project, state.vars, d.cond)) ? 'true' : 'false') };
 
     case 'switch': {
       const def = variableById(project, d.varId);
-      if (!def) return { next: out('default') };
+      if (!def) {
+        if (step) step.cases = { varId: String(d.varId ?? ''), name: String(d.varId ?? ''), have: '—', hit: null };
+        return { next: out('default') };
+      }
       const cur = state.vars[def.id] ?? def.default;
       const hit = itemsOf(node, 'cases').find((c) => coerce(def.type, c.value) === cur);
+      if (step) step.cases = { varId: def.id, name: def.name, have: cur, hit: hit?.id ?? null };
       return { next: out(hit ? `out:${hit.id}` : 'default') };
     }
 
@@ -657,6 +696,11 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       if (!target || findNode(project, target)?.node.type !== 'start')
         return { block: errorBlocker(ref, 'Novo jogo: história (Início) não definida.') };
       const fresh = newRunState(project, null);
+      if (step) for (const def of project.variables) {
+        const from = state.vars[def.id] ?? def.default;
+        if (from !== def.default)
+          (step.changes ??= []).push({ varId: def.id, name: def.name, from, to: def.default });
+      }
       Object.assign(state, fresh);
       delete state.texts;
       delete state.look;
@@ -751,6 +795,14 @@ const isBlocker = (v: unknown): v is Blocker => !!v && typeof v === 'object' && 
 // ---------------------------------------------------------------- advance
 
 export function advance(project: Project, prev: RunState, input: AdvanceInput, opts: AdvanceOptions = {}): AdvanceOutcome {
+  if (!opts.trace) return execute(project, prev, input, opts);
+  const trail: TrailStep[] = [];
+  const result = execute(project, prev, input, opts, trail);
+  result.trail = trail;
+  return result;
+}
+
+function execute(project: Project, prev: RunState, input: AdvanceInput, opts: AdvanceOptions, trail?: TrailStep[]): AdvanceOutcome {
   const state = clone(prev);
   const motion: StageMotion = { entering: [], exiting: [] };
   motions.set(state, motion);
@@ -776,6 +828,10 @@ export function advance(project: Project, prev: RunState, input: AdvanceInput, o
       state.cursor = cursor;
       return { state, events, path, stopped: false, beforeTarget, steps, leftTo: cursor };
     }
+    if (opts.visitNode && !opts.visitNode(cursor, state.vars, resumeSelf && steps === 0)) {
+      state.cursor = cursor;
+      return { state, events, path, stopped: false, beforeTarget, steps };
+    }
     if (steps >= maxSteps) {
       const msg = `Mais de ${maxSteps} nodes sem pausa: provável loop sem fala/escolha.`;
       events.push({ type: 'error', ref: cursor, message: msg });
@@ -794,7 +850,13 @@ export function advance(project: Project, prev: RunState, input: AdvanceInput, o
 
     path.push(cursor);
     steps += 1;
-    const r = execNode(project, found.graph, found.node, state, events, motion, resumeSelf && steps === 1);
+    const step: TrailStep | undefined = trail && { ref: cursor, type: found.node.type, exit: null };
+    const r = execNode(project, found.graph, found.node, state, events, motion, resumeSelf && steps === 1, step);
+    if (step) {
+      if (isTarget) step.exit = null;
+      else if (r.next && !step.exit) step.jumpTo = r.next;
+      trail!.push(step);
+    }
     const last = events.at(-1);
     if (opts.stopOnError && last?.type === 'error' && !r.block) {
       state.blocker = errorBlocker(last.ref, last.message);

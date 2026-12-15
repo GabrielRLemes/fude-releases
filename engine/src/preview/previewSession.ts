@@ -2,10 +2,28 @@
 // mas o jogo simulado, o historico, as escolhas e a velocidade continuam. Nunca salvo em disco.
 
 import { create } from 'zustand';
-import type { RunState, ScreenEffect } from '../core/types';
+import type { ReplayResult } from '../core/replay';
+import type { ChoicePicks, TrailStep } from '../core/trail';
+import type { GraphRef, RunState, ScreenEffect } from '../core/types';
 
 export interface Snap {
   state: RunState;
+  editVersion: number;
+  trail: Trail;
+}
+
+/** como a previa chegou ao quadro que mostra (etapa 15) */
+export interface Trail {
+  from: 'replay' | 'isolated' | 'play';
+  steps: TrailStep[];
+  /** por que nao ha caminho; no play, o comeco foi isolado */
+  why?: ReplayResult['why'];
+  /** node pedido */
+  target: GraphRef;
+  /** estado parado em cada escolha deste mesmo caminho, para tomar outra opcao dali */
+  moments: { step: number; state: RunState }[];
+  /** de que projeto e versao: o painel Caminho continua aberto sem a previa */
+  projectId: string;
   editVersion: number;
 }
 
@@ -23,8 +41,11 @@ interface PreviewSession {
   history: Snap[];
   /** estado salvo por refKey do bloqueante no play atual (R2.1) */
   snapshots: Map<string, Snap>;
-  /** escolhas preferidas por refKey da escolha */
-  prefs: Record<string, string>;
+  /** escolhas preferidas por refKey da escolha, uma por visita */
+  prefs: ChoicePicks;
+  trail: Trail | null;
+  /** painel Caminho: trocar a opcao tomada neste passo; a previa refaz dali */
+  redo: { trail: Trail; step: number; optionId: string } | null;
   /** o que a sessao ja processou: remontar a vista nao pode refazer selecao/edicao */
   seenEdit: number | null;
   seenSel: string | null;
@@ -44,7 +65,9 @@ const fresh = () => ({
   playing: false,
   history: [] as Snap[],
   snapshots: new Map<string, Snap>(),
-  prefs: {} as Record<string, string>,
+  prefs: {} as ChoicePicks,
+  trail: null,
+  redo: null,
   seenEdit: null,
   seenSel: null,
 });

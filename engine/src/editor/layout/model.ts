@@ -16,6 +16,7 @@ export const PANELS = {
   assets: { label: 'Arquivos' },
   gameUi: { label: 'Interface do jogo' },
   problems: { label: 'Problemas' },
+  path: { label: 'Caminho' },
   script: { label: 'Lista de falas' },
   storyboard: { label: 'Storyboard' },
   generator: { label: 'Gerador' },
@@ -64,7 +65,7 @@ export const WORKSPACES: Record<string, { label: string; hint: string; layout: L
       areas: {
         left: area(['chapters', 'assets', 'characters', 'variables', 'palette', 'gameUi']),
         main: area(['graph']),
-        bottomA: area(['problems']),
+        bottomA: area(['problems', 'path']),
         bottomB: area(['script']),
         rightTop: area(['preview']),
         rightBottom: area(['inspector']),
@@ -81,7 +82,7 @@ export const WORKSPACES: Record<string, { label: string; hint: string; layout: L
       areas: {
         left: area(['assets', 'characters', 'chapters', 'palette', 'variables', 'gameUi']),
         main: area(['graph']),
-        bottomA: area(['problems']),
+        bottomA: area(['problems', 'path']),
         bottomB: area(['script']),
         rightTop: area(['preview']),
         rightBottom: area(['inspector']),
@@ -100,7 +101,7 @@ export const WORKSPACES: Record<string, { label: string; hint: string; layout: L
       areas: {
         left: area(['assets', 'characters', 'chapters', 'palette', 'variables', 'gameUi']),
         main: area(['graph']),
-        bottomA: area(['problems'], 'problems', true),
+        bottomA: area(['problems', 'path'], 'problems', true),
         bottomB: area(['script'], 'script', true),
         rightTop: area(['generator']),
         rightBottom: area(['preview', 'inspector']),
@@ -118,7 +119,7 @@ export const WORKSPACES: Record<string, { label: string; hint: string; layout: L
       areas: {
         left: area(['chapters', 'assets', 'characters', 'variables', 'palette', 'gameUi']),
         main: area(['preview']),
-        bottomA: area(['problems']),
+        bottomA: area(['problems', 'path']),
         bottomB: area(['script', 'storyboard'], 'storyboard'),
         rightTop: area(['graph']),
         rightBottom: area(['inspector']),

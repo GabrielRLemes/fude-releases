@@ -9,6 +9,7 @@ import { areaOf, openPanel } from './layout/model';
 import { focusPopout } from './layout/PopoutHost';
 import { usePrefs } from './prefs';
 import { useEditor } from './store';
+import { confirmRemove, expressionEffect, UsedIn } from './uses';
 
 /** cartao que Problemas pediu para mostrar; o proprio cartao rola ate ele, em qualquer janela */
 const useFound = create<{ id: string | null }>(() => ({ id: null }));
@@ -62,7 +63,7 @@ export function CharactersPanel() {
             <div className="row">
               <input type="color" value={c.color} onChange={(e) => put({ color: e.target.value })} />
               <input type="text" value={c.name} onChange={(e) => put({ name: e.target.value })} />
-              <button className="icon danger" title="Apagar personagem" onClick={() => removeCharacter(c.id)}>
+              <button className="icon danger" title="Apagar personagem" onClick={() => void confirmRemove('character', c.id, c.name).then((ok) => ok && removeCharacter(c.id))}>
                 ✕
               </button>
             </div>
@@ -96,9 +97,12 @@ export function CharactersPanel() {
                 <button
                   className="icon"
                   disabled={c.expressions.length <= 1}
-                  onClick={() => {
-                    const rest = c.expressions.filter((y) => y.id !== x.id);
-                    put({ expressions: rest, defaultExpressionId: c.defaultExpressionId === x.id ? rest[0]?.id ?? null : c.defaultExpressionId });
+                  onClick={async () => {
+                    if (!(await confirmRemove('expression', x.id, x.name, expressionEffect(c.id, x.id)))) return;
+                    const now = useEditor.getState().project?.characters.find((y) => y.id === c.id); // pode ter mudado com a pergunta aberta
+                    if (!now || now.expressions.length <= 1) return;
+                    const rest = now.expressions.filter((y) => y.id !== x.id);
+                    upsertCharacter({ ...now, expressions: rest, defaultExpressionId: now.defaultExpressionId === x.id ? rest[0]?.id ?? null : now.defaultExpressionId });
                   }}
                 >
                   ✕
@@ -108,6 +112,7 @@ export function CharactersPanel() {
             <button onClick={() => put({ expressions: [...c.expressions, { id: newId('expr'), name: `expressão ${c.expressions.length + 1}`, assetId: null }] })}>
               + expressão
             </button>
+            <UsedIn kind="character" id={c.id} />
           </CharacterCard>
         );
       })}
@@ -157,7 +162,7 @@ export function VariablesPanel() {
                 value={v.name}
                 onChange={(e) => put({ name: e.target.value.replace(/\s/g, '_') })}
               />
-              <button className="icon danger" onClick={() => removeVariable(v.id)}>
+              <button className="icon danger" onClick={() => void confirmRemove('variable', v.id, v.name).then((ok) => ok && removeVariable(v.id))}>
                 ✕
               </button>
             </div>
@@ -196,6 +201,7 @@ export function VariablesPanel() {
               </label>
             </div>
             <input type="text" placeholder="descrição" value={v.description ?? ''} onChange={(e) => put({ description: e.target.value })} />
+            <UsedIn kind="variable" id={v.id} />
           </div>
         );
       })}
@@ -290,7 +296,7 @@ function AssetCard({ asset: a }: { asset: Asset }) {
           })
         }
       />
-      <button className="icon danger" title="Remover do projeto (o arquivo fica na pasta)" onClick={() => removeAsset(a.id)}>
+      <button className="icon danger" title="Remover do projeto (o arquivo fica na pasta)" onClick={() => void confirmRemove('asset', a.id, a.name).then((ok) => ok && removeAsset(a.id))}>
         ✕
       </button>
       {bad && (
