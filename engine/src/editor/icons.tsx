@@ -4,6 +4,8 @@
 import type { Icon } from '@phosphor-icons/react';
 import {
   ArrowsOutCardinalIcon,
+  CloudRainIcon,
+  SunHorizonIcon,
   VideoCameraIcon,
   TextTIcon,
   TextTSlashIcon,
@@ -101,6 +103,8 @@ export const NODE_ICON: Record<string, Icon> = {
   moveCharacter: ArrowsOutCardinalIcon,
   hideCharacter: UserMinusIcon,
   camera: VideoCameraIcon,
+  particles: CloudRainIcon,
+  light: SunHorizonIcon,
   characterAction: PersonArmsSpreadIcon,
   expression: SmileyIcon,
   screenEffect: LightningIcon,

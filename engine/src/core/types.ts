@@ -222,6 +222,34 @@ export interface StageBackground {
   transition: Transition;
 }
 
+export type ParticleKind = 'rain' | 'snow' | 'dust' | 'petals' | 'embers';
+
+export interface StageParticles {
+  kind: ParticleKind;
+  density: number;
+  speed: number;
+  wind: number;
+  size: number;
+  color: string;
+  behind: boolean;
+  untilScene: boolean;
+  seed: number;
+  duration: number;
+  source: GraphRef;
+}
+
+export interface StageLight {
+  kind: 'halo' | 'rays';
+  x: number;
+  y: number;
+  size: number;
+  color: string;
+  intensity: number;
+  untilScene: boolean;
+  duration: number;
+  source: GraphRef;
+}
+
 export interface StageCamera {
   x: number;
   y: number;
@@ -323,6 +351,8 @@ export interface RunState {
   background: StageBackground | null;
   texts?: StageText[];
   look?: StageLook;
+  particles?: StageParticles;
+  light?: StageLight;
   camera?: StageCamera;
   characters: StageCharacter[];
   music: MusicState | null;
@@ -340,6 +370,8 @@ export interface Frame {
   background: StageBackground | null;
   texts?: StageText[];
   look?: StageLook;
+  particles?: StageParticles;
+  light?: StageLight;
   camera?: StageCamera;
   characters: StageCharacter[];
   blocker: Blocker | null;

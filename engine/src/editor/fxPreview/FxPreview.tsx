@@ -10,6 +10,7 @@ import { cardOf } from '../../core/cards';
 import { normalizeAct } from '../../core/fx/acts';
 import { clampCamera, frameCharacter } from '../../core/fx/camera';
 import { normalizeLook } from '../../core/fx/look';
+import { stageLight, stageParticles } from '../../core/fx/particles';
 import { normalizeEffect, normalizeQuickEffect } from '../../core/fx/registry';
 import { transitionOf } from '../../core/interpreter';
 import { parseMarkup, typingDuration } from '../../core/text/markup';
@@ -27,7 +28,7 @@ export interface FxPreviewProps {
   reducedMotion?: boolean;
 }
 
-const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'moveCharacter', 'camera', 'characterAction', 'screenEffect', 'colorLook', 'dialogue', 'textStyle', 'showText', 'hideText', 'playAudio', 'titleCard', 'passage', 'credits', 'end'];
+const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'moveCharacter', 'camera', 'particles', 'light', 'characterAction', 'screenEffect', 'colorLook', 'dialogue', 'textStyle', 'showText', 'hideText', 'playAudio', 'titleCard', 'passage', 'credits', 'end'];
 export function hasFxPreview(nodeType: string): boolean {
   const def = getDef(nodeType);
   return supported.includes(nodeType) || (def?.category === 'Efeitos' && def.pure === true);
@@ -105,7 +106,13 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
   // camera e mover alternam entre a partida e o destino no mesmo palco, como o clima
   const camera = type === 'camera';
   const move = type === 'moveCharacter';
-  const toggles = !!look || camera || move;
+  // clima e luz ficam ligados; "parar" e "apagar" mostram a saida de uma chuva ou de um halo
+  const here = { graphId: '', nodeId: 'amostra' };
+  const ambient = type === 'particles' || type === 'light';
+  const stops = ambient && d.kind === 'stop';
+  const fall = type === 'particles' ? stageParticles(stops ? { duration: d.duration } : d, here) ?? stageParticles({ kind: 'rain', duration: d.duration }, here) : undefined;
+  const glow = type === 'light' ? stageLight(stops ? { duration: d.duration } : d, here) ?? stageLight({ kind: 'halo', duration: d.duration }, here) : undefined;
+  const toggles = !!look || camera || move || stops;
   const glide = camera || move ? { duration: Math.max(0, Number(d.duration) || 0), ease: (d.ease ?? 'smooth') as MoveEase } : null;
   const transition = d.transition ? transitionOf(d.transition, !bg) : still;
   const sided = (show || hide) && (transition.kind === 'slide' || transition.kind === 'offscreen') && transition.duration > 0;
@@ -122,14 +129,16 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
   const line = type === 'dialogue' ? String(d.text || phrase) : Number(d.size) > 2 ? 'Luz' : 'A noite chegou.';
   const speed = Number(d.speed ?? 1);
   const duration = text ? typingDuration(parseMarkup(line), 14, speed)
-    : card ? card.fade * 1.35 + 1 : floating ? floating.duration : glide ? glide.duration : look ? look.fade : act ? act.duration * act.times : screen[0]?.duration ?? (transition.kind === 'none' ? 0 : transition.duration);
-  const continuous = effects.length > 0 && !show;
+    : card ? card.fade * 1.35 + 1 : fall || glow ? (fall ?? glow)!.duration : floating ? floating.duration : glide ? glide.duration : look ? look.fade : act ? act.duration * act.times : screen[0]?.duration ?? (transition.kind === 'none' ? 0 : transition.duration);
+  const continuous = (effects.length > 0 && !show) || (ambient && !stops);
   const period = Math.max(2.2, duration + 1, ...effects.map(f => (f.kind === 'flash' ? 2 + .5 / f.speed : (f.kind === 'breathe' ? 3.6 : 2.4) / f.speed)));
   useEffect(() => {
     if (!playing || (continuous && !reduced)) return;
-    const timer = window.setTimeout(() => setCycle(reduced ? 0 : cycle + 1), period * 1000);
+    // reduzido: o clique mostra a partida por um instante (ciclo 1) e depois o movimento (ciclo 2)
+    const starting = reduced && toggles && cycle === 1;
+    const timer = window.setTimeout(() => setCycle(starting || !reduced ? cycle + 1 : 0), (starting ? 0.5 : period) * 1000);
     return () => window.clearTimeout(timer);
-  }, [playing, continuous, reduced, cycle, period]);
+  }, [playing, continuous, reduced, toggles, cycle, period]);
 
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -176,6 +185,8 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
       ...(floating && (type === 'showText' ? !before : before) && { texts: [floating] }),
       // o clima alterna entre ligado e desligado no mesmo palco, para a passagem aparecer
       ...(lens && { camera: lens }),
+      ...(fall && !(stops && there) && { particles: fall }),
+      ...(glow && !(stops && there) && { light: glow }),
       ...(look?.value && there && { look: { [look.target]: look.value } }),
       // parado, entrar ou sair com lado mostra o meio do caminho; assim cada lado tem um quadro proprio
       // sem motion o Stage trata o quadro como restaurado e descarta os efeitos de tela
@@ -183,6 +194,8 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
         background: bg ? old : undefined, entering: show ? ['sample'] : [],
         ...(act && !before && { acting: [{ ...act, characterId: 'sample' }] }),
         ...(glide && playing && (camera ? { camera: glide } : { moving: { sample: glide } })),
+        ...(fall && playing && { particles: stops && there ? { entering: false, out: fall } : { entering: !reduced || !stops } }),
+        ...(glow && playing && { light: stops && there ? { entering: false, out: glow } : { entering: !reduced || !stops } }),
         ...(look && playing && { look: { [look.target]: look.fade } }),
         ...(floating && { texts: type === 'showText' ? { entering: [floating.name], exiting: [] } : { entering: [], exiting: [floating] } }),
         ...(card && { card: { enter: true, same: false } }),
@@ -191,8 +204,8 @@ const Sample = memo(function Sample({ type, d, reduced }: { type: string; d: Rec
     };
     return <div className={before ? 'fxp-before' : 'fxp-after'}>
       {/* reduzido: parado mostra um quadro congelado; o movimento so toca no clique (pedido explicito), flash nunca */}
-      <Stage key={toggles ? 'look' : cycle} project={project} frame={frame} animKey={cycle} effectsKey={cycle}
-        comfort={reduced && playing ? { reduceMotion: false, noFlashes: true } : undefined}
+      <Stage key={toggles ? `look${reduced && playing}` : cycle} project={project} frame={frame} animKey={cycle} effectsKey={cycle}
+        comfort={reduced && playing ? { reduceMotion: false, noFlashes: true } : ambient && !playing ? { reduceMotion: true, noFlashes: true } : undefined}
         cardClock="run" screenEffects={before ? [] : screen} cps={0} assetUrl={id => id === 'mascote' ? corpo : null}
         overlay={text && <div className="fxp-text">
           <TypingText text={line} cps={14} nodeSpeed={speed} style={type === 'textStyle' && !before ? d : null}

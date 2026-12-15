@@ -3,8 +3,9 @@
 import { textName } from './text/stageText';
 import { getDef, socketOf } from './catalog';
 import { wouldCreateDataCycle } from './data';
+import { particleKind } from './fx/particles';
 import { LOOK_PRESETS } from './fx/look';
-import { transitionDef } from './fx/transitions';
+import { isHexColor, transitionDef } from './fx/transitions';
 import { fxDef, normalizeQuickEffect } from './fx/registry';
 import { findNode, variableById } from './graph';
 import type { GraphRef, Project, ValidationIssue } from './types';
@@ -47,6 +48,18 @@ export function validateProject(project: Project): ValidationIssue[] {
         warn('Créditos sem páginas. A história vai passar direto.', ref);
       if (node.type === 'titleCard' && ![d.kicker, d.title ?? graph.name, d.subtitle].some(v => typeof v === 'string' && v.trim()))
         warn('Cartão de título sem texto. Preencha pelo menos uma linha.', ref);
+      if (node.type === 'particles' || node.type === 'light') {
+        const known = node.type === 'particles' ? particleKind(d.kind) : d.kind === 'halo' || d.kind === 'rays';
+        if (!known && d.kind !== 'stop') warn(`"${def.label}": tipo desconhecido, será ignorado.`, ref);
+        if (known && !(node.type === 'particles' && d.color === '') && !isHexColor(d.color))
+          warn(`"${def.label}": cor inválida, será usada a cor padrão.`, ref);
+        for (const field of def.fields) {
+          if (field.type !== 'number' || (!known && field.key !== 'duration')) continue;
+          const v = d[field.key];
+          if (typeof v !== 'number' || !Number.isFinite(v) || v < field.min! || v > field.max!)
+            warn(`"${def.label}": confira o valor de "${field.label}" (${field.min} a ${field.max}).`, ref);
+        }
+      }
       if (node.type === 'colorLook' && !LOOK_PRESETS.some(p => p.id === d.preset))
         warn('Clima de cor desconhecido, será ignorado.', ref);
       if (d.transition != null && def.fields.some(f => f.type === 'transition')

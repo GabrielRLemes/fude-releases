@@ -6,6 +6,7 @@ import { createDemoProject, GraphBuilder } from '../core/demo';
 import { advance, frameOf, newRunState } from '../core/interpreter';
 import { cardMoves, cardOfBlocker, fitSize } from './CardLayer';
 import { Stage } from './Stage';
+import { firstTurn, nextTurn } from './WeatherLayer';
 
 it('still mostra a fala inteira sem digitação, animação, efeitos ou HUD', () => {
   const project = createDemoProject();
@@ -27,7 +28,7 @@ it('still mostra a fala inteira sem digitação, animação, efeitos ou HUD', ()
 
 import { DEFAULT_HUD_CONFIG } from '../core/systems/api';
 import type { Comfort } from '../core/fx/registry';
-import type { Frame, LookValue, StageLook } from '../core/types';
+import type { Frame, LookValue, StageLight, StageLook, StageParticles } from '../core/types';
 
 function scene(opts: { speaker?: 'a' | 'none'; focus?: boolean } = {}) {
   const project = createDemoProject();
@@ -192,6 +193,40 @@ it('câmera move fundo e atores juntos; a vinheta do fundo fica entre eles, pres
   const upTo = html.slice(0, html.indexOf('look-back'));
   expect(upTo.match(/<div/g)!.length - upTo.match(/<\/div>/g)!.length).toBe(6); // so o palco e o .stage-look abertos, mais ela
   expect(html.match(/class="stage-camera" style="transform:translate\(0%, -50%\) scale\(2\)/g)).toHaveLength(2);
+});
+
+const rain: StageParticles = { kind: 'rain', density: 1, speed: 1, wind: 0, size: 1, color: '#ffffff', behind: false, untilScene: true, seed: 7, duration: 2, source: { graphId: 'g', nodeId: 'r' } };
+const halo: StageLight = { kind: 'halo', x: 20, y: 10, size: 60, color: '#ffe2a8', intensity: 0.5, untilScene: true, duration: 2, source: { graphId: 'g', nodeId: 'l' } };
+
+it('clima fica atras ou na frente dos atores; a luz acompanha a câmera em camada própria', () => {
+  const at = (behind: boolean) => {
+    const html = draw({ ...scene().frame, camera: { x: 25, y: 50, zoom: 2 }, particles: { ...rain, behind }, light: halo });
+    const found = [...html.matchAll(/class="(stage-particles|char |stage-lights|stage-camera stage-lights)/g)].map(m => m[1]!.trim());
+    return found.filter((l, i) => l !== found[i - 1]);
+  };
+  expect(at(true)).toEqual(['stage-particles', 'char', 'stage-camera stage-lights']);
+  expect(at(false)).toEqual(['char', 'stage-camera stage-lights', 'stage-particles']);
+  expect(draw(scene().frame)).not.toMatch(/stage-particles|stage-light/);
+});
+
+it('turnos do clima: troca deixa a antiga saindo, restaurar corta, e o mesmo trecho nao repete', () => {
+  const a = {}, b = {}, c = {};
+  const first = nextTurn(firstTurn<StageParticles>(), a, { entering: true }, 5, false);
+  expect(first).toMatchObject({ key: 5, entering: true, outs: [] });
+  const swap = nextTurn(first, b, { entering: true, out: rain }, 6, false);
+  expect(swap).toMatchObject({ key: 6, entering: true, outs: [{ key: 5, since: first.since, value: rain }] });
+  expect(nextTurn(swap, b, { entering: true, out: rain }, 6, false)).toBe(swap);
+  expect(nextTurn(swap, c, undefined, 7, false)).toBe(swap); // fala curta nao interrompe
+  const stop = nextTurn(first, b, { entering: false, out: rain }, 6, false);
+  expect(stop).toMatchObject({ key: 5, entering: false, outs: [{ key: 5 }] });
+  expect(nextTurn(swap, c, undefined, 7, true)).toMatchObject({ key: 6, entering: false, outs: [] });
+  expect(nextTurn(first, b, { entering: false, out: { ...rain, duration: 0 } }, 6, false).outs).toEqual([]);
+  // tirada no meio da entrada: a saida sabe de onde partir; depois da entrada completa, nao precisa
+  const slow = { ...nextTurn(firstTurn<StageParticles>(), a, { entering: true }, 5, false, 10), since: Date.now() - 4000 };
+  const held = nextTurn(slow, b, { entering: false, out: rain }, 6, false).outs[0]!.held!;
+  expect(held.duration).toBe(10);
+  expect(held.at).toBeCloseTo(4, 1);
+  expect(nextTurn({ ...slow, since: Date.now() - 11000 }, b, { entering: false, out: rain }, 6, false).outs[0]!.held).toBeUndefined();
 });
 
 it('cartões: letra encolhe com o texto e o Fim antigo mantém o visual', () => {

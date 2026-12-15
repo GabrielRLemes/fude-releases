@@ -7,6 +7,7 @@ import {
   DEFAULT_REWIND_CONFIG,
   DEFAULT_SAVE_CONFIG,
 } from './systems/api';
+import { PARTICLE_PRESETS } from './fx/particles';
 import { CAMERA_LIMITS } from './fx/camera';
 import { ACT_OPTIONS, normalizeAct } from './fx/acts';
 import { LOOK_LIMITS, LOOK_PRESETS, NEUTRAL_LOOK } from './fx/look';
@@ -99,6 +100,9 @@ const textReveals = { type: 'Letra por letra', fade: 'Letras surgindo', rise: 'L
 function cardSelect(key: string, label: string, choices: Record<string, string>): FieldDef {
   return { key, label, type: 'select', options: Object.entries(choices).map(([value, label]) => ({ value, label })) };
 }
+const emitting = { key: 'kind', in: Object.keys(PARTICLE_PRESETS) };
+const lit = { key: 'kind', in: ['halo', 'rays'] };
+const fadeField: FieldDef = { key: 'duration', label: 'Transição (s)', type: 'number', min: 0, max: 60, step: 0.1 };
 const characterMode = { key: 'mode', in: ['character'] };
 const pointMode = { key: 'mode', in: ['point'] };
 const moveFields: FieldDef[] = [
@@ -307,6 +311,48 @@ const DEFS: NodeDef[] = [
       { key: 'fade', label: 'Transição (s)', type: 'number', min: 0, step: 0.1 },
     ],
     defaults: () => ({ target: 'world', preset: 'night', intensity: 1, fade: 0.5, ...NEUTRAL_LOOK }),
+  },
+  {
+    type: 'particles',
+    label: 'Tempo e partículas',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      { key: 'kind', label: 'Tipo', type: 'select', options: [
+        ...Object.entries(PARTICLE_PRESETS).map(([value, { label }]) => ({ value, label })),
+        { value: 'stop', label: 'Parar' },
+      ] },
+      { key: 'density', label: 'Quantidade', type: 'number', min: 0.05, max: 1, step: 0.05, showIf: emitting },
+      { key: 'speed', label: 'Velocidade', type: 'number', min: 0.25, max: 3, step: 0.05, showIf: emitting },
+      { key: 'wind', label: 'Vento', type: 'number', min: -1, max: 1, step: 0.05, showIf: emitting },
+      { key: 'size', label: 'Tamanho', type: 'number', min: 0.5, max: 2, step: 0.05, showIf: emitting },
+      { key: 'color', label: 'Cor', type: 'color', showIf: emitting },
+      { key: 'behind', label: 'Atrás dos personagens', type: 'bool', showIf: emitting },
+      fadeField,
+      { key: 'untilScene', label: 'Parar na próxima cena', type: 'bool', showIf: emitting },
+    ],
+    defaults: () => ({ kind: 'rain', density: 0.5, speed: 1, wind: 0.15, size: 1, color: '', behind: false, duration: 1, untilScene: true }),
+  },
+  {
+    type: 'light',
+    label: 'Luz',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      cardSelect('kind', 'Tipo', { halo: 'Halo', rays: 'Raios de luz', stop: 'Apagar' }),
+      { key: 'x', label: 'Posição horizontal (%)', type: 'number', min: 0, max: 100, step: 1, showIf: lit },
+      { key: 'y', label: 'Posição vertical (%)', type: 'number', min: 0, max: 100, step: 1, showIf: lit },
+      { key: 'size', label: 'Tamanho (% da largura)', type: 'number', min: 10, max: 150, step: 1, showIf: lit },
+      { key: 'color', label: 'Cor', type: 'color', showIf: lit },
+      { key: 'intensity', label: 'Intensidade', type: 'number', min: 0, max: 1, step: 0.05, showIf: lit },
+      fadeField,
+      { key: 'untilScene', label: 'Apagar na próxima cena', type: 'bool', showIf: lit },
+    ],
+    defaults: () => ({ kind: 'halo', x: 75, y: 20, size: 60, color: '#ffe2a8', intensity: 0.6, duration: 1, untilScene: true }),
   },
   {
     type: 'camera',

@@ -2,6 +2,7 @@
 
 import { isPlace, isReveal, validTexts } from './text/stageText';
 import { CARD_TYPES, validCard } from './cards';
+import { stageLight, stageParticles } from './fx/particles';
 import { clampCamera } from './fx/camera';
 import { validStageLook } from './fx/look';
 import { isHexColor } from './fx/transitions';
@@ -28,6 +29,18 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
   if (save.projectId !== project.meta.projectId) return 'Save de outro projeto.';
   const state = save.state;
   if (!state || state.v !== 1) return 'Estado do save inválido.';
+  for (const key of ['particles', 'light'] as const) {
+    const value = state[key];
+    if (value === undefined) continue;
+    const source = value?.source;
+    const error = key === 'particles' ? 'Partículas do save inválidas.' : 'Luz do save inválida.';
+    if (!source || typeof source.nodeId !== 'string' || typeof source.graphId !== 'string'
+      || findNode(project, source)?.node.type !== key) return error;
+    // Só compare os campos conhecidos. Nenhum deles pode precisar de correção no carregamento.
+    const data: Record<string, unknown> = { ...value };
+    const normalized = key === 'particles' ? stageParticles(data, source) : stageLight(data, source);
+    if (!normalized || Object.entries(normalized).some(([k, v]) => data[k] !== v)) return error;
+  }
   if (state.camera !== undefined) {
     const c = state.camera;
     const target = c && clampCamera(c.x, c.y, c.zoom);

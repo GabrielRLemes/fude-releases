@@ -37,6 +37,23 @@
 .look-vignette { background: radial-gradient(ellipse at center, transparent 42%, #000 115%); }
 @starting-style { .look-tint, .look-vignette { opacity: 0 !important; } }
 
+/* clima e luz (etapa 13). A luz soma com fundo e atores, por isso a camada dela fica fora da dos atores */
+.stage-particles { position: absolute; left: 0; top: 0; width: 1280px; height: 720px; pointer-events: none; }
+.stage-particles canvas { display: block; width: 100%; height: 100%; }
+.stage-held { position: absolute; inset: 0; }
+.stage-particles.in-front { z-index: 3; }
+.stage-lights { z-index: 3; pointer-events: none; mix-blend-mode: screen; }
+.stage-light { position: absolute; inset: 0; overflow: hidden; }
+.light-halo, .light-rays { position: absolute; aspect-ratio: 1; translate: -50% -50%; border-radius: 50%; }
+.light-halo { background: radial-gradient(closest-side, currentColor, color-mix(in srgb, currentColor 42%, transparent) 34%, color-mix(in srgb, currentColor 12%, transparent) 66%, transparent); animation: light-breathe 7s ease-in-out infinite alternate; }
+.light-rays { background: repeating-conic-gradient(from 4deg, transparent 0 5deg, currentColor 11deg 13deg, transparent 20deg 27deg, color-mix(in srgb, currentColor 55%, transparent) 33deg, transparent 40deg 47deg);
+  mask-image: radial-gradient(closest-side, #000, rgba(0,0,0,.5) 45%, transparent); animation: light-sway 16s ease-in-out infinite alternate; }
+@keyframes light-breathe { from { scale: 1; } to { scale: 1.07; } }
+@keyframes light-sway { from { rotate: -4deg; } to { rotate: 5deg; } }
+.stage-calm .light-halo, .stage-calm .light-rays { animation: none; }
+.light-handle { position: absolute; z-index: 31; width: 26px; height: 26px; margin: -15px; border-radius: 50%; background: #ffe066; border: 2px solid #222; box-shadow: 0 0 0 5px rgba(255,224,102,.35); cursor: grab; }
+.light-handle:active { cursor: grabbing; }
+
 /* personagens: ancorados no centro-base */
 .char { position: absolute; transform: translate(-50%, -100%); z-index: 2; }
 .char-editable { cursor: grab; }

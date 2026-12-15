@@ -2,7 +2,7 @@
 // Resolucao virtual 1280x720 escalada para o container.
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Blocker, CardValue, EffectValue, Frame, GraphRef, LookTarget, LookValue, Project, ScreenEffect, StageCamera, StageCharacter, StageText, Transition } from '../core/types';
+import type { Blocker, CardValue, EffectValue, Frame, GraphRef, LookTarget, LookValue, Project, ScreenEffect, StageCamera, StageCharacter, StageLight, StageParticles, StageText, Transition } from '../core/types';
 import type { StageMotion } from '../core/interpreter';
 import { configOf } from '../core/graph';
 import { actKeyframes, type StageAct } from '../core/fx/acts';
@@ -14,6 +14,7 @@ import { stripMarkup } from '../core/text/markup';
 import { CardLayer, cardCovers, cardMoves, cardOfBlocker, type CardClock } from './CardLayer';
 import { StageTextBox, useReadingFit } from './TextLayer';
 import { TypingText } from './TypingText';
+import { firstTurn, LightHandle, LightLayer, nextTurn, ParticleLayer, particlesKey, type LayerPhase, type Turn } from './WeatherLayer';
 import './stage.css';
 
 export const VW = 1280;
@@ -53,6 +54,8 @@ export interface StageProps {
   guides?: boolean;
   onCharacterClick?: (source: GraphRef) => void;
   onTextMove?: (source: GraphRef, x: number, y: number) => void;
+  /** ponto da luz, em % do mundo */
+  onLightMove?: (source: GraphRef, x: number, y: number) => void;
   onTextClick?: (source: GraphRef) => void;
   /** clique para avancar (fala/fim/espera) */
   onAdvance?: () => void;
@@ -210,6 +213,8 @@ export function Stage(props: StageProps) {
     if (!p) textProgress.current.set(name, p = {});
     return p;
   };
+  const [fall, setFall] = useState(firstTurn<StageParticles>);
+  const [glow, setGlow] = useState(firstTurn<StageLight>);
   const [backdrop, setBackdrop] = useState<{ key: number; under: Frame['background']; done?: boolean } | null>(null);
   /** cartao que saiu, desenhado por cima do quadro novo: um cartao opaco cobre a troca de cena */
   const [leaving, setLeaving] = useState<{ key: number; card: CardValue; same: boolean } | null>(null);
@@ -249,18 +254,21 @@ export function Stage(props: StageProps) {
     }
     const out = motion?.card?.out;
     const covered = cardCovers(out);
+    // nova partida: nada do que ainda saia da anterior continua em cena
+    const reset = !!motion?.reset;
     // Uma fala curta nao interrompe a saida. Reaparecer ou restaurar cancela a copia.
-    if (drop || motion.background !== undefined) {
-      setBackdrop(!drop && !covered ? { key: props.animKey, under: motion.background ?? null } : null);
+    if (drop || reset || motion.background !== undefined) {
+      setBackdrop(!drop && !covered && motion.background !== undefined ? { key: props.animKey, under: motion.background } : null);
     }
     if (drop) {
       cardCut.current = motion;
       setLeaving(null);
     }
     else if (out) setLeaving(cardMoves(out) ? { key: props.animKey, card: out, same: !!motion.card?.same } : null);
+    else if (reset) setLeaving(null);
     setEntries(old => {
       if (drop) return new Map();
-      const next = new Map(old);
+      const next = new Map(reset ? [] : old);
       // a chave so muda numa entrada animada: trocar a expressao no meio de um movimento nao pode recriar o ator
       for (const id of motion?.entering ?? []) if (animated(frame.characters.find(c => c.characterId === id)?.enter)) next.set(id, props.animKey);
       for (const e of motion?.exiting ?? []) next.delete(e.character.characterId);
@@ -268,22 +276,26 @@ export function Stage(props: StageProps) {
     });
     // Saida sem animacao (nenhuma transicao ou movimento reduzido) some na hora: nao ha animationend para esperar.
     setExits(old => !drop && !covered ? [
-      ...old.filter(e => !motion.entering.includes(e.character.characterId)
+      ...(reset ? [] : old).filter(e => !motion.entering.includes(e.character.characterId)
         && !motion.exiting.some(n => n.character.characterId === e.character.characterId)),
       ...motion.exiting.filter(e => animated(e.transition)),
     ] : []);
+    const turn = <T extends { duration: number }>(old: Turn<T>, change: { entering: boolean; out?: T } | undefined, now: T | undefined) =>
+      nextTurn(reset && old.from !== motion ? { ...old, entering: false, outs: [] } : old, motion, change, props.animKey, drop || covered, now?.duration);
+    setFall(old => turn(old, motion?.particles, frame.particles));
+    setGlow(old => turn(old, motion?.light, frame.light));
     const texts = motion?.texts;
     const shown = texts?.exiting.map(t => textProgress.current.get(t.name)?.current) ?? [];
     setTextEntries(old => {
       if (drop) return new Map();
-      if (!texts) return old;
-      const next = new Map(old);
+      if (!texts) return reset ? new Map() : old;
+      const next = new Map(reset ? [] : old);
       for (const t of texts.exiting) next.delete(t.name);
       for (const name of texts.entering) next.set(name, props.animKey);
       return next;
     });
-    setTextExits(old => drop || covered ? [] : !texts ? old : [
-      ...old.filter(e => !e.key.startsWith(`${props.animKey}-`) && !texts.entering.includes(e.text.name)),
+    setTextExits(old => drop || covered ? [] : !texts ? (reset ? [] : old) : [
+      ...(reset ? [] : old).filter(e => !e.key.startsWith(`${props.animKey}-`) && !texts.entering.includes(e.text.name)),
       ...texts.exiting.flatMap((text, i) => {
         if (text.duration <= 0) return [];
         // quem vai digitar no mesmo lugar precisa dele livre logo
@@ -318,6 +330,8 @@ export function Stage(props: StageProps) {
     setEntries(new Map());
     setTextExits([]);
     setTextEntries(new Map());
+    setFall(old => nextTurn(old, old.from, undefined, 0, true));
+    setGlow(old => nextTurn(old, old.from, undefined, 0, true));
     setBackdrop(null);
     setLeaving(null);
     cardCut.current = current.current;
@@ -374,6 +388,8 @@ export function Stage(props: StageProps) {
   const camera = pan?.camera ?? frame.camera;
   const lens = camera ?? CENTER;
   const panning = !still && !!props.onCamera;
+  /** luz sendo arrastada; depois de solta, fica ate o quadro novo chegar */
+  const [lamp, setLamp] = useState<{ x: number; y: number } | null>(null);
   /** clique que terminou um arraste do enquadramento nao avanca a fala */
   const panned = useRef(false);
   const toScreen = (p: { x: number; y: number }) => ({ x: 50 + (p.x - lens.x) * lens.zoom, y: 50 + (p.y - lens.y) * lens.zoom });
@@ -407,6 +423,7 @@ export function Stage(props: StageProps) {
   useEffect(() => {
     setPan(null);
     setDrag(null);
+    setLamp(null);
   }, [frame]);
   const onWheel = useRef<(e: WheelEvent) => void>(() => {});
   const wheelTimer = useRef(0);
@@ -549,6 +566,20 @@ export function Stage(props: StageProps) {
       [`--${fx.kind}-d`]: `${fx.duration}s`, [`--${fx.kind}-i`]: fx.intensity, [`--${fx.kind}-c`]: fx.color,
     } as React.CSSProperties} />
   ));
+  // A chuva e a luz que saem vem antes: a nova aparece por cima. A copia que sai tem chave propria, porque
+  // inverter a animacao de entrada no mesmo elemento nao a toca de novo.
+  const turns = <T,>(turn: Turn<T>, now: T | undefined) => [
+    ...(calm ? [] : turn.outs.map(o => ({ ...o, held: o.held, phase: 'out' as LayerPhase }))),
+    ...(now ? [{ key: turn.key, since: turn.since, value: now, held: undefined, phase: (turn.entering && !calm ? 'in' : 'still') as LayerPhase }] : []),
+  ];
+  const particles = turns(fall, frame.particles);
+  const particleLayers = (behind: boolean) => particles.filter(p => p.value.behind === behind).map(p => (
+    <ParticleLayer key={`${p.key}:${p.phase === 'out'}:${particlesKey(p.value)}`} value={p.value} phase={p.phase} held={p.held} since={p.since} scale={scale} fixed={calm}
+      onOut={p.phase === 'out' ? () => setFall(old => ({ ...old, outs: old.outs.filter(o => o.key !== p.key) })) : undefined} />
+  ));
+  const behind = particleLayers(true);
+  const light = frame.light && lamp ? { ...frame.light, ...lamp } : frame.light;
+  const lights = turns(glow, light);
   const bgLayer = (bg: NonNullable<Frame['background']>, under: boolean) => {
     const url = assetUrl(bg.assetId);
     const animation = under ? change?.under : change?.next;
@@ -597,6 +628,7 @@ export function Stage(props: StageProps) {
           </div>
           {lookUsed.current && <div className="look-back"><LookLayers value={backLook} time={lookTime('background')} /></div>}
 
+          {behind.length > 0 && <div className="stage-camera" style={cameraStyle}>{behind}</div>}
           <div className="stage-camera" style={cameraStyle}>
           {(still ? frame.characters : [...frame.characters, ...exits.map(e => e.character)]).map((c) => {
             const ch = project.characters.find((x) => x.id === c.characterId);
@@ -672,6 +704,15 @@ export function Stage(props: StageProps) {
             );
           })}
           </div>
+          {lights.length > 0 && (
+            <div className="stage-camera stage-lights" style={cameraStyle}>
+              {lights.map(l => (
+                <LightLayer key={`${l.key}:${l.phase === 'out'}`} value={l.value} phase={l.phase} held={l.held}
+                  onOut={l.phase === 'out' ? () => setGlow(old => ({ ...old, outs: old.outs.filter(o => o.key !== l.key) })) : undefined} />
+              ))}
+            </div>
+          )}
+          {particleLayers(false)}
           </div>
           {lookUsed.current && <div className="look-world"><LookLayers value={worldLook} time={lookTime('world')} /></div>}
           </div>
@@ -798,6 +839,20 @@ export function Stage(props: StageProps) {
             {drag?.snap.x !== undefined && <i className="on" style={{ left: `${drag.snap.x}%` }} />}
             {drag?.snap.y !== undefined && <b className="on" style={{ top: `min(${drag.snap.y}%, 100% - 2px)` }} />}
           </div>
+        )}
+        {editable && light && sameRef(props.highlight, light.source) && (
+          <LightHandle
+            at={toScreen(light)}
+            onDrag={(clientX, clientY) => {
+              const p = toWorld(toPct(clientX, clientY));
+              const onStage = (v: number) => round1(Math.min(100, Math.max(0, v)));
+              setLamp({ x: onStage(p.x), y: onStage(p.y) });
+            }}
+            onDrop={(moved) => {
+              if (moved && lamp) props.onLightMove?.(light.source, lamp.x, lamp.y);
+              else setLamp(null);
+            }}
+          />
         )}
         {panning && pan && <div className="stage-lens">zoom {lens.zoom.toFixed(2)}× · centro {Math.round(lens.x)}, {Math.round(lens.y)}</div>}
         {!still && props.overlay && (

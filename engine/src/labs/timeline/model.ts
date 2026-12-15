@@ -1,5 +1,7 @@
 // Linha do tempo (lab): transforma a caminhada do capitulo em faixas no tempo estimado. Puro (testavel).
 
+import { PARTICLE_PRESETS } from '../../core/fx/particles';
+import { refKey } from '../../core/types';
 import { parseMarkup, stripMarkup, typingDuration } from '../../core/text/markup';
 import type { GraphRef, Project } from '../../core/types';
 import type { Shot, Walk } from '../../core/walk';
@@ -50,6 +52,8 @@ export function buildTimeline(walk: Walk, project: Project): Timeline {
   const charName = (id: string) => project.characters.find((c) => c.id === id)?.name ?? 'Personagem';
   const charColor = (id: string) => project.characters.find((c) => c.id === id)?.color;
 
+  const particles: Clip[] = [];
+  const light: Clip[] = [];
   const scene: Clip[] = [];
   const bg: Clip[] = [];
   const lines: Clip[] = [];
@@ -89,6 +93,10 @@ export function buildTimeline(walk: Walk, project: Project): Timeline {
     span('scene', scene, shot.sceneName, t, shot, shot.sceneName ?? '', 'scene');
     const b = shot.frame.background;
     span('bg', bg, b ? (b.assetId ?? b.name) : null, t, shot, b ? b.name || assetName(b.assetId) : '', 'bg');
+    const p = shot.frame.particles;
+    span('particles', particles, p ? refKey(p.source) : null, t, shot, p ? PARTICLE_PRESETS[p.kind].label : '', 'particles');
+    const l = shot.frame.light;
+    span('light', light, l ? refKey(l.source) : null, t, shot, l?.kind === 'rays' ? 'Raios de luz' : 'Halo', 'light');
     const m = shot.frame.music;
     span('music', music, m ? m.assetId : null, t, shot, m ? assetName(m.assetId) : '', 'music');
     const present = new Set(shot.frame.characters.map((c) => c.characterId));
@@ -115,6 +123,8 @@ export function buildTimeline(walk: Walk, project: Project): Timeline {
     { id: 'scene', label: 'Cena', clips: scene },
     { id: 'bg', label: 'Fundo', clips: bg },
     ...[...chars.entries()].filter(([, c]) => c.length).map(([id, clips]) => ({ id: `ch:${id}`, label: charName(id), clips })),
+    { id: 'particles', label: 'Partículas', clips: particles },
+    { id: 'light', label: 'Luz', clips: light },
     { id: 'lines', label: 'Falas', clips: lines },
     { id: 'music', label: 'Música', clips: music },
     { id: 'sounds', label: 'Sons', clips: sounds, markers: true },

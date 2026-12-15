@@ -5,6 +5,7 @@ import { cardOf, cardSeconds } from './cards';
 import { isPlace, isReveal, MAX_TEXTS, textDuration, textName, textOptions } from './text/stageText';
 import { pullInputs } from './data';
 import { normalizeAct, type StageAct } from './fx/acts';
+import { fadeDuration, stageLight, stageParticles } from './fx/particles';
 import { CAMERA_LIMITS, clampCamera, frameCharacter } from './fx/camera';
 import { LOOK_PRESETS, normalizeLook } from './fx/look';
 import { isHexColor, transitionDef } from './fx/transitions';
@@ -29,6 +30,8 @@ import type {
   Project,
   RunState,
   ScreenEffect,
+  StageParticles,
+  StageLight,
   StageCharacter,
   StageText,
   TextStyleValue,
@@ -92,6 +95,10 @@ export function newRunState(project: Project, cursor: GraphRef | null = bootRef(
 
 // Eventos visuais de um unico advance. A associacao nao passa para clones nem saves.
 export interface StageMotion {
+  /** nova partida: o que ainda saia da partida anterior some na hora */
+  reset?: true;
+  particles?: { entering: boolean; out?: StageParticles };
+  light?: { entering: boolean; out?: StageLight };
   camera?: { duration: number; ease: MoveEase };
   moving?: Record<string, { duration: number; ease: MoveEase }>;
   card?: { enter: boolean; out?: CardValue; same: boolean };
@@ -109,6 +116,8 @@ export function frameOf(state: RunState): Frame & { motion?: StageMotion } {
   const frame: Frame = {
     background: state.background,
     ...(state.texts && { texts: state.texts }),
+    ...(state.particles && { particles: state.particles }),
+    ...(state.light && { light: state.light }),
     ...(state.camera && { camera: state.camera }),
     ...(state.look && { look: state.look }),
     characters: state.characters,
@@ -186,6 +195,19 @@ export function transitionOf(v: unknown, actor = false): Transition {
   return transition;
 }
 
+// Só o efeito visível antes deste avanço pode sair. Não anime os intermediários.
+function changeEffect<K extends 'particles' | 'light'>(
+  state: RunState, motion: StageMotion, key: K, next: RunState[K], duration: number,
+) {
+  const previous = state[key];
+  if (!previous && !next) return;
+  const out = motion[key]?.out ?? (!motion[key]?.entering && previous ? { ...previous, duration } : undefined);
+  if (next) state[key] = next;
+  else delete state[key];
+  if (out || next) motion[key] = { entering: !!next, ...(out && { out }) } as StageMotion[K];
+  else delete motion[key];
+}
+
 function removeTexts(state: RunState, motion: StageMotion, matches: (t: StageText) => boolean, duration?: number) {
   if (!state.texts) return;
   state.texts = state.texts.filter(t => {
@@ -258,6 +280,8 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       return { next: out() };
 
     case 'scene': {
+      if (state.particles?.untilScene) changeEffect(state, motion, 'particles', undefined, state.particles.duration);
+      if (state.light?.untilScene) changeEffect(state, motion, 'light', undefined, state.light.duration);
       removeTexts(state, motion, t => t.untilScene);
       const name = String(d.name ?? '');
       state.sceneName = name;
@@ -331,6 +355,18 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         if (!state.look.world && !state.look.background) delete state.look;
       }
       (motion.look ??= {})[target] = fade;
+      return { next: out() };
+    }
+
+    case 'particles': {
+      const next = stageParticles(d, ref);
+      if (next || d.kind === 'stop') changeEffect(state, motion, 'particles', next, fadeDuration(d.duration));
+      return { next: out() };
+    }
+
+    case 'light': {
+      const next = stageLight(d, ref);
+      if (next || d.kind === 'stop') changeEffect(state, motion, 'light', next, fadeDuration(d.duration));
       return { next: out() };
     }
 
@@ -606,12 +642,13 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       const fresh = newRunState(project, null);
       Object.assign(state, fresh);
       delete state.texts;
-      delete motion.texts;
       delete state.look;
-      delete motion.look;
+      delete state.particles;
+      delete state.light;
       delete state.camera;
-      delete motion.camera;
-      delete motion.moving;
+      // nada do que este avanco ja tinha feito na partida anterior entra nem sai na nova
+      for (const key of Object.keys(motion)) delete motion[key as keyof StageMotion];
+      Object.assign(motion, { entering: [], exiting: [], reset: true } satisfies StageMotion);
       events.push({ type: 'newGame', ref: target });
       return { next: target };
     }
