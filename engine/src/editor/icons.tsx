@@ -28,6 +28,9 @@ import {
   ImageIcon,
   LightningIcon,
   PaintBucketIcon,
+  PaletteIcon,
+  CircleHalfIcon,
+  HourglassMediumIcon,
   PersonArmsSpreadIcon,
   PlayIcon,
   PowerIcon,
@@ -77,7 +80,7 @@ export const PANEL_ICON: Record<CorePanelId, Icon> = {
   generator: SparkleIcon,
 };
 
-/** um icone por tipo de node (39); tipo desconhecido cai em CircleIcon */
+/** um icone por tipo de node; tipo desconhecido cai em CircleIcon */
 export const NODE_ICON: Record<string, Icon> = {
   start: FlagBannerIcon,
   scene: FilmSlateIcon,
@@ -89,6 +92,7 @@ export const NODE_ICON: Record<string, Icon> = {
   characterAction: PersonArmsSpreadIcon,
   expression: SmileyIcon,
   screenEffect: LightningIcon,
+  colorLook: PaletteIcon,
   dialogue: ChatCircleTextIcon,
   choice: SignpostIcon,
   textStyle: TextAaIcon,
@@ -109,6 +113,8 @@ export const NODE_ICON: Record<string, Icon> = {
   fxFlash: SparkleIcon,
   fxBreathe: WindIcon,
   fxSilhouette: DetectiveIcon,
+  fxMono: CircleHalfIcon,
+  fxSepia: HourglassMediumIcon,
   gameBoot: PowerIcon,
   mainMenu: HouseIcon,
   newGame: PlayIcon,

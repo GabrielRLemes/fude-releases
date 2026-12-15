@@ -101,7 +101,8 @@ function validFields(fields: FieldDef[], data: GNode['data']): boolean {
       return Array.isArray(clauses) && clauses.every(record);
     }
     if (field.type === 'graphRef') return record(v) && id(v.graphId) && id(v.nodeId);
-    if (field.type === 'transition') return record(v) && id(v.kind) && Number.isFinite(v.duration);
+    if (field.type === 'transition') return record(v) && id(v.kind) && Number.isFinite(v.duration)
+      && (v.side == null || typeof v.side === 'string') && (v.color == null || typeof v.color === 'string');
     return typeof v !== 'object';
   });
 }

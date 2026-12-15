@@ -45,6 +45,8 @@ const colored = [intensityParam, speedParam, colorParam];
 export const FX_DEFS: Record<EffectKind, FxDef> = {
   shake: define('shake', 'Efeito: tremer', { moving: true }),
   pulse: define('pulse', 'Efeito: pulsar', { moving: true }),
+  mono: define('mono', 'Efeito: preto e branco', { params: [intensityParam] }),
+  sepia: define('sepia', 'Efeito: sépia', { params: [intensityParam] }),
   blur: define('blur', 'Efeito: desfocar'),
   float: define('float', 'Efeito: flutuar', { moving: true }),
   glow: define('glow', 'Efeito: brilho', { params: colored }),
@@ -73,6 +75,8 @@ export function normalizeEffect(raw: unknown): EffectValue | null {
     const color = typeof data.color === 'string' && data.color ? data.color : '#000000';
     return { kind: def.kind, intensity: 1, speed: 1, color };
   }
+  if (def.kind === 'mono' || def.kind === 'sepia')
+    return { kind: def.kind, intensity: clamp(data.intensity, intensityParam), speed: 1 };
   const effect: EffectValue = {
     kind: def.kind, intensity: clamp(data.intensity, intensityParam), speed: clamp(data.speed, speedParam),
   };
@@ -89,6 +93,8 @@ export const QUICK_FX_OPTIONS = [
   { value: 'blur', label: 'Desfocar' },
   { value: 'breathe', label: 'Respirar' },
   { value: 'silhouette', label: 'Silhueta' },
+  { value: 'mono', label: 'Preto e branco' },
+  { value: 'sepia', label: 'Sépia' },
 ] satisfies { value: EffectKind; label: string }[];
 
 export function normalizeQuickEffect(data: Record<string, unknown>): EffectValue | null {

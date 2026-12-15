@@ -147,7 +147,7 @@ export const OPS_BY_TYPE: Record<VarType, CondOp[]> = {
 
 // ---------------------------------------------------------------- valores de dados
 
-export type EffectKind = 'shake' | 'pulse' | 'blur' | 'float' | 'glow' | 'tint' | 'flash' | 'breathe' | 'silhouette';
+export type EffectKind = 'shake' | 'pulse' | 'blur' | 'float' | 'glow' | 'tint' | 'flash' | 'breathe' | 'silhouette' | 'mono' | 'sepia';
 
 export interface EffectValue {
   kind: EffectKind;
@@ -170,11 +170,27 @@ export type DataType = 'effect' | 'textStyle' | 'number' | 'bool' | 'string';
 
 // ---------------------------------------------------------------- runtime
 
+export type LookTarget = 'world' | 'background';
+
+export interface LookValue {
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  sepia: number;
+  tint: string;
+  tintAmount: number;
+  vignette: number;
+  blur: number;
+}
+
+export type StageLook = Partial<Record<LookTarget, LookValue>>;
+
 export type TransitionSide = 'left' | 'right' | 'top' | 'bottom';
 
 export interface Transition {
-  kind: 'none' | 'fade' | 'dissolve' | 'slide' | 'offscreen';
+  kind: 'none' | 'fade' | 'dissolve' | 'slide' | 'offscreen' | 'wipe' | 'push' | 'iris' | 'zoom' | 'blur' | 'color';
   side?: TransitionSide;
+  color?: string;
   /** segundos */
   duration: number;
 }
@@ -258,6 +274,7 @@ export interface RunState {
   blocker: Blocker | null;
   vars: Record<ID, VarValue>;
   background: StageBackground | null;
+  look?: StageLook;
   characters: StageCharacter[];
   music: MusicState | null;
   log: LogEntry[];
@@ -272,6 +289,7 @@ export interface RunState {
 /** O que o Stage desenha. Derivado de RunState (sem efeitos transitorios). */
 export interface Frame {
   background: StageBackground | null;
+  look?: StageLook;
   characters: StageCharacter[];
   blocker: Blocker | null;
   music: MusicState | null;

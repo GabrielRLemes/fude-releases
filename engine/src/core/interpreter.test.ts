@@ -84,7 +84,7 @@ describe('transições do palco', () => {
     const expected = !side || side === 'inválido' || kind === 'fade' ? { kind, duration: 1 } : transition;
     expect(exit?.character.enter).toStrictEqual(expected);
     expect(exit?.transition).toStrictEqual(expected);
-    expect(frame.background?.transition).toStrictEqual({ kind: kind === 'offscreen' ? 'none' : kind, duration: 1 });
+    expect(frame.background?.transition).toStrictEqual(kind === 'offscreen' ? { kind: 'none', duration: 1 } : expected);
   });
 
   it('emite alcance apenas para o efeito de tela limitado ao cenário', () => {

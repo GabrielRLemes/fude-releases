@@ -1,5 +1,7 @@
 // R2.2: um save so e carregavel se tudo o que a retomada precisa ainda existir no projeto.
 
+import { validStageLook } from './fx/look';
+import { isHexColor } from './fx/transitions';
 import { getDef } from './catalog';
 import { findNode } from './graph';
 import { SAVE_VERSION, type SaveRecord } from './systems/api';
@@ -13,7 +15,7 @@ const SCREEN_NODE_TYPES: Record<ScreenName, string> = {
 const BLOCKER_NODE_TYPES: Record<string, string[]> = {
   dialogue: ['dialogue'],
   choice: ['choice'],
-  wait: ['wait', 'scene', 'dialogue'], // scene: espera de inicio; dialogue: atraso antes da fala
+  wait: ['wait', 'scene', 'dialogue', 'background'], // scene: espera de inicio; dialogue: atraso antes da fala
   end: ['end'],
   error: [],
 };
@@ -23,6 +25,9 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
   if (save.projectId !== project.meta.projectId) return 'Save de outro projeto.';
   const state = save.state;
   if (!state || state.v !== 1) return 'Estado do save inválido.';
+  if (state.look !== undefined && !validStageLook(state.look)) return 'Clima de cor do save inválido.';
+  const transition = state.background?.transition;
+  if (transition?.kind === 'color' && !isHexColor(transition.color)) return 'Cor de transição do save inválida.';
   if (save.revision === project.meta.revision) return null;
 
   const exists = (ref: GraphRef | null | undefined) => !ref || !!findNode(project, ref);

@@ -2,7 +2,7 @@
 // Resolucao virtual 1280x720 escalada para o container.
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Blocker, EffectValue, Frame, GraphRef, Project, ScreenEffect, StageCharacter, Transition } from '../core/types';
+import type { Blocker, EffectValue, Frame, GraphRef, LookTarget, LookValue, Project, ScreenEffect, StageCharacter, Transition } from '../core/types';
 import type { StageMotion } from '../core/interpreter';
 import { configOf } from '../core/graph';
 import { actKeyframes, type StageAct } from '../core/fx/acts';
@@ -90,6 +90,37 @@ function sideVars(t: Transition, { x, y, scale, effects }: StageCharacter): Reac
   return { '--from-x': dx, '--from-y': dy } as React.CSSProperties;
 }
 
+/** Transicao entre dois fundos: o que o novo, o antigo e a cor do meio fazem (chaves em stage.css). */
+function backdropAnimation(t: Transition) {
+  const side = t.side ?? 'right';
+  const [x, y] = ({ left: [-100, 0], right: [100, 0], top: [0, -100], bottom: [0, 100] } as const)[side];
+  const time = `${t.duration}s ease both`;
+  const legacy = t.kind === 'fade' || t.kind === 'dissolve' || t.kind === 'slide';
+  return {
+    vars: {
+      '--from-x': `${x}%`, '--from-y': `${y}%`, '--to-x': `${-x}%`, '--to-y': `${-y}%`,
+      // o lado de onde a cortina vem e o primeiro a aparecer
+      '--clip': { left: 'inset(0 100% 0 0)', right: 'inset(0 0 0 100%)', top: 'inset(0 0 100% 0)', bottom: 'inset(100% 0 0 0)' }[side],
+    } as React.CSSProperties,
+    next: legacy ? `stage-${t.kind} ${time}` : `bg-${t.kind} ${time}`,
+    under: t.kind === 'push' || t.kind === 'zoom' || t.kind === 'blur' ? `bg-${t.kind}-out ${time}` : undefined,
+    color: t.kind === 'color' ? `bg-color-mid ${t.duration}s linear both` : undefined,
+  };
+}
+
+/** Clima de cor: filtro da camada. Lista sempre na mesma ordem, para o navegador interpolar de uma para outra. */
+const lookFilter = (v: LookValue | undefined) =>
+  v && `brightness(${v.brightness}) contrast(${v.contrast}) saturate(${v.saturation}) sepia(${v.sepia})`;
+
+/** Tinta e vinheta do clima, por cima da camada filtrada. Continuam montadas depois do primeiro uso, para poder sumir aos poucos. */
+function LookLayers({ value, time }: { value: LookValue | undefined; time: number }) {
+  const transition = `opacity ${time}s ease, background-color ${time}s ease`;
+  return <>
+    <div className="look-tint" style={{ opacity: value?.tintAmount ?? 0, backgroundColor: value?.tint, transition }} />
+    <div className="look-vignette" style={{ opacity: value?.vignette ?? 0, transition }} />
+  </>;
+}
+
 /**
  * Empilha um wrapper por efeito para as transformacoes se somarem (R1.3: ordem importa).
  * `still` (storyboard, movimento reduzido): estado estatico do efeito; o que so move fica em repouso.
@@ -138,7 +169,7 @@ export function Stage(props: StageProps) {
   const [screen, setScreen] = useState({ effects: props.screenEffects, key: props.effectsKey });
   const [exits, setExits] = useState<StageMotion['exiting']>([]);
   const [entries, setEntries] = useState(new Map<string, number>());
-  const [backdrop, setBackdrop] = useState<{ key: number; under: Frame['background'] } | null>(null);
+  const [backdrop, setBackdrop] = useState<{ key: number; under: Frame['background']; done?: boolean } | null>(null);
   const content = useRef<HTMLDivElement>(null);
   /** fundo e atores; a caixa de fala, as escolhas e as telas ficam fora */
   const world = useRef<HTMLDivElement>(null);
@@ -285,7 +316,23 @@ export function Stage(props: StageProps) {
   };
 
   const background = frame.background;
-  const change = !calm && backdrop && background && animated(background.transition);
+  // sem clarões, passar por uma cor vira uma fusão simples
+  const bgTransition: Transition | undefined = noFlash && background?.transition.kind === 'color'
+    ? { kind: 'fade', duration: background.transition.duration } : background?.transition;
+  const change = !calm && backdrop && bgTransition && animated(bgTransition) ? backdropAnimation(bgTransition) : null;
+
+  // Clima de cor: a troca so e gradual no trecho que a fez. Voltar, carregar ou remontar cai direto no destino.
+  const lookUsed = useRef(false);
+  if (frame.look) lookUsed.current = true;
+  const fresh = !!motion && (current.current === motion || !seen.has(motion));
+  const lookTime = (target: LookTarget) => calm || !fresh ? 0 : motion?.look?.[target] ?? 0;
+  const { world: worldLook, background: backLook } = frame.look ?? {};
+  // O desfoque e sempre so do fundo. Cada vaga tem a sua camada e o seu tempo: trocar uma nao arrasta a outra.
+  const backStyle = (target: LookTarget, filter: string | undefined, blur = 0): React.CSSProperties => ({
+    filter: filter || blur ? `${filter ?? ''} blur(${blur}px)`.trim() : undefined,
+    transform: blur ? `scale(${1 + blur / 180})` : undefined, // esconde a borda que o desfoque deixaria transparente
+    transition: `filter ${lookTime(target)}s ease, transform ${lookTime(target)}s ease`,
+  });
   // tinta e piscar usam mascara; parados viram a tinta fixa (o piscar, fraca)
   // silhueta: cor opaca na mesma camada, sempre parada
   const tintLayers = (effects: EffectValue[]) => effects.map((fx, index) => {
@@ -309,9 +356,16 @@ export function Stage(props: StageProps) {
   ));
   const bgLayer = (bg: NonNullable<Frame['background']>, under: boolean) => {
     const url = assetUrl(bg.assetId);
-    const anim = !under && change ? { animation: `stage-${bg.transition.kind} ${bg.transition.duration}s ease both` } : undefined;
+    const animation = under ? change?.under : change?.next;
     return (
-      <div className={`bg ${under ? 'bg-under' : ''}`} style={anim}>
+      <div
+        className={`bg ${under ? 'bg-under' : ''}`}
+        style={animation ? { ...change!.vars, animation } : undefined}
+        onAnimationEnd={under || !change ? undefined : e => {
+          // terminou: o fundo antigo sai da arvore (nao aparece por tras de imagem com transparencia)
+          if (e.target === e.currentTarget) setBackdrop(old => old && { ...old, under: null, done: true });
+        }}
+      >
         {url ? <img src={url} alt="" draggable={false} decoding="sync" /> : <div className="bg-placeholder">{under ? '' : bg.name || 'Fundo'}</div>}
       </div>
     );
@@ -329,8 +383,18 @@ export function Stage(props: StageProps) {
           {screenLayers(undefined)}
           <div ref={world} className="stage-world">
           {screenLayers('world')}
-          {change && backdrop?.under && bgLayer(backdrop.under, true)}
-          {background && <div key={`bg${backdrop?.key}`}>{bgLayer(background, false)}</div>}
+          <div className="stage-look" style={{ filter: lookFilter(worldLook), transition: `filter ${lookTime('world')}s ease` }}>
+          <div className="stage-back" style={backStyle('background', lookFilter(backLook), backLook?.blur)}>
+          <div className="stage-back-blur" style={backStyle('world', undefined, worldLook?.blur)}>
+            {/* chave por troca: reaproveitar o elemento manteria a saida anterior pela metade */}
+            {change && backdrop?.under && <div key={`under${backdrop.key}`}>{bgLayer(backdrop.under, true)}</div>}
+            {background && <div key={`bg${backdrop?.key}`}>{bgLayer(background, false)}</div>}
+            {change?.color && !backdrop?.done && (
+              <div key={`mid${backdrop?.key}`} className="bg" style={{ background: bgTransition!.color ?? '#000000', animation: change.color }} />
+            )}
+          </div>
+          </div>
+          {lookUsed.current && <div className="look-back"><LookLayers value={backLook} time={lookTime('background')} /></div>}
 
           {(still ? frame.characters : [...frame.characters, ...exits.map(e => e.character)]).map((c) => {
             const ch = project.characters.find((x) => x.id === c.characterId);
@@ -390,6 +454,8 @@ export function Stage(props: StageProps) {
               </div>
             );
           })}
+          </div>
+          {lookUsed.current && <div className="look-world"><LookLayers value={worldLook} time={lookTime('world')} /></div>}
           </div>
 
           {b?.kind === 'dialogue' && (

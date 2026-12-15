@@ -25,6 +25,7 @@ it('still mostra a fala inteira sem digitação, animação, efeitos ou HUD', ()
 
 import { DEFAULT_HUD_CONFIG } from '../core/systems/api';
 import type { Comfort } from '../core/fx/registry';
+import type { Frame, LookValue, StageLook } from '../core/types';
 
 function scene(opts: { speaker?: 'a' | 'none'; focus?: boolean } = {}) {
   const project = createDemoProject();
@@ -141,4 +142,43 @@ it('efeito de tela so no cenario fica dentro do mundo; o padrao continua sobre t
   }));
   expect(html('world')).toMatch(/class="stage-world"><div class="scr-fade"/);
   expect(html()).toMatch(/class="stage-content"><div class="scr-fade"/);
+});
+
+const night: LookValue = { brightness: 0.7, contrast: 1, saturation: 0.8, sepia: 0, tint: '#4466aa', tintAmount: 0.5, vignette: 0.2, blur: 0 };
+const bareFrame = (look?: StageLook): Frame => ({
+  background: { assetId: null, name: 'Praça', transition: { kind: 'none', duration: 0 } }, characters: [], music: null,
+  blocker: { kind: 'dialogue', ref: { graphId: 'g', nodeId: 'n' }, speakerId: null, speakerName: null, text: 'Oi', style: null, speed: 1 },
+  ...(look && { look }),
+});
+const draw = (frame: Frame, still = false) => renderToStaticMarkup(createElement(Stage, {
+  project: createDemoProject(), frame, still, screenEffects: [], effectsKey: 1, animKey: 1, cps: 20, assetUrl: () => null,
+}));
+
+it('sem clima de cor o palco nao ganha filtro nem camada de tinta', () => {
+  expect(draw(bareFrame())).not.toMatch(/brightness\(|blur\(|scale\(1\.|look-/);
+});
+
+it.each([false, true])('clima de cor envolve o cenario e deixa a fala de fora (still: %s)', (still) => {
+  const html = draw(bareFrame({ world: night }), still);
+  expect(html).toContain('filter:brightness(0.7) contrast(1) saturate(0.8) sepia(0)');
+  expect(html).toContain('background-color:#4466aa');
+  // ao abrir a caixa so restam abertos o palco (3 divs) e ela mesma: cenario, tinta e vinheta ja fecharam
+  const before = html.slice(0, html.indexOf('dialogue-box'));
+  expect(before).toContain('look-world');
+  expect(before.match(/<div/g)!.length - before.match(/<\/div>/g)!.length).toBe(4);
+});
+
+it('desfoque fica so no fundo, mesmo no clima do cenario inteiro', () => {
+  const html = draw(bareFrame({ world: { ...night, blur: 6 } }));
+  expect(html).toMatch(/class="stage-back-blur" style="filter:blur\(6px\)/);
+  expect(html).not.toMatch(/class="stage-look" style="filter:[^"]*blur/);
+});
+
+it('cada vaga do clima tem a sua camada e o seu tempo', () => {
+  const frame = bareFrame({ world: { ...night, blur: 2 }, background: { ...night, saturation: 0, blur: 6 } });
+  Object.defineProperty(frame, 'motion', { value: { entering: [], exiting: [], look: { world: 5, background: 0 } } });
+  const html = draw(frame);
+  expect(html).toMatch(/class="stage-look" style="[^"]*transition:filter 5s ease/);
+  expect(html).toMatch(/class="stage-back" style="filter:[^"]*saturate\(0\)[^"]*blur\(6px\)[^"]*transition:filter 0s ease/);
+  expect(html).toMatch(/class="stage-back-blur" style="filter:blur\(2px\)[^"]*transition:filter 5s ease/);
 });

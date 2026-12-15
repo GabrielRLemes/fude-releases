@@ -260,10 +260,18 @@ export function PreviewPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, run, step]);
 
+  // Voltar pula as esperas: parar numa delas traria a previa de volta para a frente sozinha
+  const backTarget = () => {
+    const { history } = S();
+    let i = history.length - 1;
+    while (i >= 0 && history[i]!.state.blocker?.kind === 'wait') i--;
+    return i;
+  };
   const back = () => {
-    const prev = S().history.at(-1);
+    const at = backTarget();
+    const prev = S().history[at];
     if (prev) present([prev.state], () => {
-      S().history.pop();
+      S().history.length = at;
       show(prev.state, [], false);
     });
     setLivePath(null);
@@ -293,7 +301,7 @@ export function PreviewPanel() {
         <button title="Tocar a cena do node selecionado desde o começo" onClick={() => playScene()}>
           <PlayIcon weight="fill" /> Play cena
         </button>
-        <button title="Voltar" aria-label="Voltar" onClick={back} disabled={S().history.at(-1)?.editVersion !== editVersion}>
+        <button title="Voltar" aria-label="Voltar" onClick={back} disabled={S().history[backTarget()]?.editVersion !== editVersion}>
           <SkipBackIcon weight="fill" />
         </button>
         <button title="Avançar" aria-label="Avançar" onClick={forward} disabled={!run?.blocker && !run?.cursor}>

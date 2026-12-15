@@ -1,5 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import { FX_TYPES, getDef, type FieldDef } from '../core/catalog';
+import { ACTOR_TRANSITIONS, BACKGROUND_TRANSITIONS } from '../core/fx/transitions';
+import { NEUTRAL_LOOK, normalizeLook } from '../core/fx/look';
+import { fxDef } from '../core/fx/registry';
 import { findNode, incoming, refTargets, variableById } from '../core/graph';
 import { newId } from '../core/ids';
 import { wrapSelection } from '../core/text/markup';
@@ -418,20 +421,24 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
       );
     }
     case 'transition': {
-      const t = (v ?? { kind: 'none', duration: 0.4 }) as { kind: string; duration: number; side?: string };
-      // lado e "fora da tela" so para personagem; fundo ganha direcao junto com as transicoes novas
+      const t = (v ?? { kind: 'none', duration: 0.4 }) as { kind: string; duration: number; side?: string; color?: string };
       const actor = 'characterId' in data;
       const out = f.label === 'Saída';
+      const defs = actor ? ACTOR_TRANSITIONS : BACKGROUND_TRANSITIONS;
+      const def = defs.find((d) => d.value === t.kind);
       return (
         <span className="transition">
           <select value={t.kind} onChange={(e) => put({ ...t, kind: e.target.value })}>
-            <option value="none">nenhuma</option>
-            <option value="fade">fade</option>
-            <option value="dissolve">dissolver</option>
-            <option value="slide">deslizar</option>
-            {actor && <option value="offscreen">{out ? 'para fora da tela' : 'de fora da tela'}</option>}
+            {defs.map((d) => (
+              <option key={d.value} value={d.value}>
+                {(d.value === 'offscreen' ? (out ? 'Para fora da tela' : 'De fora da tela') : d.label).toLowerCase()}
+              </option>
+            ))}
           </select>
-          {actor && (t.kind === 'slide' || t.kind === 'offscreen') && (
+          {def?.colored && (
+            <input type="color" title="Cor do meio da passagem" aria-label="Cor" value={/^#[0-9a-f]{6}$/i.test(t.color ?? '') ? t.color : '#000000'} onChange={(e) => put({ ...t, color: e.target.value })} />
+          )}
+          {def?.sided && (
             <select aria-label="Lado" title={out ? 'Para que lado sai' : 'De que lado vem'} value={t.side ?? 'right'} onChange={(e) => put({ ...t, side: e.target.value })}>
               <option value="left">{out ? 'para a esquerda' : 'da esquerda'}</option>
               <option value="right">{out ? 'para a direita' : 'da direita'}</option>
@@ -576,10 +583,21 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
   if (!found) return <div className="inspector empty">Node não encontrado.</div>;
   const def = getDef(found.node.type);
   if (!def) return <div className="inspector empty">Tipo desconhecido: {found.node.type}</div>;
-  const set = (patch: Data) => updateNodeData(selected, patch);
-  // silhueta nao tem intensidade nem velocidade: esconder pela metade revelaria o personagem
-  const fields = found.node.data.quickFx === 'silhouette'
-    ? def.fields.filter((f) => f.key !== 'quickIntensity' && f.key !== 'quickSpeed') : def.fields;
+  const set = (patch: Data) => {
+    // "Personalizado" comeca do clima que estava escolhido, em vez de voltar para as cores neutras
+    const from = def.type === 'colorLook' && patch.preset === 'custom' && found.node.data.preset !== 'custom'
+      ? normalizeLook(found.node.data).value ?? NEUTRAL_LOOK : null;
+    updateNodeData(selected, from ? { ...from, ...patch } : patch);
+  };
+  const data = found.node.data;
+  // o efeito rapido so mostra os ajustes que o efeito escolhido tem (silhueta: nenhum; preto e branco: so intensidade)
+  const quick = fxDef(data.quickFx);
+  const fields = def.fields.filter((f) => {
+    if (f.showIf) return f.showIf.in.includes(String(data[f.showIf.key] ?? def.defaults()[f.showIf.key]));
+    if (quick && f.key === 'quickIntensity') return quick.params.some((p) => p.key === 'intensity');
+    if (quick && f.key === 'quickSpeed') return quick.params.some((p) => p.key === 'speed');
+    return true;
+  });
   const mine = issues.filter((i) => i.ref?.graphId === selected.graphId && i.ref.nodeId === selected.nodeId);
 
   return (

@@ -27,6 +27,7 @@ import '@xyflow/react/dist/style.css';
 import { HandIcon, LassoIcon, SelectionIcon } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as RMouseEvent } from 'react';
 import { getDef, type SocketDef } from '../core/catalog';
+import { LOOK_PRESETS } from '../core/fx/look';
 import { ACT_OPTIONS } from '../core/fx/acts';
 import { edgePoints, graphFrames, refTargets, variableById } from '../core/graph';
 import { stripMarkup } from '../core/text/markup';
@@ -105,6 +106,8 @@ export function summarize(project: Project, node: GNode): string {
       return `${d.seconds}s`;
     case 'screenEffect':
       return `${d.kind} ${d.duration}s`;
+    case 'colorLook':
+      return `${LOOK_PRESETS.find((p) => p.id === d.preset)?.label ?? '—'}${d.target === 'background' ? ' · só o fundo' : ''}`;
     case 'playAudio':
       return `${d.channel}: ${project.assets.find((a) => a.id === d.assetId)?.name ?? '—'}`;
     case 'stopAudio':
@@ -116,7 +119,7 @@ export function summarize(project: Project, node: GNode): string {
     case 'rewindConfig':
       return d.enabled ? `${d.maxSteps} passos${d.choiceBarrier ? ' · trava em escolhas' : ''}` : 'desligado';
     default:
-      if (node.type.startsWith('fx')) return `intensidade ${d.intensity} · vel. ${d.speed}`;
+      if (node.type.startsWith('fx')) return [d.intensity !== undefined && `intensidade ${d.intensity}`, d.speed !== undefined && `vel. ${d.speed}`].filter(Boolean).join(' · ');
       return '';
   }
 }

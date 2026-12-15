@@ -206,6 +206,19 @@ describe('rewind', () => {
     expect(stack.rewind()).toEqual(state(2));
   });
 
+  it('voltar pula as esperas, que andariam sozinhas para a frente', () => {
+    const stack = createRewindSystem(DEFAULT_REWIND_CONFIG);
+    const waiting = (n: number) => ({ ...state(n), blocker: { kind: 'wait' as const, ref: { graphId: 'g', nodeId: 'w' }, seconds: 1 } });
+    stack.push(waiting(0), []);
+    stack.push(state(1), []);
+    expect(stack.canRewind()).toBe(false); // antes so ha espera
+    stack.push(waiting(2), []);
+    stack.push(waiting(3), []);
+    stack.push(state(4), []);
+    expect(stack.rewind()).toEqual(state(1));
+    expect(stack.canRewind()).toBe(false);
+  });
+
   it('respeita enabled=false', () => {
     const stack = createRewindSystem({ ...DEFAULT_REWIND_CONFIG, enabled: false });
     stack.push(state(1), []);

@@ -8,6 +8,7 @@ import {
   DEFAULT_SAVE_CONFIG,
 } from './systems/api';
 import { ACT_OPTIONS, normalizeAct } from './fx/acts';
+import { LOOK_LIMITS, LOOK_PRESETS, NEUTRAL_LOOK } from './fx/look';
 import { FX_DEFS, intensityParam, QUICK_FX_OPTIONS, speedParam } from './fx/registry';
 import { newId } from './ids';
 import type { DataType, EffectKind, GraphKind } from './types';
@@ -42,6 +43,7 @@ export interface FieldDef {
   key: string;
   label: string;
   type: FieldType;
+  showIf?: { key: string; in: string[] };
   options?: { value: string; label: string }[];
   min?: number;
   max?: number;
@@ -86,6 +88,12 @@ const FLOW_OUT: SocketDef = { id: 'out', label: '', kind: 'flow' };
 const none = (): SocketDef[] => [];
 const flowIn = (): SocketDef[] => [FLOW_IN];
 const flowOut = (): SocketDef[] => [FLOW_OUT];
+
+const customLook = { key: 'preset', in: ['custom'] };
+function lookField(key: keyof typeof LOOK_LIMITS, label: string): FieldDef {
+  const [min, max] = LOOK_LIMITS[key];
+  return { key, label, type: 'number', min, max, step: key === 'blur' ? 0.5 : 0.05, showIf: customLook };
+}
 
 const TRANSITION_DEFAULT = { kind: 'fade', duration: 0.4 };
 const SCREEN_FX_OPTIONS = [
@@ -189,8 +197,34 @@ const DEFS: NodeDef[] = [
       { key: 'assetId', label: 'Imagem', type: 'asset', assetKind: 'image' },
       { key: 'name', label: 'Nome (placeholder)', type: 'text' },
       { key: 'transition', label: 'Transição', type: 'transition' },
+      { key: 'waitTransition', label: 'Esperar a transição terminar', type: 'bool' },
     ],
-    defaults: () => ({ assetId: null, name: 'Fundo', transition: { ...TRANSITION_DEFAULT } }),
+    defaults: () => ({ assetId: null, name: 'Fundo', transition: { ...TRANSITION_DEFAULT }, waitTransition: false }),
+  },
+  {
+    type: 'colorLook',
+    label: 'Clima de cor',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      { key: 'target', label: 'Aplicar em', type: 'select', options: [
+        { value: 'world', label: 'Cenário e personagens' }, { value: 'background', label: 'Só o fundo' },
+      ] },
+      { key: 'preset', label: 'Clima', type: 'select', options: LOOK_PRESETS.map(({ id, label }) => ({ value: id, label })) },
+      { ...intensityField, showIf: { key: 'preset', in: LOOK_PRESETS.map(p => p.id).filter(id => id !== 'custom' && id !== 'normal') } },
+      lookField('brightness', 'Brilho'),
+      lookField('contrast', 'Contraste'),
+      lookField('saturation', 'Saturação'),
+      lookField('sepia', 'Sépia'),
+      { key: 'tint', label: 'Cor', type: 'color', showIf: customLook },
+      lookField('tintAmount', 'Intensidade da cor'),
+      lookField('vignette', 'Vinheta'),
+      lookField('blur', 'Desfoque do fundo (px)'),
+      { key: 'fade', label: 'Transição (s)', type: 'number', min: 0, step: 0.1 },
+    ],
+    defaults: () => ({ target: 'world', preset: 'night', intensity: 1, fade: 0.5, ...NEUTRAL_LOOK }),
   },
   {
     type: 'showCharacter',
@@ -508,6 +542,8 @@ const DEFS: NodeDef[] = [
   fxNode('fxFlash', 'flash'),
   fxNode('fxBreathe', 'breathe'),
   fxNode('fxSilhouette', 'silhouette'),
+  fxNode('fxMono', 'mono'),
+  fxNode('fxSepia', 'sepia'),
   // ------------------------------------------------------------ sistema
   {
     type: 'gameBoot',

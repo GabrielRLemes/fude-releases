@@ -2,6 +2,8 @@
 
 import { getDef, socketOf } from './catalog';
 import { wouldCreateDataCycle } from './data';
+import { LOOK_PRESETS } from './fx/look';
+import { transitionDef } from './fx/transitions';
 import { fxDef, normalizeQuickEffect } from './fx/registry';
 import { findNode, variableById } from './graph';
 import type { GraphRef, Project, ValidationIssue } from './types';
@@ -33,6 +35,11 @@ export function validateProject(project: Project): ValidationIssue[] {
       if (def.singleton === 'graph') graphCount.set(node.type, (graphCount.get(node.type) ?? 0) + 1);
 
       const d = node.data;
+      if (node.type === 'colorLook' && !LOOK_PRESETS.some(p => p.id === d.preset))
+        warn('Clima de cor desconhecido, será ignorado.', ref);
+      if (d.transition != null && def.fields.some(f => f.type === 'transition')
+        && !transitionDef((d.transition as { kind?: unknown }).kind, node.type !== 'background'))
+        warn(`"${def.label}": transição desconhecida, será ignorada.`, ref);
       if (def.category === 'Efeitos' && !fxDef(d.kind))
         warn(`"${def.label}": efeito desconhecido, será ignorado.`, ref);
       if (node.type === 'showCharacter' && d.quickFx != null && d.quickFx !== 'none' && !normalizeQuickEffect(d))

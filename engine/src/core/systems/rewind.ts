@@ -3,7 +3,13 @@ import type { CreateRewindSystem } from './api';
 
 export const createRewindSystem: CreateRewindSystem = config => {
   const stack: RunState[] = [];
-  const canRewind = () => config.enabled && stack.length > 1;
+  // Voltar pula as esperas: parar numa delas traria o jogador de volta para a frente sozinho.
+  const target = () => {
+    let i = stack.length - 2;
+    while (i >= 0 && stack[i]!.blocker?.kind === 'wait') i--;
+    return i;
+  };
+  const canRewind = () => config.enabled && target() >= 0;
   return {
     push(state, events) {
       if (!config.enabled) return;
@@ -16,7 +22,7 @@ export const createRewindSystem: CreateRewindSystem = config => {
     canRewind,
     rewind() {
       if (!canRewind()) return null;
-      stack.pop();
+      stack.length = target() + 1;
       return structuredClone(stack[stack.length - 1]!);
     },
     clear() { stack.length = 0; },

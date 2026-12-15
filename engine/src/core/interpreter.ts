@@ -3,6 +3,8 @@
 
 import { pullInputs } from './data';
 import { normalizeAct, type StageAct } from './fx/acts';
+import { LOOK_PRESETS, normalizeLook } from './fx/look';
+import { isHexColor, transitionDef } from './fx/transitions';
 import { normalizeQuickEffect } from './fx/registry';
 import { bootRef, findNode, graphById, nextOf, variableById } from './graph';
 import type {
@@ -18,6 +20,7 @@ import type {
   GNode,
   Graph,
   GraphRef,
+  LookTarget,
   Project,
   RunState,
   ScreenEffect,
@@ -84,6 +87,7 @@ export function newRunState(project: Project, cursor: GraphRef | null = bootRef(
 // Eventos visuais de um unico advance. A associacao nao passa para clones nem saves.
 export interface StageMotion {
   background?: Frame['background'];
+  look?: Partial<Record<LookTarget, number>>;
   entering: string[];
   acting?: StageAct[];
   exiting: { character: StageCharacter; transition: Transition }[];
@@ -94,6 +98,7 @@ const motions = new WeakMap<RunState, StageMotion>();
 export function frameOf(state: RunState): Frame & { motion?: StageMotion } {
   const frame: Frame = {
     background: state.background,
+    ...(state.look && { look: state.look }),
     characters: state.characters,
     blocker: state.blocker,
     music: state.music,
@@ -156,13 +161,15 @@ export function evalCond(project: Project, vars: Record<string, VarValue>, cond:
 const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
-function transitionOf(v: unknown, actor = false): Transition {
+/** Transicao do projeto, com tipo, lado e cor conferidos. A amostra do editor tambem passa por aqui. */
+export function transitionOf(v: unknown, actor = false): Transition {
   const t = (v ?? {}) as Partial<Transition>;
-  const kind = t.kind === 'fade' || t.kind === 'dissolve' || t.kind === 'slide'
-    || (actor && t.kind === 'offscreen') ? t.kind : 'none';
+  const def = transitionDef(t.kind, actor);
+  const kind = def?.value ?? 'none';
   const transition: Transition = { kind, duration: Math.max(0, num(t.duration, 0.4)) };
   const side = t.side;
-  if (actor && (kind === 'slide' || kind === 'offscreen')
+  if (def?.colored) transition.color = isHexColor(t.color) ? t.color : '#000000';
+  if (def?.sided
     && (side === 'left' || side === 'right' || side === 'top' || side === 'bottom')) transition.side = side;
   return transition;
 }
@@ -265,6 +272,21 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         name: String(d.name ?? ''),
         transition: transitionOf(d.transition),
       };
+      const { kind, duration } = state.background.transition;
+      if (d.waitTransition === true && kind !== 'none' && duration > 0)
+        return { block: { kind: 'wait', ref, seconds: duration } };
+      return { next: out() };
+    }
+
+    case 'colorLook': {
+      if (!LOOK_PRESETS.some(p => p.id === d.preset)) return { next: out() };
+      const { target, value, fade } = normalizeLook(d);
+      if (value) (state.look ??= {})[target] = value;
+      else if (state.look) {
+        delete state.look[target];
+        if (!state.look.world && !state.look.background) delete state.look;
+      }
+      (motion.look ??= {})[target] = fade;
       return { next: out() };
     }
 
@@ -475,6 +497,8 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         return { block: errorBlocker(ref, 'Novo jogo: história (Início) não definida.') };
       const fresh = newRunState(project, null);
       Object.assign(state, fresh);
+      delete state.look;
+      delete motion.look;
       events.push({ type: 'newGame', ref: target });
       return { next: target };
     }

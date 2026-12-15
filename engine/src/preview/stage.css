@@ -15,6 +15,27 @@
   background: linear-gradient(160deg, #2b3a67 0%, #6b4a7a 55%, #c98b6b 100%); font-size: 28px; opacity: .9; }
 @keyframes stage-fade { from { opacity: 0; } to { opacity: 1; } }
 
+/* transicoes entre dois fundos (etapa 9); --from e --to vem do lado escolhido */
+@keyframes bg-wipe { from { clip-path: var(--clip); } to { clip-path: inset(0); } }
+@keyframes bg-iris { from { clip-path: circle(0 at 50% 50%); } to { clip-path: circle(71% at 50% 50%); } }
+@keyframes bg-push { from { translate: var(--from-x) var(--from-y); } to { translate: 0 0; } }
+@keyframes bg-push-out { from { translate: 0 0; } to { translate: var(--to-x) var(--to-y); } }
+@keyframes bg-zoom { from { scale: 1.2; opacity: 0; } to { scale: 1; opacity: 1; } }
+@keyframes bg-zoom-out { from { scale: 1; } to { scale: 1.2; } }
+@keyframes bg-blur { from { scale: 1.12; filter: blur(20px); opacity: 0; } to { scale: 1; filter: blur(0); opacity: 1; } }
+@keyframes bg-blur-out { from { scale: 1; filter: blur(0); } to { scale: 1.12; filter: blur(20px); } }
+@keyframes bg-color { 0%, 49.9% { opacity: 0; } 50%, 100% { opacity: 1; } }
+@keyframes bg-color-mid { 0% { opacity: 0; } 40%, 60% { opacity: 1; } 100% { opacity: 0; } }
+
+/* clima de cor (etapa 9): pega fundo e atores; fala, escolhas, HUD e telas ficam fora.
+   Em repouso as camadas nao tem filtro nem z-index: a ordem de pintura e a mesma de antes */
+.stage-look, .stage-back, .stage-back-blur, .look-back, .look-world { position: absolute; inset: 0; }
+.look-back, .look-world { pointer-events: none; mix-blend-mode: multiply; }
+.look-world { z-index: 3; }
+.look-tint, .look-vignette { position: absolute; inset: 0; }
+.look-vignette { background: radial-gradient(ellipse at center, transparent 42%, #000 115%); }
+@starting-style { .look-tint, .look-vignette { opacity: 0 !important; } }
+
 /* personagens: ancorados no centro-base */
 .char { position: absolute; transform: translate(-50%, -100%); z-index: 2; }
 .char-editable { cursor: grab; }
@@ -66,6 +87,8 @@
 /* silhueta: cor opaca sobre a imagem ja escurecida (a borda suave nao deixa vazar a cor original) */
 .fx-silhouette > .tint-layer { background: var(--c); opacity: 1; mask-image: var(--mask, none); mask-size: 100% 100%; border-radius: inherit; }
 .char-silhouette > .fx-silhouette { border-radius: inherit; }
+.fx-mono { filter: grayscale(var(--i)); }
+.fx-sepia { filter: sepia(var(--i)); }
 
 /* caixa de fala */
 .dialogue-box { position: absolute; left: 40px; right: 40px; bottom: 28px; min-height: 170px; background: rgba(10,10,20,.82); border: 2px solid rgba(255,255,255,.25);
