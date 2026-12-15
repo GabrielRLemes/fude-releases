@@ -4,11 +4,13 @@ import { FX_TYPES, getDef, type FieldDef } from '../core/catalog';
 import { ACTOR_TRANSITIONS, BACKGROUND_TRANSITIONS } from '../core/fx/transitions';
 import { NEUTRAL_LOOK, normalizeLook } from '../core/fx/look';
 import { fxDef } from '../core/fx/registry';
+import { stateAtNode } from '../core/replay';
 import { findNode, incoming, refTargets, variableById } from '../core/graph';
 import { newId } from '../core/ids';
 import { wrapSelection } from '../core/text/markup';
 import type { Clause, Cond, GraphRef, Project, ValidationIssue, VarType } from '../core/types';
 import { OPS_BY_TYPE } from '../core/types';
+import { usePreviewSession } from '../preview/previewSession';
 import { TypingText } from '../preview/TypingText';
 import { FudeEmpty } from './fude';
 import { FxPreview, hasFxPreview } from './fxPreview';
@@ -593,6 +595,63 @@ function EffectsList({ graphId, nodeId }: { graphId: string; nodeId: string }) {
   );
 }
 
+// ------------------------------------------------------------------ pose (Mostrar e Mover personagem)
+
+interface Pose { x: number; y: number; scale: number; flip: boolean }
+/** copiada de um node para colar em outro; vale ate fechar o programa */
+let copiedPose: Pose | null = null;
+
+function PoseTools({ project, source, data, set }: { project: Project; source: GraphRef; data: Data; set: (patch: Data) => void }) {
+  const [note, setNote] = useState('');
+  const [, refresh] = useState(0);
+  const move = findNode(project, source)?.node.type === 'moveCharacter';
+  const id = String(data.characterId ?? '');
+  const at = (when: 'before' | 'after'): Pose | null => {
+    // o mesmo caminho que a previa mostra
+    const c = stateAtNode(project, source, { preferredChoices: usePreviewSession.getState().prefs })[when].characters.find((x) => x.characterId === id);
+    return c ? { x: c.x, y: c.y, scale: c.scale, flip: c.flip } : null;
+  };
+  /** pose que este node deixa. Mover pode manter o tamanho e o lado de antes: ai quem sabe e a cena */
+  const own = (): Pose | null => {
+    if (move) {
+      const pose = at('after');
+      if (pose) return pose;
+      if (data.changeScale !== true || (data.side !== 'flip' && data.side !== 'normal')) {
+        setNote('O personagem não está em cena antes deste node: não dá para saber o tamanho e o lado que ele mantém.');
+        return null;
+      }
+    }
+    const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
+    return { x: num(data.x, 50), y: num(data.y, 100), scale: num(data.scale, 1), flip: move ? data.side === 'flip' : data.flip === true };
+  };
+  const put = (p: Pose, msg: string) => {
+    set(move ? { x: p.x, y: p.y, changeScale: true, scale: p.scale, side: p.flip ? 'flip' : 'normal' } : { ...p });
+    setNote(msg);
+  };
+  return (
+    <div className="pose-tools">
+      <span>Pose</span>
+      <div className="row">
+        {([['Esquerda', 25], ['Centro', 50], ['Direita', 75]] as const).map(([label, x]) => (
+          <button key={x} onClick={() => set({ x })}>{label}</button>
+        ))}
+      </div>
+      <div className="row">
+        <button title="Copia posição, tamanho e lado" onClick={() => { const p = own(); if (p) { copiedPose = p; setNote('Pose copiada.'); refresh((n) => n + 1); } }}>Copiar pose</button>
+        <button disabled={!copiedPose} onClick={() => copiedPose && put(copiedPose, 'Pose colada.')}>Colar pose</button>
+      </div>
+      <div className="row">
+        <button title="Leva para o outro lado da tela, virado" onClick={() => { const p = own(); if (p) put({ ...p, x: 100 - p.x, flip: !p.flip }, 'Lado espelhado.'); }}>Espelhar lado</button>
+        <button title="Onde o personagem está logo antes deste node" disabled={!id}
+          onClick={() => { const p = at('before'); if (p) put(p, 'Pose de agora aplicada.'); else setNote('O personagem não está em cena antes deste node.'); }}>
+          Usar a pose de agora
+        </button>
+      </div>
+      {note && <small className="hint" role="status">{note}</small>}
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ inspetor
 
 export function Inspector({ issues }: { issues: ValidationIssue[] }) {
@@ -651,6 +710,9 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
           <Field f={f} data={data} set={set} project={project} />
         </label>
       ))}
+      {(found.node.type === 'showCharacter' || found.node.type === 'moveCharacter') && (
+        <PoseTools key={selected.nodeId} project={project} source={selected} data={data} set={set} />
+      )}
       {found.node.type === 'showCharacter' && <EffectsList graphId={selected.graphId} nodeId={selected.nodeId} />}
       <small className="node-id">id: {found.node.id}</small>
     </div>

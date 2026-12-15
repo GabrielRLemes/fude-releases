@@ -283,6 +283,7 @@ export function InterfacePanel() {
         </select>
       </label>
       {hud.speakerFocus === 'dim' && slider(['speakerDim', 'Quanto escurecer', 0, 1, 0.05] as Slider<'speakerDim'>)}
+      {slider(['speakerGrow', 'Aproximar quem fala (0 = não)', 0, 0.3, 0.01] as Slider<'speakerGrow'>)}
 
       <div className="section-title">Botões do jogo</div>
       <label className="field">

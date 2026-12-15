@@ -185,6 +185,15 @@ it('cada vaga do clima tem a sua camada e o seu tempo', () => {
   expect(html).toMatch(/class="stage-back-blur" style="filter:blur\(2px\)[^"]*transition:filter 5s ease/);
 });
 
+it('câmera move fundo e atores juntos; a vinheta do fundo fica entre eles, presa à tela', () => {
+  const html = draw({ ...scene().frame, background: bareFrame().background, camera: { x: 25, y: 50, zoom: 2 }, look: { background: { ...night, vignette: 1 } } });
+  const layers = [...html.matchAll(/class="(stage-camera|look-back|bg |char )/g)].map(m => m[1]!.trim());
+  expect(layers.filter((l, i) => l !== layers[i - 1])).toEqual(['stage-camera', 'bg', 'look-back', 'stage-camera', 'char']);
+  const upTo = html.slice(0, html.indexOf('look-back'));
+  expect(upTo.match(/<div/g)!.length - upTo.match(/<\/div>/g)!.length).toBe(6); // so o palco e o .stage-look abertos, mais ela
+  expect(html.match(/class="stage-camera" style="transform:translate\(0%, -50%\) scale\(2\)/g)).toHaveLength(2);
+});
+
 it('cartões: letra encolhe com o texto e o Fim antigo mantém o visual', () => {
   expect(fitSize('O Presente', 72, 34, 1080, 230)).toBe(72);
   expect(fitSize('palavra '.repeat(20), 72, 34, 1080, 230)).toBeLessThan(60);

@@ -5,6 +5,7 @@ import { cardOf, cardSeconds } from './cards';
 import { isPlace, isReveal, MAX_TEXTS, textDuration, textName, textOptions } from './text/stageText';
 import { pullInputs } from './data';
 import { normalizeAct, type StageAct } from './fx/acts';
+import { CAMERA_LIMITS, clampCamera, frameCharacter } from './fx/camera';
 import { LOOK_PRESETS, normalizeLook } from './fx/look';
 import { isHexColor, transitionDef } from './fx/transitions';
 import { normalizeQuickEffect } from './fx/registry';
@@ -24,6 +25,7 @@ import type {
   Graph,
   GraphRef,
   LookTarget,
+  MoveEase,
   Project,
   RunState,
   ScreenEffect,
@@ -90,6 +92,8 @@ export function newRunState(project: Project, cursor: GraphRef | null = bootRef(
 
 // Eventos visuais de um unico advance. A associacao nao passa para clones nem saves.
 export interface StageMotion {
+  camera?: { duration: number; ease: MoveEase };
+  moving?: Record<string, { duration: number; ease: MoveEase }>;
   card?: { enter: boolean; out?: CardValue; same: boolean };
   background?: Frame['background'];
   texts?: { entering: string[]; exiting: StageText[] };
@@ -105,6 +109,7 @@ export function frameOf(state: RunState): Frame & { motion?: StageMotion } {
   const frame: Frame = {
     background: state.background,
     ...(state.texts && { texts: state.texts }),
+    ...(state.camera && { camera: state.camera }),
     ...(state.look && { look: state.look }),
     characters: state.characters,
     blocker: state.blocker,
@@ -197,7 +202,11 @@ function removeTexts(state: RunState, motion: StageMotion, matches: (t: StageTex
   if (!state.texts.length) delete state.texts;
 }
 
-function discardActs(motion: StageMotion, characterId: string) {
+function discardCharacterMotion(motion: StageMotion, characterId: string) {
+  if (motion.moving) {
+    delete motion.moving[characterId];
+    if (!Object.keys(motion.moving).length) delete motion.moving;
+  }
   if (!motion.acting) return;
   motion.acting = motion.acting.filter(a => a.characterId !== characterId);
   if (!motion.acting.length) delete motion.acting;
@@ -325,6 +334,46 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       return { next: out() };
     }
 
+    case 'camera':
+    case 'moveCharacter': {
+      const camera = node.type === 'camera';
+      const [min, max] = CAMERA_LIMITS.duration;
+      const duration = Math.min(max, Math.max(min, num(d.duration, camera ? 0.8 : 0.6)));
+      const ease: MoveEase = d.ease === 'linear' || d.ease === 'in' || d.ease === 'out' ? d.ease : 'smooth';
+      let x = num(d.x, 50);
+      let y = num(d.y, camera ? 50 : 100);
+      if (!camera || (d.mode !== 'point' && d.mode !== 'reset')) {
+        const actor = state.characters.find(c => c.characterId === d.characterId);
+        if (!actor) {
+          const label = camera ? 'Câmera' : 'Mover personagem';
+          events.push({ type: 'error', ref, message: `${label}: personagem não está em cena.` });
+          return { next: out() };
+        }
+        if (camera) {
+          const height = d.framing === 'custom' ? Math.min(1, Math.max(0, num(d.height, 0.82)))
+            : d.framing === 'bust' ? 0.66 : d.framing === 'body' ? 0.5 : 0.82;
+          ({ x, y } = frameCharacter(actor, height));
+        } else {
+          actor.x = x;
+          actor.y = y;
+          actor.source = ref;
+          if (d.changeScale === true) actor.scale = Math.min(4, Math.max(0.1, num(d.scale, 1)));
+          if (d.side === 'flip' || d.side === 'normal') actor.flip = d.side === 'flip';
+          if (!motion.entering.includes(actor.characterId))
+            (motion.moving ??= Object.create(null))[actor.characterId] = { duration, ease };
+        }
+      }
+      if (camera) {
+        const target = d.mode === 'reset' ? undefined : clampCamera(x, y, num(d.zoom, 1.6));
+        if (target) state.camera = target;
+        else delete state.camera;
+        motion.camera = { duration, ease };
+      }
+      if (d.waitMove === true && duration > 0)
+        return { block: { kind: 'wait', ref, seconds: duration } };
+      return { next: out() };
+    }
+
     case 'showCharacter': {
       const characterId = strOrNull(d.characterId);
       const ch = project.characters.find((c) => c.id === characterId);
@@ -347,7 +396,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         source: ref,
       };
       if (!motion.entering.includes(ch.id)) motion.entering.push(ch.id);
-      discardActs(motion, ch.id);
+      discardCharacterMotion(motion, ch.id);
       motion.exiting = motion.exiting.filter(e => e.character.characterId !== ch.id);
       const i = state.characters.findIndex((c) => c.characterId === ch.id);
       if (i >= 0) state.characters[i] = sc;
@@ -359,7 +408,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       const characterId = strOrNull(d.characterId);
       const character = state.characters.find(c => c.characterId === characterId);
       const transition = transitionOf(d.transition, true);
-      if (character) discardActs(motion, character.characterId);
+      if (character) discardCharacterMotion(motion, character.characterId);
       if (character && transition.kind !== 'none' && transition.duration > 0) {
         motion.exiting.push({ character, transition });
       }
@@ -385,7 +434,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         return { next: out() };
       }
       sc.expressionId = strOrNull(d.expressionId);
-      // source continua sendo o showCharacter: posicao e efeitos moram la (drag/clique no preview editam esse node)
+      // source continua sendo o ultimo showCharacter ou moveCharacter que definiu a pose (drag/clique no preview editam esse node)
       if (!motion.entering.includes(sc.characterId)) sc.enter = { kind: 'none', duration: 0 };
       return { next: out() };
     }
@@ -560,6 +609,9 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       delete motion.texts;
       delete state.look;
       delete motion.look;
+      delete state.camera;
+      delete motion.camera;
+      delete motion.moving;
       events.push({ type: 'newGame', ref: target });
       return { next: target };
     }

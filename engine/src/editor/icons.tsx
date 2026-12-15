@@ -3,6 +3,8 @@
 
 import type { Icon } from '@phosphor-icons/react';
 import {
+  ArrowsOutCardinalIcon,
+  VideoCameraIcon,
   TextTIcon,
   TextTSlashIcon,
   ArrowBendUpRightIcon,
@@ -96,7 +98,9 @@ export const NODE_ICON: Record<string, Icon> = {
   credits: ArticleIcon,
   background: ImageIcon,
   showCharacter: UserPlusIcon,
+  moveCharacter: ArrowsOutCardinalIcon,
   hideCharacter: UserMinusIcon,
+  camera: VideoCameraIcon,
   characterAction: PersonArmsSpreadIcon,
   expression: SmileyIcon,
   screenEffect: LightningIcon,

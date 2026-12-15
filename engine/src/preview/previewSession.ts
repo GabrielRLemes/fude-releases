@@ -11,6 +11,8 @@ export interface Snap {
 
 interface PreviewSession {
   run: RunState | null;
+  /** node que `run` mostra (refKey); null no play e enquanto a previa ainda esta no node anterior */
+  shown: string | null;
   animKey: number;
   effects: ScreenEffect[];
   effectsKey: number;
@@ -34,6 +36,7 @@ interface PreviewSession {
 
 const fresh = () => ({
   run: null,
+  shown: null,
   animKey: 0,
   effects: [] as ScreenEffect[],
   effectsKey: 0,

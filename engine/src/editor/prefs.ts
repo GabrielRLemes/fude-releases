@@ -41,6 +41,8 @@ export interface Prefs {
   popouts: Partial<Record<CorePanelId, AreaId>>;
   /** largura do cartao do storyboard (px) */
   storyboardSize: number;
+  /** linhas de composicao e encaixe ao arrastar na previa */
+  previewGuides: boolean;
 }
 
 export const UI_SCALE = { min: 0.8, max: 1.5, step: 0.1 } as const;
@@ -67,6 +69,7 @@ export const defaultPrefs = (): Prefs => ({
   labs: [],
   popouts: {},
   storyboardSize: 220,
+  previewGuides: false,
 });
 
 export const STORYBOARD_SIZE = { min: 140, max: 420 } as const;
@@ -146,6 +149,7 @@ export function validatePrefs(raw: unknown): { prefs: Prefs; repaired: boolean }
     labs,
     popouts,
     storyboardSize: sbOk ? (r.storyboardSize as number) : d.storyboardSize,
+    previewGuides: r.previewGuides === true,
   };
   return { prefs, repaired };
 }

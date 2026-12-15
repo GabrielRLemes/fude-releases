@@ -77,6 +77,7 @@ export interface HudConfig {
   speakerFocus: 'off' | 'dim';
   /** quanto escurecer os outros atores, 0..1 */
   speakerDim: number;
+  speakerGrow: number;
 }
 
 export const DEFAULT_SAVE_CONFIG: SaveConfig = {
@@ -127,6 +128,7 @@ export const DEFAULT_HUD_CONFIG: HudConfig = {
   hudTextColor: '#ffffff',
   speakerFocus: 'off',
   speakerDim: 0.45,
+  speakerGrow: 0,
 };
 
 // ---------------------------------------------------------------- armazenamento

@@ -2,6 +2,7 @@
 
 import { isPlace, isReveal, validTexts } from './text/stageText';
 import { CARD_TYPES, validCard } from './cards';
+import { clampCamera } from './fx/camera';
 import { validStageLook } from './fx/look';
 import { isHexColor } from './fx/transitions';
 import { getDef } from './catalog';
@@ -17,7 +18,7 @@ const SCREEN_NODE_TYPES: Record<ScreenName, string> = {
 const BLOCKER_NODE_TYPES: Record<string, string[]> = {
   dialogue: ['dialogue'],
   choice: ['choice'],
-  wait: [...CARD_TYPES.filter(t => t !== 'end'), 'wait', 'scene', 'dialogue', 'background'], // scene: espera de inicio; dialogue: atraso antes da fala
+  wait: [...CARD_TYPES.filter(t => t !== 'end'), 'wait', 'scene', 'dialogue', 'background', 'camera', 'moveCharacter'], // scene: espera de inicio; dialogue: atraso antes da fala
   end: ['end'],
   error: [],
 };
@@ -27,6 +28,12 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
   if (save.projectId !== project.meta.projectId) return 'Save de outro projeto.';
   const state = save.state;
   if (!state || state.v !== 1) return 'Estado do save inválido.';
+  if (state.camera !== undefined) {
+    const c = state.camera;
+    const target = c && clampCamera(c.x, c.y, c.zoom);
+    if (!target || target.x !== c.x || target.y !== c.y || target.zoom !== c.zoom)
+      return 'Câmera do save inválida.';
+  }
   if (state.look !== undefined && !validStageLook(state.look)) return 'Clima de cor do save inválido.';
   if (state.texts !== undefined && (!validTexts(state.texts)
     || state.texts.some(t => findNode(project, t.source)?.node.type !== 'showText')))

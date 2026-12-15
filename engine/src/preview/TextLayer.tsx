@@ -1,7 +1,7 @@
 // Textos na tela (etapa 11): blocos que ficam por cima da cena enquanto a historia segue.
 // Ficam fora do mundo: clima de cor e tremor do cenario nao os pegam. A caixa de fala passa na frente.
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { GraphRef, StageText } from '../core/types';
 import { stripMarkup } from '../core/text/markup';
 import { rgba } from './dialogBox';
@@ -55,7 +55,8 @@ export interface StageTextBoxProps {
 const round = (n: number) => Math.round(Math.min(100, Math.max(0, n)) * 10) / 10;
 
 export function StageTextBox({ text: t, phase, plain, progress, only, scale, highlight, editable, onMove, onPick, onOut }: StageTextBoxProps) {
-  const [drag, setDrag] = useState<{ px: number; py: number; x: number; y: number; moved: boolean } | null>(null);
+  const [drag, setDrag] = useState<{ px: number; py: number; x: number; y: number; moved: boolean; held?: boolean } | null>(null);
+  useEffect(() => setDrag(null), [t]); // quadro novo: vale a posicao gravada
   const x = drag?.x ?? t.x;
   const y = drag?.y ?? t.y;
   const ref = useReadingFit(scale, true, [t, y]);
@@ -82,16 +83,16 @@ export function StageTextBox({ text: t, phase, plain, progress, only, scale, hig
         e.currentTarget.setPointerCapture(e.pointerId);
         setDrag({ ...at(e), x: t.x, y: t.y, moved: false });
       } : undefined}
-      onPointerMove={active && drag ? e => {
+      onPointerMove={active && drag && !drag.held ? e => {
         const p = at(e);
         const nx = round(t.x + p.px - drag.px);
         const ny = round(t.y + p.py - drag.py);
         setDrag({ ...drag, x: nx, y: ny, moved: drag.moved || Math.abs(nx - t.x) + Math.abs(ny - t.y) > 0.3 });
       } : undefined}
-      onPointerUp={active && drag ? () => {
+      onPointerUp={active && drag && !drag.held ? () => {
         if (drag.moved) onMove?.(t.source, drag.x, drag.y);
         else onPick?.(t.source);
-        setDrag(null);
+        setDrag(drag.moved ? { ...drag, held: true } : null);
       } : undefined}
       onPointerCancel={active ? () => setDrag(null) : undefined}
       onClick={active ? e => e.stopPropagation() : undefined}

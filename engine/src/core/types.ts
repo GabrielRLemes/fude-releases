@@ -222,6 +222,14 @@ export interface StageBackground {
   transition: Transition;
 }
 
+export interface StageCamera {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export type MoveEase = 'smooth' | 'linear' | 'in' | 'out';
+
 export interface StageCharacter {
   characterId: ID;
   expressionId: ID | null;
@@ -232,7 +240,7 @@ export interface StageCharacter {
   flip: boolean;
   effects: EffectValue[];
   enter: Transition;
-  /** node showCharacter que posicionou o personagem (R1.13); trocar expressao nao muda a origem */
+  /** node showCharacter ou moveCharacter que posicionou o personagem (R1.13); trocar expressao nao muda a origem */
   source: GraphRef;
 }
 
@@ -315,6 +323,7 @@ export interface RunState {
   background: StageBackground | null;
   texts?: StageText[];
   look?: StageLook;
+  camera?: StageCamera;
   characters: StageCharacter[];
   music: MusicState | null;
   log: LogEntry[];
@@ -331,6 +340,7 @@ export interface Frame {
   background: StageBackground | null;
   texts?: StageText[];
   look?: StageLook;
+  camera?: StageCamera;
   characters: StageCharacter[];
   blocker: Blocker | null;
   music: MusicState | null;

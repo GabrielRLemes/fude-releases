@@ -93,12 +93,14 @@ export function validateProject(project: Project): ValidationIssue[] {
           if (!ok.includes(op)) err(`"${def.label}": operação "${op}" inválida para ${v.type}.`, ref);
         }
       }
+      const cameraTarget = node.type === 'camera' && d.mode !== 'point' && d.mode !== 'reset';
       for (const key of ['characterId', 'speakerId']) {
+        if (node.type === 'camera' && !cameraTarget) continue;
         const cid = d[key];
         if (typeof cid === 'string' && cid && !project.characters.some((c) => c.id === cid))
           err(`"${def.label}": personagem inexistente.`, ref);
       }
-      if (['showCharacter', 'hideCharacter', 'expression', 'characterAction'].includes(node.type) && !d.characterId)
+      if ((cameraTarget || ['showCharacter', 'moveCharacter', 'hideCharacter', 'expression', 'characterAction'].includes(node.type)) && !d.characterId)
         err(`"${def.label}": escolha um personagem.`, ref);
       // condicoes tipadas
       const conds: unknown[] = [];

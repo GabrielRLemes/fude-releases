@@ -8,16 +8,17 @@ import { advance, frameOf } from '../core/interpreter';
 import { stateAtNode } from '../core/replay';
 import type { AdvanceInput, GameEvent, Graph, GraphRef, Project, RunState, ScreenEffect } from '../core/types';
 import { refKey } from '../core/types';
-import { ArrowCounterClockwiseIcon, PlayIcon, SkipBackIcon, SkipForwardIcon } from '@phosphor-icons/react';
+import { ArrowCounterClockwiseIcon, GridNineIcon, PlayIcon, SkipBackIcon, SkipForwardIcon } from '@phosphor-icons/react';
 import { FudeEmpty } from '../editor/fude';
 import { useUi } from '../editor/layout/uiStore';
 import { useEditor } from '../editor/store';
-import { Stage } from './Stage';
+import { settle, Stage } from './Stage';
 import { ImageGate, loadImage, urlsOf, useShownUrl } from './imageGate';
 import { CLICK_GRACE } from './CardLayer';
 import { LoadingNotice } from './LoadingNotice';
 import { usePreviewSession } from './previewSession';
 import { useEditorComfort } from '../editor/comfort';
+import { usePrefs } from '../editor/prefs';
 
 /** Node de fluxo que o preview deve mostrar para a selecao (fx/estilo -> node que os consome). */
 function previewTarget(project: Project, sel: GraphRef | null): GraphRef | null {
@@ -64,14 +65,16 @@ export function PreviewPanel() {
   const editVersion = useEditor((s) => s.editVersion);
   const select = useEditor((s) => s.select);
   const updateNodeData = useEditor((s) => s.updateNodeData);
+  const guides = usePrefs((s) => s.previewGuides);
+  const setPrefs = usePrefs((s) => s.set);
   /** fios do caminho que acabou de tocar animam no grafo */
   const setLivePath = useUi((s) => s.setLivePath);
 
   // sessao no store (sobrevive a destacar/devolver a previa); history/snapshots/prefs sao mutaveis como os refs antigos
-  const { run, animKey, effects, effectsKey, message, playing, cps } = usePreviewSession();
+  const { run, shown, animKey, effects, effectsKey, message, playing, cps } = usePreviewSession();
   const S = usePreviewSession.getState;
   const put = S().set;
-  const setRun = (r: RunState | null) => put({ run: r });
+  const setRun = (r: RunState | null) => put({ run: r, shown: null });
   const setMessage = (m: string) => put({ message: m });
   const setPlaying = (v: boolean) => put({ playing: v });
 
@@ -79,7 +82,23 @@ export function PreviewPanel() {
   const root = useRef<HTMLDivElement>(null);
   const win = () => root.current?.ownerDocument.defaultView ?? window;
   const waitTimer = useRef<number | null>(null);
-  const pendingFrame = useRef(0);
+  /** quadro que entra no proximo desenho, depois do "antes" dele */
+  const next = useRef<{ view: Window; id: number; apply: () => void } | null>(null);
+  const dropNext = () => {
+    next.current?.view.cancelAnimationFrame(next.current.id);
+    next.current = null;
+  };
+  const applyNext = (apply: () => void) => {
+    dropNext();
+    const view = win();
+    next.current = { view, apply, id: view.requestAnimationFrame(() => { next.current = null; apply(); }) };
+  };
+  // destacar ou devolver a previa bem nesse intervalo: o quadro entra ja na sessao, e a outra janela o mostra
+  useEffect(() => () => {
+    const waiting = next.current;
+    dropNext();
+    waiting?.apply();
+  }, []);
 
   // projeto trocado: sessao do zero
   const projectId = project?.meta.projectId ?? null;
@@ -111,11 +130,12 @@ export function PreviewPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run]);
 
-  const show = useCallback((state: RunState, events: GameEvent[], animate = true) => {
+  const show = useCallback((state: RunState, events: GameEvent[], animate = true, node: GraphRef | null = null) => {
     const fx = screenEffectsOf(events);
     const cur = S();
     cur.set({
       run: state,
+      shown: node && refKey(node),
       animKey: animate ? cur.animKey + 1 : cur.animKey,
       effects: fx,
       effectsKey: fx.length ? cur.effectsKey + 1 : cur.effectsKey,
@@ -123,23 +143,44 @@ export function PreviewPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** mudanca feita arrastando na previa: o quadro novo aparece parado, como o autor deixou */
+  const direct = useRef<string | null>(null);
+  /** o que a previa deve mostrar: node e versao do projeto */
+  const keyOf = (target: GraphRef, version: number) => `${refKey(target)}@${version}`;
+  const place = (source: GraphRef, patch: Record<string, unknown>) => {
+    updateNodeData(source, patch);
+    const now = useEditor.getState();
+    const target = now.project && previewTarget(now.project, now.selected);
+    const scene = target && findNode(now.project!, target)?.node.type === 'scene'; // cena toca do comeco, como sempre
+    direct.current = target && !scene ? keyOf(target, now.editVersion) : null;
+  };
+  /** espera antes de mostrar a selecao */
+  const debounce = useRef(0);
+
   /** mostra o estado no node: snapshot valido do historico (R2.1) ou replay */
   const previewNode = useCallback(
-    (target: GraphRef) => {
+    (target: GraphRef, still = false) => {
       if (!project) return;
       const snap = S().snapshots.get(refKey(target));
       if (snap && snap.editVersion === editVersion) {
         present([snap.state], () => {
-          show(snap.state, [], true);
+          show(snap.state, [], true, target);
           setMessage('Mostrando o momento salvo do play atual.');
         });
         return;
       }
       const res = stateAtNode(project, target, { preferredChoices: S().prefs });
+      if (still) {
+        present([res.after], () => {
+          settle(frameOf(res.after));
+          show(res.after, [], false, target);
+        });
+        return;
+      }
       // desenha o "antes" e no proximo frame anima o alvo (toca uma vez e para)
       present([res.before, res.after], () => {
         setRun(res.before);
-        pendingFrame.current = win().requestAnimationFrame(() => show(res.after, res.events, true));
+        applyNext(() => show(res.after, res.events, true, target));
         setMessage(res.message ?? (res.mode === 'replay' ? 'Estado reconstruído desde o Início.' : ''));
       });
     },
@@ -149,7 +190,7 @@ export function PreviewPanel() {
 
   const resetPlay = () => {
     gate.cancel();
-    win().cancelAnimationFrame(pendingFrame.current);
+    dropNext();
     put({ history: [], snapshots: new Map() });
     if (waitTimer.current) win().clearTimeout(waitTimer.current);
   };
@@ -196,12 +237,16 @@ export function PreviewPanel() {
       const sceneId = sceneBefore(found.graph, target.nodeId) ?? target.nodeId;
       const sceneRef = { graphId: target.graphId, nodeId: sceneId };
       resetPlay();
+      // a selecao que ainda esperava a vez perde para o play
+      win().clearTimeout(debounce.current);
+      const pending = previewTarget(project, selected);
+      put({ seenSel: pending && keyOf(pending, editVersion) });
       const res = stateAtNode(project, sceneRef, { preferredChoices: S().prefs });
       const r = advance(project, res.before, { kind: 'continue' });
       present([res.before, r.state], () => {
         remember(r.state);
         setRun(res.before);
-        pendingFrame.current = win().requestAnimationFrame(() => show(r.state, r.events, true));
+        applyNext(() => show(r.state, r.events, true));
         setLivePath(r.path);
         setPlaying(true);
         setMessage(`Tocando desde "${String(findNode(project, sceneRef)?.node.data.name ?? 'Início')}".`);
@@ -224,7 +269,10 @@ export function PreviewPanel() {
     put({ seenEdit: editVersion });
     if (first && S().run) return;
     resetPlay();
-    put({ playing: false, run: null });
+    const target = project && previewTarget(project, selected);
+    // arraste na previa: o quadro fica ate o novo chegar
+    if (target && direct.current === keyOf(target, editVersion)) put({ playing: false });
+    else put({ playing: false, run: null, shown: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editVersion]);
 
@@ -233,7 +281,9 @@ export function PreviewPanel() {
   useEffect(() => {
     if (!project) return;
     const target = previewTarget(project, selected);
-    const key = target && `${refKey(target)}@${editVersion}`;
+    const key = target && keyOf(target, editVersion);
+    const still = !!key && direct.current === key;
+    direct.current = null;
     const remount = !mounted.current; // destacar/devolver: a carga em curso continua
     mounted.current = true;
     if (target ? S().seenSel === key : remount) return;
@@ -243,8 +293,13 @@ export function PreviewPanel() {
       put({ seenSel: null });
     }
     if (!target) return;
+    if (still) {
+      put({ seenSel: key });
+      previewNode(target, true);
+      return;
+    }
     const w = win();
-    const t = w.setTimeout(() => {
+    const t = debounce.current = w.setTimeout(() => {
       put({ seenSel: key });
       const node = findNode(project, target)?.node;
       if (node?.type === 'scene') playScene(target);
@@ -255,7 +310,7 @@ export function PreviewPanel() {
     }, 150);
     return () => {
       w.clearTimeout(t);
-      w.cancelAnimationFrame(pendingFrame.current);
+      dropNext();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.graphId, selected?.nodeId, editVersion]);
@@ -310,6 +365,9 @@ export function PreviewPanel() {
   };
 
   const frame = useMemo(() => (run ? frameOf(run) : null), [run]);
+  // node Camera de ponto selecionado e parado na previa: arrastar e roda mudam o enquadramento dele
+  const picked = project && selected ? findNode(project, selected)?.node : null;
+  const cameraNode = !playing && selected && shown === refKey(selected) && picked?.type === 'camera' && picked.data.mode === 'point' ? selected : null;
 
   if (!project) return null;
   return (
@@ -336,6 +394,10 @@ export function PreviewPanel() {
         >
           <ArrowCounterClockwiseIcon /> Node
         </button>
+        <button className={guides ? 'on' : ''} aria-pressed={guides} aria-label="Guias" title="Linhas de composição. Ao arrastar, o ator gruda nelas, no chão e na altura dos outros; Alt solta"
+          onClick={() => setPrefs({ previewGuides: !guides })}>
+          <GridNineIcon />
+        </button>
         <label className="cps">
           texto
           <input type="range" min={0} max={120} value={cps} onChange={(e) => put({ cps: Number(e.target.value) })} />
@@ -356,13 +418,16 @@ export function PreviewPanel() {
           editable
           hudMock
           highlight={selected}
-          onCharacterMove={(source, x, y) => {
+          guides={guides}
+          onCharacterMove={(source, pose) => {
             const n = findNode(project, source)?.node;
-            if (n?.type === 'showCharacter') updateNodeData(source, { x, y });
+            if (n?.type === 'showCharacter') place(source, pose);
+            else if (n?.type === 'moveCharacter') place(source, 'scale' in pose ? { ...pose, changeScale: true } : pose);
           }}
+          onCamera={cameraNode ? (c) => place(cameraNode, { ...c }) : undefined}
           onCharacterClick={(source) => select(source, true)}
           onTextMove={(source, x, y) => {
-            if (findNode(project, source)?.node.type === 'showText') updateNodeData(source, { x, y });
+            if (findNode(project, source)?.node.type === 'showText') place(source, { x, y });
           }}
           onTextClick={(source) => select(source, true)}
           cardClock={ticking ? 'run' : 'hold'}

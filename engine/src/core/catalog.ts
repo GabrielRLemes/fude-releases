@@ -7,6 +7,7 @@ import {
   DEFAULT_REWIND_CONFIG,
   DEFAULT_SAVE_CONFIG,
 } from './systems/api';
+import { CAMERA_LIMITS } from './fx/camera';
 import { ACT_OPTIONS, normalizeAct } from './fx/acts';
 import { LOOK_LIMITS, LOOK_PRESETS, NEUTRAL_LOOK } from './fx/look';
 import { FX_DEFS, intensityParam, QUICK_FX_OPTIONS, speedParam } from './fx/registry';
@@ -98,6 +99,13 @@ const textReveals = { type: 'Letra por letra', fade: 'Letras surgindo', rise: 'L
 function cardSelect(key: string, label: string, choices: Record<string, string>): FieldDef {
   return { key, label, type: 'select', options: Object.entries(choices).map(([value, label]) => ({ value, label })) };
 }
+const characterMode = { key: 'mode', in: ['character'] };
+const pointMode = { key: 'mode', in: ['point'] };
+const moveFields: FieldDef[] = [
+  { key: 'duration', label: 'Duração (s)', type: 'number', min: CAMERA_LIMITS.duration[0], max: CAMERA_LIMITS.duration[1], step: 0.1 },
+  cardSelect('ease', 'Movimento', { smooth: 'Começa e termina devagar', linear: 'Velocidade constante', in: 'Acelera', out: 'Desacelera' }),
+];
+
 function cardNumber(key: keyof typeof CARD_LIMITS, label: string): FieldDef {
   const [min, max] = CARD_LIMITS[key];
   return { key, label, type: 'number', min, max, step: key === 'dim' ? 0.05 : 0.1 };
@@ -299,6 +307,45 @@ const DEFS: NodeDef[] = [
       { key: 'fade', label: 'Transição (s)', type: 'number', min: 0, step: 0.1 },
     ],
     defaults: () => ({ target: 'world', preset: 'night', intensity: 1, fade: 0.5, ...NEUTRAL_LOOK }),
+  },
+  {
+    type: 'camera',
+    label: 'Câmera',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      cardSelect('mode', 'O que mostrar', { character: 'Personagem', point: 'Ponto da cena', reset: 'Voltar ao normal' }),
+      { key: 'characterId', label: 'Personagem', type: 'character', showIf: characterMode },
+      { ...cardSelect('framing', 'Enquadramento', { face: 'Rosto', bust: 'Meio corpo', body: 'Corpo', custom: 'Escolher altura' }), showIf: characterMode },
+      { key: 'height', label: 'Altura (0 = pés, 1 = cabeça)', type: 'number', min: 0, max: 1, step: 0.01, showIf: [characterMode, { key: 'framing', in: ['custom'] }] },
+      { key: 'x', label: 'Centro na horizontal (%)', type: 'number', min: 0, max: 100, step: 1, showIf: pointMode },
+      { key: 'y', label: 'Centro na vertical (%)', type: 'number', min: 0, max: 100, step: 1, showIf: pointMode },
+      { key: 'zoom', label: 'Zoom', type: 'number', min: CAMERA_LIMITS.zoom[0], max: CAMERA_LIMITS.zoom[1], step: 0.05, showIf: { key: 'mode', in: ['point', 'character'] } },
+      ...moveFields,
+      { key: 'waitMove', label: 'Esperar a câmera chegar', type: 'bool' },
+    ],
+    defaults: () => ({ mode: 'character', characterId: null, framing: 'face', height: 0.82, x: 50, y: 50, zoom: 1.6, duration: 0.8, ease: 'smooth', waitMove: false }),
+  },
+  {
+    type: 'moveCharacter',
+    label: 'Mover personagem',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      { key: 'characterId', label: 'Personagem', type: 'character' },
+      { key: 'x', label: 'Posição horizontal (%)', type: 'number', min: -50, max: 150, step: 1 },
+      { key: 'y', label: 'Posição dos pés (%)', type: 'number', min: -50, max: 150, step: 1 },
+      { key: 'changeScale', label: 'Mudar tamanho', type: 'bool' },
+      { key: 'scale', label: 'Tamanho', type: 'number', min: 0.1, max: 4, step: 0.05, showIf: { key: 'changeScale', in: ['true'] } },
+      cardSelect('side', 'Lado', { keep: 'Manter', normal: 'Original', flip: 'Espelhado' }),
+      ...moveFields,
+      { key: 'waitMove', label: 'Esperar o personagem chegar', type: 'bool' },
+    ],
+    defaults: () => ({ characterId: null, x: 50, y: 100, changeScale: false, scale: 1, side: 'keep', duration: 0.6, ease: 'smooth', waitMove: false }),
   },
   {
     type: 'showCharacter',
@@ -885,6 +932,7 @@ const DEFS: NodeDef[] = [
           { value: 'dim', label: 'Escurecer os outros personagens' },
         ],
       },
+      { key: 'speakerGrow', label: 'Aumentar quem fala (0,3 = 30%)', type: 'number', min: 0, max: 0.3, step: 0.01 },
       { key: 'speakerDim', label: 'Destacar quem fala: quanto escurecer', type: 'number', min: 0, max: 1, step: 0.05 },
     ],
     defaults: () => ({ ...DEFAULT_HUD_CONFIG }),

@@ -29,7 +29,8 @@
 
 /* clima de cor (etapa 9): pega fundo e atores; fala, escolhas, HUD e telas ficam fora.
    Em repouso as camadas nao tem filtro nem z-index: a ordem de pintura e a mesma de antes */
-.stage-look, .stage-back, .stage-back-blur, .look-back, .look-world { position: absolute; inset: 0; }
+.stage-look, .stage-camera, .stage-back, .stage-back-blur, .look-back, .look-world { position: absolute; inset: 0; }
+.stage-camera { transform-origin: 0 0; }
 .look-back, .look-world { pointer-events: none; mix-blend-mode: multiply; }
 .look-world { z-index: 3; }
 .look-tint, .look-vignette { position: absolute; inset: 0; }
@@ -41,6 +42,17 @@
 .char-editable { cursor: grab; }
 .char-editable:active { cursor: grabbing; }
 .char-hl .char-silhouette, .char-hl .char-img { outline: 3px dashed #ffe066; outline-offset: 4px; }
+.char-handle { position: absolute; left: 50%; width: 18px; height: 18px; margin-left: -11px; transform-origin: 50% 100%; border-radius: 50%; background: #ffe066; border: 2px solid #222; cursor: ns-resize; z-index: 1; }
+.char-pose, .stage-lens { position: absolute; z-index: 30; padding: 4px 10px; border-radius: 4px; background: rgba(0,0,0,.8); color: #fff; font: 20px system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+.char-pose { left: 50%; bottom: 40px; transform: translateX(-50%); }
+.stage-lens { left: 16px; top: 16px; }
+/* linhas de composicao (so no editor): tercos, centro e onde o arraste grudou */
+.stage-guides { position: absolute; inset: 0; z-index: 14; pointer-events: none; }
+.stage-guides i, .stage-guides b { position: absolute; background: rgba(255,255,255,.45); box-shadow: 0 0 2px rgba(0,0,0,.7); }
+.stage-guides i { top: 0; bottom: 0; width: 2px; margin-left: -1px; } .stage-guides b { left: 0; right: 0; height: 2px; margin-top: -1px; }
+.stage-guides .mid { opacity: .6; } .stage-guides .on { background: #ffe066; width: auto; }
+.stage-guides .dialogue-box { background: none !important; border: 2px dashed rgba(255,255,255,.45) !important; }
+.stage-guides i.on { width: 3px; } .stage-guides b.on { height: 3px; }
 .char-img { position: relative; height: 620px; }
 .char-img img { height: 100%; display: block; pointer-events: none; }
 .char-silhouette { position: relative; width: 260px; height: 600px; border-radius: 130px 130px 24px 24px; display: flex; flex-direction: column;

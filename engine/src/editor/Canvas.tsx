@@ -75,6 +75,10 @@ export function summarize(project: Project, node: GNode): string {
       const ex = ch?.expressions.find((e) => e.id === d.expressionId)?.name ?? '';
       return `${ch?.name ?? '—'} ${ex} @ ${d.x}%, ${d.y}%`;
     }
+    case 'moveCharacter':
+      return `${charName(d.characterId)} → ${d.x}%, ${d.y}%${d.changeScale === true ? ` ×${d.scale}` : ''} · ${d.duration}s`;
+    case 'camera':
+      return d.mode === 'reset' ? 'voltar ao normal' : `${d.mode === 'point' ? `${d.x}%, ${d.y}%` : charName(d.characterId)} · zoom ${d.zoom}`;
     case 'hideCharacter':
       return charName(d.characterId);
     case 'characterAction':
