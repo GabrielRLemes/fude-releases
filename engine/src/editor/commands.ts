@@ -15,7 +15,9 @@ export const canvasApi: {
   /** centro visivel do grafo */
   centerFlow: () => XY | null;
   fitView: () => void;
-} = { mouseFlow: () => null, centerFlow: () => null, fitView: () => {} };
+  /** tamanho medido de um node do grafo aberto */
+  sizeOf: (id: string) => { w: number; h: number } | null;
+} = { mouseFlow: () => null, centerFlow: () => null, fitView: () => {}, sizeOf: () => null };
 
 /** ultimo ponto do mouse na janela (nao zera ao passar por cima de uma janela flutuante) */
 export const lastMouse: { x: number | null; y: number | null } = { x: null, y: null };
@@ -49,7 +51,7 @@ export function redo() {
  * Grava na area de transferencia do sistema pelo evento `copy` (o Electron nega a API assincrona de
  * clipboard: o app nao pede permissao de leitura). execCommand dispara o evento na hora, dentro do gesto.
  */
-function writeClipboard(text: string): boolean {
+export function writeClipboard(text: string): boolean {
   let done = false;
   const onCopy = (e: ClipboardEvent) => {
     e.clipboardData?.setData('text/plain', text);
@@ -115,17 +117,15 @@ export function frameSelection() {
   const g = activeGraph(s);
   if (!g) return;
   const sel = new Set(s.selection.graphId === g.id ? s.selection.nodes : []);
-  const els = [...document.querySelectorAll<HTMLElement>('.canvas .react-flow__node')].filter((el) => sel.has(el.dataset.id ?? ''));
   const PAD = 24;
   const HEAD = 30;
   let rect: { x: number; y: number; w: number; h: number };
-  if (els.length) {
-    const pos = g.nodes.filter((n) => sel.has(n.id));
-    const size = new Map(els.map((el) => [el.dataset.id!, { w: el.offsetWidth, h: el.offsetHeight }]));
+  const pos = g.nodes.filter((n) => sel.has(n.id));
+  if (pos.length) {
     const x0 = Math.min(...pos.map((n) => n.position.x));
     const y0 = Math.min(...pos.map((n) => n.position.y));
-    const x1 = Math.max(...pos.map((n) => n.position.x + (size.get(n.id)?.w ?? 200)));
-    const y1 = Math.max(...pos.map((n) => n.position.y + (size.get(n.id)?.h ?? 120)));
+    const x1 = Math.max(...pos.map((n) => n.position.x + (canvasApi.sizeOf(n.id)?.w ?? 200)));
+    const y1 = Math.max(...pos.map((n) => n.position.y + (canvasApi.sizeOf(n.id)?.h ?? 120)));
     rect = { x: Math.round(x0 - PAD), y: Math.round(y0 - PAD - HEAD), w: Math.round(x1 - x0 + 2 * PAD), h: Math.round(y1 - y0 + 2 * PAD + HEAD) };
   } else {
     const c = canvasApi.centerFlow() ?? { x: 0, y: 0 };

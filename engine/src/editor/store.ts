@@ -4,6 +4,7 @@
 import { create } from 'zustand';
 import { getDef, socketOf } from '../core/catalog';
 import { edgePoints, graphById as graphOf, graphFrames } from '../core/graph';
+import { splitLine } from '../core/script';
 import { newId } from '../core/ids';
 import type { Asset, Character, GEdge, GNode, Graph, GraphFrame, GraphRef, Project, VariableDef } from '../core/types';
 import { canConnect } from '../core/validate';
@@ -44,6 +45,9 @@ export interface EditorState {
   moveNodes(graphId: string, moves: { id: string; position: XY }[]): void;
   replacedBy(graphId: string, e: Link): GEdge | null;
   reconnect(graphId: string, edgeId: string, e: Link): string | null;
+  insertLines(after: GraphRef, handle: string, lines: Line[], newCharacters?: Character[]): GraphRef[];
+  splitDialogue(ref: GraphRef, at: number): GraphRef | null;
+  removeLine(ref: GraphRef): GraphRef | null;
   insertOnEdge(graphId: string, nodeId: string, edgeId: string): boolean;
   connectNew(type: string, at: XY, end: End): string | null;
   addFrame(graphId: string, rect: FrameRect, title?: string): string;
@@ -142,6 +146,72 @@ function link(graph: Graph, e: Link, id: string, old?: GEdge) {
     else if (replaces(x)) graph.edges.splice(i, 1);
   }
   if (!old) graph.edges.push(edge);
+}
+
+type Line = { speakerId: string | null; text: string };
+
+/** falas lado a lado antes de comecar outra fileira embaixo */
+const ROW = 8;
+/** comeco da fileira que termina neste node: falas ligadas, uma a direita da outra */
+function rowOf(graph: Graph, node: GNode): XY[] {
+  const row = [node.position];
+  for (let n: GNode | undefined = node; n && row.length < ROW;) {
+    const id: string = n.id;
+    const from = graph.edges.find(e => e.target === id && e.targetHandle === 'in')?.source;
+    n = graph.nodes.find(x => x.id === from);
+    if (!n || n.position.y !== node.position.y || n.position.x >= row[0]!.x) break;
+    row.unshift(n.position);
+  }
+  return row.map(p => ({ ...p }));
+}
+
+function insertDraft(p: Project, after: GraphRef, handle: string, lines: Line[], characters: Character[] = []) {
+  const graph = graphOf(p, after.graphId);
+  const anchor = graph?.nodes.find(n => n.id === after.nodeId);
+  if (!graph || graph.kind !== 'story' || !anchor || !lines.length ||
+      socketOf(anchor.type, anchor.data, 'out', handle)?.kind !== 'flow') return [];
+
+  const old = graph.edges.find(e => e.source === anchor.id && e.sourceHandle === handle);
+  const rects = graph.nodes.map(n => {
+    const size = estimateSize(n.type);
+    const rows = getDef(n.type)?.outputs(n.data).length ?? 0;
+    return { ...n.position, w: size.w, h: Math.max(size.h, 92 + rows * 18) };
+  });
+  const size = estimateSize('dialogue');
+  const def = getDef('dialogue')!;
+  let previous = anchor;
+  let row = rowOf(graph, anchor);
+  const refs: GraphRef[] = [];
+  for (const line of lines) {
+    const last = row.at(-1)!;
+    const want = row.length < ROW ? { x: last.x + size.w + 48, y: last.y } : { x: row[0]!.x, y: last.y + size.h + 72 };
+    const position = freeSpot(want, size, rects);
+    if (position.y === last.y && position.x > last.x) row.push(position);
+    else row = [position];
+    rects.push({ ...position, ...size });
+    const node = { id: newId('n'), type: 'dialogue', position, data: { ...def.defaults(), ...line } };
+    graph.nodes.push(node);
+    refs.push({ graphId: graph.id, nodeId: node.id });
+    const to = { target: node.id, targetHandle: 'in' };
+    if (previous === anchor) {
+      link(graph, { ...old, source: anchor.id, sourceHandle: handle, ...to }, old?.id ?? newId('e'), old);
+    } else {
+      // As portas entre duas falas novas estão livres. Evita varrer o grafo a cada linha.
+      graph.edges.push({ id: newId('e'), source: previous.id, sourceHandle: 'out', ...to });
+    }
+    previous = node;
+  }
+  if (old) link(graph, {
+    source: previous.id, sourceHandle: 'out', target: old.target, targetHandle: old.targetHandle,
+  }, newId('e'));
+  if (characters.length) {
+    const ids = new Set(p.characters.map(c => c.id));
+    for (const c of characters) if (!ids.has(c.id)) {
+      ids.add(c.id);
+      p.characters.push(c);
+    }
+  }
+  return refs;
 }
 
 export const useEditor = create<EditorState>((set, get) => {
@@ -402,6 +472,52 @@ export const useEditor = create<EditorState>((set, get) => {
       }
       get().commit('Religar fio', proj => link(graphOf(proj, graphId)!, { ...old, ...e }, edgeId, old), { graphId });
       return edgeId;
+    },
+    insertLines(after, handle, lines, newCharacters) {
+      let refs: GraphRef[] = [];
+      get().commit(lines.length === 1 ? 'Inserir fala' : 'Colar falas', p => {
+        refs = insertDraft(p, after, handle, lines, newCharacters);
+      }, { graphId: after.graphId });
+      return refs;
+    },
+    splitDialogue(ref, at) {
+      let result: GraphRef | null = null;
+      get().commit('Dividir fala', p => {
+        const node = graphOf(p, ref.graphId)?.nodes.find(n => n.id === ref.nodeId);
+        if (node?.type !== 'dialogue') return;
+        const [left, text] = splitLine(String(node.data.text ?? ''), at);
+        const speakerId = typeof node.data.speakerId === 'string' ? node.data.speakerId : null;
+        result = insertDraft(p, ref, 'out', [{ speakerId, text }])[0] ?? null;
+        if (!result) return;
+        // as duas metades falam do mesmo jeito; o atraso fica so na primeira
+        const g = graphOf(p, ref.graphId)!;
+        const made = g.nodes.find(n => n.id === result!.nodeId)!;
+        const { speed, reveal, place } = node.data;
+        Object.assign(made.data, { speed, reveal, place });
+        for (const e of g.edges.filter(e => e.target === node.id && e.targetHandle !== 'in')) {
+          g.edges.push({ ...e, id: newId('e'), target: made.id, points: undefined });
+        }
+        node.data.text = left;
+      }, { graphId: ref.graphId });
+      return result;
+    },
+    removeLine({ graphId, nodeId }) {
+      let previous: GraphRef | null = null;
+      get().commit('Apagar fala', p => {
+        const g = graphOf(p, graphId);
+        if (!g || !g.nodes.some(n => n.id === nodeId && n.type === 'dialogue')) return;
+        const out = g.edges.find(e => e.source === nodeId && e.sourceHandle === 'out');
+        const inputs = g.edges.filter(e => e.target === nodeId && e.targetHandle === 'in' && e.source !== nodeId);
+        if (inputs[0]) previous = { graphId, nodeId: inputs[0].source };
+        if (out && out.target !== nodeId) {
+          for (const edge of inputs) {
+            link(g, { ...edge, target: out.target, targetHandle: out.targetHandle }, edge.id, edge);
+          }
+        }
+        g.edges = g.edges.filter(e => e.source !== nodeId && e.target !== nodeId);
+        g.nodes = g.nodes.filter(n => n.id !== nodeId);
+      }, { graphId });
+      return previous;
     },
     insertOnEdge(graphId, nodeId, edgeId) {
       const p = get().project;

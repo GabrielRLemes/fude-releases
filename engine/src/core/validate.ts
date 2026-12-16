@@ -9,7 +9,7 @@ import { LOOK_PRESETS } from './fx/look';
 import { isHexColor, transitionDef } from './fx/transitions';
 import { fxDef, normalizeQuickEffect } from './fx/registry';
 import { projectRefs } from './refs';
-import type { GraphRef, Project, Transition, ValidationIssue } from './types';
+import type { GNode, GraphRef, Project, Transition, ValidationIssue } from './types';
 import { OPS_BY_TYPE } from './types';
 
 type Items = { id: string; [k: string]: unknown }[];
@@ -38,7 +38,13 @@ export function validateProject(project: Project): ValidationIssue[] {
 
   for (const graph of project.graphs) {
     const graphCount = new Map<string, number>();
-    const nodeIds = new Set(graph.nodes.map((n) => n.id));
+    // indices: capitulo com milhares de falas nao pode varrer todos os fios a cada node
+    const nodes = new Map<string, GNode>();
+    for (const n of graph.nodes) if (!nodes.has(n.id)) nodes.set(n.id, n); // id repetido: vale o primeiro, como em todo o resto
+    const links = new Map<string, number>();
+    const port = (side: 'out' | 'in', nodeId: string, handle: string) => JSON.stringify([side, nodeId, handle]);
+    for (const e of graph.edges)
+      for (const k of [port('out', e.source, e.sourceHandle), port('in', e.target, e.targetHandle)]) links.set(k, (links.get(k) ?? 0) + 1);
 
     for (const node of graph.nodes) {
       const ref = { graphId: graph.id, nodeId: node.id };
@@ -100,7 +106,7 @@ export function validateProject(project: Project): ValidationIssue[] {
       // saidas flow nao ligadas / ligadas mais de uma vez
       for (const s of def.outputs(d)) {
         if (s.kind !== 'flow') continue;
-        const n = graph.edges.filter((e) => e.source === node.id && e.sourceHandle === s.id).length;
+        const n = links.get(port('out', node.id, s.id)) ?? 0;
         if (n === 0 && s.id !== 'fallback' && s.id !== 'none' && s.id !== 'back')
           warn(`"${def.label}": saída ${s.label || s.id} não está ligada.`, ref);
         if (n > 1) err(`"${def.label}": saída ${s.label || s.id} tem mais de uma ligação.`, ref);
@@ -108,7 +114,7 @@ export function validateProject(project: Project): ValidationIssue[] {
       // entradas de dados simples com mais de uma aresta
       for (const s of def.inputs(d)) {
         if (s.kind !== 'data' || s.multi) continue;
-        const n = graph.edges.filter((e) => e.target === node.id && e.targetHandle === s.id).length;
+        const n = links.get(port('in', node.id, s.id)) ?? 0;
         if (n > 1) err(`"${def.label}": entrada ${s.label} aceita só uma ligação.`, ref);
       }
       // referencias
@@ -143,12 +149,12 @@ export function validateProject(project: Project): ValidationIssue[] {
     // arestas: existencia, handles validos e tipos compativeis
     for (const e of graph.edges) {
       const ref = { graphId: graph.id, nodeId: e.target };
-      if (!nodeIds.has(e.source) || !nodeIds.has(e.target)) {
+      const src = nodes.get(e.source);
+      const tgt = nodes.get(e.target);
+      if (!src || !tgt) {
         err('Ligação aponta para node inexistente.', ref);
         continue;
       }
-      const src = graph.nodes.find((n) => n.id === e.source)!;
-      const tgt = graph.nodes.find((n) => n.id === e.target)!;
       const so = socketOf(src.type, src.data, 'out', e.sourceHandle);
       const ti = socketOf(tgt.type, tgt.data, 'in', e.targetHandle);
       if (!so || !ti) {
@@ -158,10 +164,12 @@ export function validateProject(project: Project): ValidationIssue[] {
       if (so.kind !== ti.kind || (so.kind === 'data' && so.dataType !== ti.dataType))
         err('Ligação entre tipos incompatíveis.', ref);
     }
-    // ciclos de dados
+    // ciclos de dados: so entre nodes puros, nada de fluxo entra num deles
+    const pure = (id: string) => !!getDef(nodes.get(id)?.type ?? '')?.pure;
     for (const e of graph.edges) {
+      if (!pure(e.source) || !pure(e.target)) continue;
       const others = { ...graph, edges: graph.edges.filter((x) => x !== e) };
-      if (wouldCreateDataCycle(others, e.source, e.target) && getDef(graph.nodes.find((n) => n.id === e.source)?.type ?? '')?.pure)
+      if (wouldCreateDataCycle(others, e.source, e.target))
         err('Ciclo entre nodes de dados.', { graphId: graph.id, nodeId: e.source });
     }
   }

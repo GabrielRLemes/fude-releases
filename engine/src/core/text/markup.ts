@@ -189,6 +189,40 @@ export function wordSpans(glyphs: Glyph[]): { start: number; end: number }[] {
   return spans;
 }
 
+const TAG = /^(\/)?([a-z]+)(?:=(.*))?$/;
+
+/** O cursor usa índices UTF-16. Dentro de um token, avança até o fim dele. */
+export function splitLine(text: string, at: number): [string, string] {
+  if (at <= 0) return ['', text];
+  if (at >= text.length) return [text, ''];
+  const part = segmenter?.segment(text).containing(at);
+  if (part && part.index < at) at = part.index + part.segment.length;
+  else if (!segmenter && /[\uDC00-\uDFFF]/.test(text[at]!)) at++;
+  const stack: { name: string; raw: string }[] = [];
+  const tokens = /\[\[|\[[^\[\]{}]*\]|\{[A-Za-z_]\w*\}/g;
+  for (const token of text.matchAll(tokens)) {
+    const start = token.index!;
+    if (start >= at) break;
+    const raw = token[0];
+    const m = TAG.exec(raw.slice(1, -1));
+    const name = m?.[2] ?? '';
+    if (raw.startsWith('[') && raw !== '[[') {
+      if (!m) continue;
+      if (m[1]) {
+        const idx = stack.map(t => t.name).lastIndexOf(name);
+        if (idx < 0 || m[3] !== undefined) continue;
+        stack.splice(idx);
+      } else if (SPAN_TAGS.has(name) && validValue(name, m[3])) stack.push({ name, raw });
+      else if (name !== 'pause' || m[3] === undefined || !validValue(name, m[3])) continue;
+    }
+    at = Math.max(at, start + raw.length);
+  }
+  if (at >= text.length) return [text, ''];
+  const open = stack.map(t => t.raw).join('');
+  const close = stack.reverse().map(t => '[/' + t.name + ']').join('');
+  return [text.slice(0, at) + close, open + text.slice(at)];
+}
+
 export function parseMarkup(input: string): ParsedText {
   const glyphs: Glyph[] = [];
   const stack: Frame[] = [];
@@ -235,7 +269,7 @@ export function parseMarkup(input: string): ParsedText {
       pushText(input.slice(i, close + 1));
       i = close + 1;
     };
-    const m = /^(\/)?([a-z]+)(?:=(.*))?$/.exec(raw);
+    const m = TAG.exec(raw);
     if (!m) {
       literal();
       continue;
@@ -265,9 +299,17 @@ export function parseMarkup(input: string): ParsedText {
   return { glyphs, trailingPause: pendingPause };
 }
 
-/** Texto puro, sem marcacao (para log, metadados de save e acessibilidade). */
+const plain = new Map<string, string>();
+
+/** Texto puro, sem marcacao (para log, metadados de save e acessibilidade). Guarda os ultimos: o editor pede o capitulo todo a cada letra. */
 export function stripMarkup(input: string): string {
-  return parseMarkup(input).glyphs.map((g) => g.ch).join('');
+  let out = plain.get(input);
+  if (out === undefined) {
+    out = parseMarkup(input).glyphs.map((g) => g.ch).join('');
+    if (plain.size >= 8000) plain.clear();
+    plain.set(input, out);
+  }
+  return out;
 }
 
 /** Tempo total de digitacao (s) dado caracteres/segundo base. 0 cps = instantaneo. */

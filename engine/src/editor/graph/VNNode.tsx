@@ -3,7 +3,7 @@
 
 import { CaretDownIcon, CaretRightIcon, WarningIcon } from '@phosphor-icons/react';
 import { Handle, Position, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/react';
-import { memo, useEffect } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type { NodeDef, SocketDef } from '../../core/catalog';
 import type { GNode } from '../../core/types';
 import { NodeIcon } from '../icons';
@@ -23,8 +23,15 @@ export const VNNodeView = memo(function VNNodeView({ id, data, selected }: NodeP
   const collapsed = node.collapsed === true;
   const help = helpOf(node.type);
   const updateInternals = useUpdateNodeInternals();
-  // portas mudam de lugar ao recolher: o React Flow precisa medir de novo para os fios acompanharem
-  useEffect(() => updateInternals(id), [collapsed, id, updateInternals]);
+  // portas mudam de lugar ao recolher e ao ganhar ou perder opcoes: o React Flow precisa medir de novo para os fios
+  // acompanharem (ao nascer ele ja mede sozinho; pedir de novo em cada node novo custa o grafo inteiro vezes ele mesmo)
+  const ports = `${collapsed}|${ins.map((s) => s.id).join()}|${outs.map((s) => s.id).join()}`;
+  const measured = useRef(ports);
+  useEffect(() => {
+    if (measured.current === ports) return;
+    measured.current = ports;
+    updateInternals(id);
+  }, [ports, id, updateInternals]);
 
   // node arrastado sobre um fio: acende as portas que vao ligar
   const hint = useUi((s) => (s.insertHint?.nodeId === node.id ? s.insertHint : null));

@@ -42,6 +42,7 @@ import { askConfirm } from './dialogs';
 import { canInsert } from './edit/compat';
 import { GestureLayer, onEmpty } from './graph/Gestures';
 import { centerWant } from './graph/place';
+import { reuse } from './graph/reuse';
 import { VNEdge, type EdgeKind, type VNEdgeType } from './graph/VNEdge';
 import { FRAME_PREFIX, VNFrameView, type VNFrameData } from './graph/VNFrame';
 import { VNNodeView, type VNData } from './graph/VNNode';
@@ -159,6 +160,13 @@ const edgeTypes = { vn: VNEdge };
 type AnyNode = Node<VNData, 'vn'> | Node<VNFrameData, 'frame'>;
 type XY = { x: number; y: number };
 
+/** acima disto o grafo so desenha os nodes que aparecem na tela */
+const MANY = 150;
+
+/** node que mudou de texto ou de selecao mantem a medida: se o tamanho mudar, o React Flow percebe sozinho */
+const keepMeasure = (old: AnyNode, now: AnyNode): AnyNode =>
+  old.type === 'vn' && now.type === 'vn' && old.data.graphId === now.data.graphId ? { ...now, measured: old.measured } : now;
+
 const isFrame = (id: string) => id.startsWith(FRAME_PREFIX);
 const frameId = (id: string) => id.slice(FRAME_PREFIX.length);
 
@@ -253,7 +261,7 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
   const [nodes, setNodes] = useState<AnyNode[]>(derived);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
-  useEffect(() => setNodes(derived), [derived]);
+  useEffect(() => setNodes((now) => reuse(now, derived, keepMeasure)), [derived]);
 
   const derivedEdges = useMemo<VNEdgeType[]>(() => {
     if (!graph) return [];
@@ -302,7 +310,7 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
   const [edges, setEdges] = useState<VNEdgeType[]>(derivedEdges);
   const edgesRef = useRef(edges);
   edgesRef.current = edges;
-  useEffect(() => setEdges(derivedEdges), [derivedEdges]);
+  useEffect(() => setEdges((now) => reuse(now, derivedEdges)), [derivedEdges]);
 
   /** leva a selecao local (cliques do React Flow) para a store */
   const syncSelection = useCallback(
@@ -587,10 +595,16 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
       return { x: c.x + 100, y: c.y + 60 };
     };
     canvasApi.fitView = () => void rf.fitView({ duration: 300 });
+    // pela medida do React Flow: em capitulo grande, node fora da vista nao esta na pagina
+    canvasApi.sizeOf = (id) => {
+      const m = rf.getInternalNode(id)?.measured;
+      return m?.width && m.height ? { w: m.width, h: m.height } : null;
+    };
     return () => {
       canvasApi.mouseFlow = () => null;
       canvasApi.centerFlow = () => null;
       canvasApi.fitView = () => {};
+      canvasApi.sizeOf = () => null;
     };
   }, [rf, paneVisible]);
 
@@ -679,6 +693,8 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
         }}
         onNodeContextMenu={nodeMenu}
         onEdgeContextMenu={edgeMenu}
+        // capitulo enorme: so desenha o que esta na vista (senao cada letra digitada passa por todos os nodes)
+        onlyRenderVisibleElements={graph.nodes.length > MANY}
         deleteKeyCode={null}
         selectionKeyCode={null}
         selectionOnDrag={false}
