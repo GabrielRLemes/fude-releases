@@ -9,6 +9,7 @@ import { Inspector } from '../Inspector';
 import { InterfacePanel } from '../InterfacePanel';
 import { Palette } from '../Palette';
 import { ChaptersPanel, ChapterSelect } from '../panels/ChaptersPanel';
+import { ComparePanel } from '../panels/ComparePanel';
 import { EndingsPanel } from '../panels/EndingsPanel';
 import { PathPanel } from '../panels/PathPanel';
 import { ScriptPanel } from '../panels/ScriptPanel';
@@ -94,6 +95,8 @@ export function PanelView({ id }: { id: PanelId }) {
       return <PathPanel />;
     case 'endings':
       return <EndingsPanel />;
+    case 'compare':
+      return <ComparePanel />;
     case 'script':
       return <ScriptPanel />;
     case 'storyboard':

@@ -1,65 +1,32 @@
 // Finais (etapa 16): quais finais o jogador alcanca, por qual caminho, e onde trava o que nao tem caminho.
 // Tambem abre a trilha de uma partida. So simula: nao mexe em saves nem no projeto.
 
-import { CaretDownIcon, CaretRightIcon, FolderOpenIcon, GraphIcon, MagnifyingGlassIcon, PlayIcon, StopIcon, XIcon } from '@phosphor-icons/react';
+import { CaretDownIcon, CaretRightIcon, ColumnsIcon, FolderOpenIcon, GraphIcon, MagnifyingGlassIcon, PlayIcon, StopIcon, XIcon } from '@phosphor-icons/react';
 import { useRef, useState } from 'react';
-import { create } from 'zustand';
-import { getDef } from '../../core/catalog';
 import { findNode } from '../../core/graph';
-import { followRoute, gameStart, parseRouteFile, type Blocked, type EndingResult, type Exploration, type FollowResult, type Route, type RoutePick } from '../../core/routes';
-import { stripMarkup } from '../../core/text/markup';
-import { refKey, type GraphRef, type Project } from '../../core/types';
-import { usePreviewSession } from '../../preview/previewSession';
-import { summarize } from '../Canvas';
+import { followRoute, gameStart, parseRouteFile, type Blocked, type EndingResult, type Exploration } from '../../core/routes';
+import { refKey, type Project } from '../../core/types';
+import { closeTrail, compareWith, endingSource, MAX_OPENED, sides, useCompare, useOpened, type Opened, type Source } from '../compareStore';
 import { notify } from '../dialogs';
 import { FudeEmpty } from '../fude';
-import { reveal } from '../layout/reveal';
 import { searchMore, startSearch, stopSearch, useRouteSearch } from '../routeSearch';
+import { broken, exitName, nodeName, pickName, showRoute } from '../routeShow';
 import { useEditor } from '../store';
 import { OP, plural, say } from './PathPanel';
 
 const MAX_FILE = 1_000_000;
 
-/** trilha aberta: fica na sessao, o painel pode ser trocado de lugar */
-interface Opened { name: string; route: Route; at: GraphRef | null; result: FollowResult; projectId: string; editVersion: number }
-const useOpened = create<{ opened: Opened | null }>(() => ({ opened: null }));
-
-const nodeName = (project: Project, ref: GraphRef) => {
-  const node = findNode(project, ref)?.node;
-  if (!node) return 'node apagado';
-  const about = summarize(project, node);
-  return `${getDef(node.type)?.label ?? node.type}${about ? `: ${about}` : ''}`;
-};
-const exitName = (project: Project, ref: GraphRef, exit: string) => {
-  const node = findNode(project, ref)?.node;
-  return stripMarkup(String((node && getDef(node.type)?.outputs(node.data).find((s) => s.id === exit)?.label) || exit));
-};
-const pickName = (project: Project, p: RoutePick) => exitName(project, p.ref, `out:${p.optionId}`);
-
-/** leva a previa ao fim do caminho exato */
-function showRoute(project: Project, route: Route, result: FollowResult, message: string) {
-  const { editVersion, select } = useEditor.getState();
-  // previa que nunca abriu ainda nao tem sessao deste projeto, e comecar uma apagaria o pedido
-  const session = usePreviewSession.getState();
-  if (session.projectId !== project.meta.projectId) session.reset(project.meta.projectId);
-  reveal('preview', 'rightTop');
-  if (result.at && findNode(project, result.at)) select(result.at, true);
-  session.set({ travel: { result, start: route.start, message, playing: false, projectId: project.meta.projectId, editVersion } });
-}
-
-function broken(project: Project, route: Route, r: FollowResult): string {
-  const n = (r.brokenAt ?? 0) + 1;
-  if (r.why === 'start') return 'O começo desta trilha não existe mais no projeto.';
-  const pick = route.picks[n - 1];
-  if (!pick) return r.why === 'node' || r.why === 'stuck' ? 'As escolhas valem, mas a história não chega mais ao ponto onde a partida estava.' : 'As escolhas valem, mas a história deu voltas demais depois delas.';
-  const which = `Escolha ${n} de ${route.picks.length}`;
-  switch (r.why) {
-    case 'node': return `${which}: a história não chega mais a ela. O node foi apagado ou o caminho mudou.`;
-    case 'option': return `${which}: esta opção não existe mais.`;
-    case 'hidden': return `${which}: a opção "${pickName(project, pick)}" agora fica escondida.`;
-    case 'limit': return `${which}: a história deu voltas demais e parei de seguir.`;
-    default: return `${which}: a história para antes de chegar lá.`;
-  }
+/** primeiro clique = rota A, segundo = rota B */
+function CompareButton({ source, disabled }: { source: Source; disabled: boolean }) {
+  const { a, b } = sides(useCompare(), useEditor((s) => s.project));
+  const side = a?.key === source.key ? 'A' : b?.key === source.key ? 'B' : null;
+  const waiting = a && !b;
+  return (
+    <button className={side ? 'on' : ''} aria-pressed={!!side} disabled={disabled} onClick={() => compareWith(source)}
+      title={waiting ? (side ? 'Desistir desta rota' : `Comparar com "${a.name}"`) : 'Comparar com outra rota: escolha esta e depois a outra'}>
+      <ColumnsIcon /> {side ? `Rota ${side}` : waiting ? 'Comparar com A' : 'Comparar'}
+    </button>
+  );
 }
 
 function Why({ project, at }: { project: Project; at: Blocked }) {
@@ -108,10 +75,29 @@ function Ending({ project, end, stale, over }: { project: Project; end: EndingRe
             showRoute(project, route, result, result.ok ? `Caminho até "${end.name}".` : 'O caminho não chegou ao final.');
           }}><PlayIcon weight="fill" /> Ver na prévia</button>
         )}
+        {route && <CompareButton disabled={stale} source={endingSource(end)} />}
       </div>
       {open && more && (end.status === 'found'
         ? <ol className="ending-picks">{picks.map((p, i) => <li key={i}><button className="path-go" title="Ir à escolha" onClick={() => select(p.ref, true)}><span>{pickName(project, p)}</span></button></li>)}</ol>
         : <div className="ending-why">{blocked.map((b) => <Why key={refKey(b.ref) + b.exit} project={project} at={b} />)}</div>)}
+    </div>
+  );
+}
+
+function TrailCard({ project, trail, old }: { project: Project; trail: Opened; old: boolean }) {
+  const put = (next: Opened) => useOpened.setState((s) => ({ list: s.list.map((t) => (t.key === trail.key ? next : t)) }));
+  const { name, route, at, result } = trail;
+  return (
+    <div className={`path-verdict ${result.ok ? 'ok' : 'warn'} ending-file`}>
+      <b>{name} · {plural(route.picks.length, 'escolha', 'escolhas')}</b>
+      <span>{old ? 'O projeto mudou depois que abri esta trilha.' : result.ok ? 'Todas as escolhas ainda valem.' : broken(project, route, result)}</span>
+      <div className="ending-file-go">
+        {old
+          ? <button onClick={() => put({ ...trail, result: followRoute(project, route, at ?? undefined), editVersion: useEditor.getState().editVersion })}>Conferir de novo</button>
+          : <button onClick={() => showRoute(project, route, result, result.ok ? 'Onde a partida estava.' : 'A trilha valeu até aqui.')}><PlayIcon weight="fill" /> Ver na prévia</button>}
+        <CompareButton disabled={false} source={trail} />
+        <button className="icon" title="Fechar a trilha" aria-label="Fechar a trilha" onClick={() => closeTrail(trail.key)}><XIcon /></button>
+      </div>
     </div>
   );
 }
@@ -132,32 +118,34 @@ export function EndingsPanel() {
   const project = useEditor((s) => s.project);
   const editVersion = useEditor((s) => s.editVersion);
   const search = useRouteSearch();
-  const opened = useOpened((s) => s.opened);
+  const opened = useOpened((s) => s.list);
   const file = useRef<HTMLInputElement>(null);
   if (!project) return null;
   const mine = search.projectId === project.meta.projectId;
   const result = mine ? search.result : null;
   const running = mine && search.running;
   const stale = mine && search.editVersion !== editVersion;
-  const trail = opened?.projectId === project.meta.projectId ? opened : null;
-  const trailOld = !!trail && trail.editVersion !== editVersion;
+  const trails = opened.filter((t) => t.projectId === project.meta.projectId);
 
-  const follow = (name: string, route: Route, at: GraphRef | null) => {
-    const now = useEditor.getState();
-    const r = followRoute(now.project!, route, at ?? undefined);
-    useOpened.setState({ opened: { name, route, at, result: r, projectId: now.project!.meta.projectId, editVersion: now.editVersion } });
-    return r;
-  };
-  const openFile = async (f: File | undefined) => {
-    if (!f) return;
-    if (f.size > MAX_FILE) return void notify('Este arquivo é grande demais para ser uma trilha.');
-    const r = parseRouteFile(await f.text().catch(() => ''));
-    const now = useEditor.getState().project;
-    if (!now) return;
-    if (!r.ok) return void notify(`Não deu para abrir a trilha: ${r.error}`);
-    if (r.value.projectId !== now.meta.projectId) return void notify('Esta trilha é de outro projeto. Abra o projeto dela primeiro.');
-    const res = follow(f.name, r.value.route, r.value.at);
-    showRoute(now, r.value.route, res, res.ok ? 'Onde a partida estava.' : 'A trilha valeu até aqui.');
+  const openFiles = async (files: File[]) => {
+    for (const f of files) {
+      if (f.size > MAX_FILE) { await notify(`"${f.name}" é grande demais para ser uma trilha.`); continue; }
+      const r = parseRouteFile(await f.text().catch(() => ''));
+      const { project: now, editVersion: version } = useEditor.getState();
+      if (!now) return;
+      if (!r.ok) { await notify(`Não deu para abrir "${f.name}": ${r.error}`); continue; }
+      if (r.value.projectId !== now.meta.projectId) { await notify(`"${f.name}" é de outro projeto. Abra o projeto dela primeiro.`); continue; }
+      const { route, at } = r.value;
+      const list = useOpened.getState().list.filter((t) => t.projectId === now.meta.projectId);
+      // o mesmo caminho aberto de novo nao ocupa outra vaga
+      const same = JSON.stringify([f.name, route, at]);
+      const old = list.find((t) => JSON.stringify([t.name, t.route, t.at]) === same);
+      if (!old && list.length >= MAX_OPENED) return void notify(`Dá para deixar ${MAX_OPENED} trilhas abertas. Feche uma para abrir "${f.name}".`);
+      const result = followRoute(now, route, at ?? undefined);
+      const trail: Opened = { key: old?.key ?? `file:${crypto.randomUUID()}`, name: f.name, route, at, result, projectId: now.meta.projectId, editVersion: version };
+      useOpened.setState({ list: old ? list.map((t) => (t === old ? trail : t)) : [...list, trail] });
+      showRoute(now, route, result, result.ok ? 'Onde a partida estava.' : 'A trilha valeu até aqui.');
+    }
   };
 
   return (
@@ -170,23 +158,12 @@ export function EndingsPanel() {
         <button className={search.onGraph ? 'on' : ''} aria-pressed={search.onGraph} disabled={!result}
           title="Apaga no grafo os nodes e as saídas por onde a busca não passou. Não muda o projeto"
           onClick={() => useRouteSearch.setState({ onGraph: !search.onGraph })}><GraphIcon /> Mostrar no grafo</button>
-        <button title="Abrir um arquivo .fudetrilha salvo no jogo e ver onde a partida estava" onClick={() => file.current?.click()}><FolderOpenIcon /> Abrir trilha</button>
-        <input ref={file} type="file" hidden accept=".fudetrilha" onChange={(e) => { void openFile(e.target.files?.[0]); e.target.value = ''; }} />
+        <button title={`Abrir arquivos .fudetrilha salvos no jogo e ver onde a partida estava (até ${MAX_OPENED})`} onClick={() => file.current?.click()}><FolderOpenIcon /> Abrir trilha</button>
+        <input ref={file} type="file" multiple hidden accept=".fudetrilha" onChange={(e) => { void openFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
       </div>
-      {trail && (
-        <div className={`path-verdict ${trail.result.ok ? 'ok' : 'warn'} ending-file`}>
-          <b>{trail.name} · {plural(trail.route.picks.length, 'escolha', 'escolhas')}</b>
-          <span>{trailOld ? 'O projeto mudou depois que abri esta trilha.' : trail.result.ok ? 'Todas as escolhas ainda valem.' : broken(project, trail.route, trail.result)}</span>
-          <div className="ending-file-go">
-            {trailOld
-              ? <button onClick={() => follow(trail.name, trail.route, trail.at)}>Conferir de novo</button>
-              : <button onClick={() => showRoute(project, trail.route, trail.result, trail.result.ok ? 'Onde a partida estava.' : 'A trilha valeu até aqui.')}><PlayIcon weight="fill" /> Ver na prévia</button>}
-            <button className="icon" title="Fechar a trilha" aria-label="Fechar a trilha" onClick={() => useOpened.setState({ opened: null })}><XIcon /></button>
-          </div>
-        </div>
-      )}
+      {trails.map((t) => <TrailCard key={t.key} project={project} trail={t} old={t.editVersion !== editVersion} />)}
       {!mine || (!result && !running) ? (
-        !trail && <FudeEmpty kind="vazio-previa" compact>
+        !trails.length && <FudeEmpty kind="vazio-previa" compact>
           <b>{gameStart(project) ? 'A quais finais dá para chegar?' : 'Não achei o começo do jogo'}</b>
           <span>{gameStart(project) ? 'Testo as escolhas desde o começo do jogo e mostro o caminho de cada final.' : 'Ligue um Novo jogo a um node Início, ou crie um capítulo com Início.'}</span>
         </FudeEmpty>

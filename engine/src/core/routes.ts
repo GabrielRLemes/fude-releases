@@ -7,7 +7,9 @@ import { trimHistory } from './walk';
 export { parseRouteFile, routeFile, type RouteFile } from './routeFile';
 
 export interface RoutePick { ref: GraphRef; optionId: ID }
-export interface Route { start: GraphRef; picks: RoutePick[] }
+// Apenas para navegar no storyboard. Nunca faz parte do formato da trilha.
+export const targetStep = Symbol('targetStep');
+export interface Route { start: GraphRef; picks: RoutePick[]; [targetStep]?: number }
 
 const same = (a: GraphRef, b: GraphRef) => a.graphId === b.graphId && a.nodeId === b.nodeId;
 const output = (ref: GraphRef, handle: string) => `${refKey(ref)}|${handle}`;
@@ -263,7 +265,8 @@ export interface FollowResult {
   at: GraphRef | null; step?: TrailStep; brokenAt?: number; why?: RouteBreak;
 }
 
-export function followRoute(project: Project, route: Route, target?: GraphRef): FollowResult {
+export function followRoute(project: Project, route: Route, target?: GraphRef,
+  onPause?: (state: RunState, trailAt: number) => boolean): FollowResult {
   const trail: TrailStep[] = [];
   const visits = new Map<string, number>();
   const pauses = new Set<string>();
@@ -275,7 +278,7 @@ export function followRoute(project: Project, route: Route, target?: GraphRef): 
   let passed: { index: number; result: FollowResult } | undefined;
   const fail = (why: RouteBreak): FollowResult => {
     if (passed?.index === index) return passed.result;
-    if (last.step && trail.at(-1) === last.step) trail.pop();
+    if (!onPause && last.step && trail.at(-1) === last.step) trail.pop();
     return { ...last, ok: false, why, brokenAt: index };
   };
   if (findNode(project, route.start)?.node.type !== 'start') return fail('start');
@@ -283,13 +286,14 @@ export function followRoute(project: Project, route: Route, target?: GraphRef): 
   for (let remaining = 100000; remaining > 0; remaining--) {
     const pick = route.picks[index];
     let cursor: GraphRef | undefined;
+    const canStop = !pick && target && (route[targetStep] === undefined || route[targetStep] === trail.length + 1);
     // Uma execução por vez para parar inclusive em opções que agora caem no fallback.
     const r = advance(project, state, input, {
       trace: true,
       visitNode(ref) {
         if (cursor) return false;
         cursor = ref;
-        return !!pick || !target || !same(ref, target);
+        return !canStop || !same(ref, target);
       },
     });
     const at: GraphRef | null = cursor ?? null;
@@ -301,9 +305,15 @@ export function followRoute(project: Project, route: Route, target?: GraphRef): 
       return fail(pick && !findNode(project, pick.ref) ? 'node' : 'stuck');
     }
     if (++continuous > DEFAULT_MAX_STEPS) return fail('limit');
-    if (!pick && target && same(at, target)) {
+    if (canStop && same(at, target)) {
       if (!findNode(project, target)) return fail('node');
-      return { ok: true, before: r.state, ...runTargetOnly(project, r.state, target), at, trail };
+      const result = runTargetOnly(project, r.state, target);
+      const delay = result.after.blocker;
+      if ((onPause || route[targetStep]) && delay?.kind === 'wait' && delay.resume === 'self') {
+        const resumed = advance(project, result.after, { kind: 'continue' }, { trace: true, stopAt: target });
+        return { ok: true, before: r.state, after: resumed.state, events: resumed.events, step: resumed.trail?.[0], at, trail };
+      }
+      return { ok: true, before: r.state, ...result, at, trail };
     }
     const step = r.trail?.[0];
     if (!step) return fail('node');
@@ -337,7 +347,7 @@ export function followRoute(project: Project, route: Route, target?: GraphRef): 
       const missing = (pick && !findNode(project, pick.ref)) || (!pick && target && !findNode(project, target));
       return fail(missing ? 'node' : 'stuck');
     }
-    if (b && !pick && !target) return last;
+    if (b && !pick && !target && !(onPause && b.kind === 'wait' && b.resume === 'self')) return last;
     if (b?.kind === 'choice') {
       if (!pick || !same(at, pick.ref)) return fail('node');
       step.choice!.chosen = pick.optionId;
@@ -351,6 +361,7 @@ export function followRoute(project: Project, route: Route, target?: GraphRef): 
       continue;
     } else if (b) step.exit = 'out';
     trail.push(step);
+    if (b && onPause && !onPause(state, trail.length)) return { ...last, ok: false, why: 'limit', brokenAt: index };
   }
   return fail('limit');
 }

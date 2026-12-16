@@ -73,6 +73,7 @@ import {
   ArticleIcon,
   CardsIcon,
   DoorOpenIcon,
+  ColumnsIcon,
 } from '@phosphor-icons/react';
 import type { CorePanelId, PanelId } from './layout/model';
 import { isLabId, labById } from '../labs/registry';
@@ -90,6 +91,7 @@ export const PANEL_ICON: Record<CorePanelId, Icon> = {
   problems: WarningIcon,
   path: PathIcon,
   endings: FlagCheckeredIcon,
+  compare: ColumnsIcon,
   script: ChatTextIcon,
   storyboard: FilmStripIcon,
   generator: SparkleIcon,

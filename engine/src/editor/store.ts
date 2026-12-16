@@ -62,6 +62,8 @@ export interface EditorState {
   activeGraphId: string | null;
   selected: GraphRef | null;
   editVersion: number;
+  /** sobe a cada projeto aberto, mesmo reaberto, copia ou recuperado: editVersion volta a 0 e nao distingue */
+  opens: number;
   /** contador de qualquer mudanca (inclui mover node), para o autosave em disco */
   changes: number;
   dirty: boolean;
@@ -247,6 +249,7 @@ export const useEditor = create<EditorState>((set, get) => {
     project: null,
     activeGraphId: null,
     editVersion: 0,
+    opens: 0,
     changes: 0,
     dirty: false,
     saving: false,
@@ -262,7 +265,7 @@ export const useEditor = create<EditorState>((set, get) => {
       const story = graphs.find(g => g.kind === 'story') ?? graphs[0];
       set({ projectName: name, project: { ...project, graphs }, activeGraphId: story?.id ?? null,
         ...selectionOf(story), ...history.labels, focusRequest: null, saving: false,
-        editVersion: 0, dirty: false, status: `Projeto "${name}" aberto.` });
+        editVersion: 0, opens: get().opens + 1, dirty: false, status: `Projeto "${name}" aberto.` });
     },
 
     commit(label, fn, opts) {

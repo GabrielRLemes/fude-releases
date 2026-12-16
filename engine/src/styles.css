@@ -872,13 +872,55 @@ button:has(> svg) { display: inline-flex; align-items: center; justify-content: 
 .ending.ok { border-left-color: var(--t3-accent); }
 .ending.no { border-left-color: var(--t3-warn); }
 .ending-head { display: flex; align-items: center; gap: 4px; padding: 2px 4px 2px 2px; }
-.ending-head > button:last-child:not(.path-go) { flex: none; min-height: 24px; font-size: var(--t3-font-s); }
 .ending-picks { margin: 0; padding: 0 8px 5px 34px; color: var(--t3-text-3); font-size: var(--t3-font-s); }
 .ending-why { padding: 0 4px 5px 24px; font-size: var(--t3-font-s); }
 .ending-file-go { display: flex; gap: 5px; margin-top: 4px; }
 .react-flow__node.unreached { opacity: 0.35; }
 .react-flow__edge.unreached { opacity: 0.25; }
 .player-bar .push { margin-left: auto; margin-right: 6px; }
+
+/* ------------------------------------------------------------------ comparar rotas (etapa 21) */
+.ending-head > button:not(.path-go):not(.icon) { flex: none; min-height: 24px; font-size: var(--t3-font-s); }
+.ending-head > button.on, .ending-file-go > button.on { border-color: var(--t3-accent); background: var(--t3-accent-bg); }
+.ending-head { flex-wrap: wrap; }
+.ending-head > .path-go { flex: 1 1 120px; width: auto; }
+.compare { --a: var(--t3-accent); --b: #d08bd6; height: 100%; display: flex; flex-direction: column; min-height: 0; container-type: inline-size; }
+.cmp-top { flex: none; display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--t3-line); }
+.cmp-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; margin: 0; }
+.cmp-pick select { flex: 1; min-width: 0; width: 100%; }
+.cmp-pick.a b, .cmp-side.a { color: var(--a); }
+.cmp-pick.b b, .cmp-side.b { color: var(--b); }
+.cmp-scroll { flex: 1; min-height: 0; overflow: auto; }
+.cmp-stale { padding: 6px 10px; }
+.cmp-answer { display: grid; gap: 4px; padding: 8px 10px; font-size: var(--t3-font-s); color: var(--t3-text-2); }
+.cmp-answer p { margin: 0; overflow-wrap: anywhere; }
+.cmp-answer b { color: var(--t3-text); }
+.cmp-answer .cmp-side { display: block; }
+.cmp-warn { color: var(--t3-warn); }
+.cmp-tools { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 8px; background: var(--t3-bg-2); border-block: 1px solid var(--t3-line); }
+.cmp-count { margin: 0 6px 0 2px; color: var(--t3-text-3); font-size: var(--t3-font-s); font-variant-numeric: tabular-nums; }
+.cmp-tools .chip { font-size: 11px; padding: 1px 8px; min-height: 22px; border-radius: 99px; }
+.cmp-tools .chip.on { background: var(--t3-accent-bg); border-color: var(--t3-accent); }
+.cmp-list { display: grid; gap: 6px; padding: 8px; }
+/* a barra fixa nao cobre a diferenca para onde o botao leva */
+.cmp-item { display: grid; gap: 6px; scroll-margin-top: 64px; border-radius: var(--t3-radius); min-width: 0; }
+.cmp-item.on { box-shadow: 0 0 0 2px var(--t3-accent); }
+.cmp-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; align-items: start; }
+.cmp-col { display: grid; gap: 6px; min-width: 0; }
+.cmp-cell { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; justify-items: stretch; align-items: start; width: 100%; min-height: 0; padding: 0; overflow: hidden; text-align: left; background: var(--t3-bg-1); border: 1px solid var(--t3-line-2); border-left: 3px solid var(--a); border-radius: var(--t3-radius-s); }
+.cmp-cell.b { border-left-color: var(--b); }
+.cmp-cell:disabled { opacity: 1; cursor: default; }
+.cmp-cell.on { border-color: var(--t3-accent); box-shadow: 0 0 0 1px var(--t3-accent); }
+.cmp-cap { display: grid; gap: 1px; padding: 4px 7px 5px; font-size: 12px; min-width: 0; }
+.cmp-cap i { color: var(--t3-text-3); font-style: normal; font-size: 11px; font-variant-numeric: tabular-nums; }
+@container (min-width: 620px) { .cmp-cell { grid-template-columns: minmax(110px, min(42%, 260px)) minmax(0, 1fr); } }
+.cmp-none { padding: 6px; color: var(--t3-text-3); font-size: var(--t3-font-s); text-align: center; border: 1px dashed var(--t3-line-2); border-radius: var(--t3-radius-s); }
+.cmp-more { display: flex; gap: 6px; }
+.cmp-mark { padding: 3px 8px; border-left: 3px solid var(--t3-line-2); background: var(--t3-bg-3); border-radius: var(--t3-radius-s); font-size: var(--t3-font-s); color: var(--t3-text-2); overflow-wrap: anywhere; }
+.cmp-mark b { color: var(--t3-text); }
+.cmp-mark.change { border-left-color: var(--t3-warn); }
+.cmp-mark.split { border-left-color: var(--t3-accent); }
+.cmp-run { width: 100%; min-height: 24px; color: var(--t3-text-3); font-size: var(--t3-font-s); background: none; border: 1px dashed var(--t3-line-2); }
 
 /* etapa 5: storyboard */
 .storyboard { height: 100%; display: flex; flex-direction: column; min-height: 0; }

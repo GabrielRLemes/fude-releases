@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowBendDownRightIcon, FlagIcon, GitForkIcon, HourglassIcon, MonitorIcon, WarningIcon } from '@phosphor-icons/react';
 import { stripMarkup } from '../../core/text/markup';
+import type { Project } from '../../core/types';
 import type { Shot } from '../../core/walk';
 import { Stage } from '../../preview/Stage';
 import { useThumbUrl } from '../assetDisk';
@@ -14,7 +15,8 @@ import { shotIndexOf, useWalk, useWalkChoices } from '../walkStore';
 
 /** um IntersectionObserver por documento (a previa pode estar noutra janela) */
 const observers = new WeakMap<Document, { io: IntersectionObserver; cbs: Map<Element, (v: boolean) => void> }>();
-function useInView<T extends Element>(): [(el: T | null) => void, boolean] {
+/** `release`: sai da tela, desmonta (listas muito longas) */
+function useInView<T extends Element>(release = false): [(el: T | null) => void, boolean] {
   const [seen, setSeen] = useState(false);
   const node = useRef<T | null>(null);
   const ref = useCallback((el: T | null) => {
@@ -29,19 +31,19 @@ function useInView<T extends Element>(): [(el: T | null) => void, boolean] {
       const cbs = new Map<Element, (v: boolean) => void>();
       const View = doc.defaultView ?? window;
       const io = new View.IntersectionObserver((entries) => {
-        for (const e of entries) if (e.isIntersecting) cbs.get(e.target)?.(true);
+        for (const e of entries) cbs.get(e.target)?.(e.isIntersecting);
       }, { rootMargin: '300px' });
       o = { io, cbs };
       observers.set(doc, o);
     }
-    // uma vez visto, fica montado (rolar de volta nao pisca)
-    o.cbs.set(el, (v) => v && setSeen(true));
+    // sem `release`, uma vez visto fica montado (rolar de volta nao pisca)
+    o.cbs.set(el, (v) => (v || release) && setSeen(v));
     o.io.observe(el);
-  }, []);
+  }, [release]);
   return [ref, seen];
 }
 
-const KIND_LABEL: Record<Shot['kind'], string> = {
+export const KIND_LABEL: Record<Shot['kind'], string> = {
   dialogue: '',
   choice: 'Escolha',
   wait: 'Espera',
@@ -52,7 +54,7 @@ const KIND_LABEL: Record<Shot['kind'], string> = {
   stuck: 'Escolha sem opção visível',
   limit: 'Caminho longo demais',
 };
-const KIND_ICON: Partial<Record<Shot['kind'], ReactNode>> = {
+export const KIND_ICON: Partial<Record<Shot['kind'], ReactNode>> = {
   choice: <GitForkIcon />,
   wait: <HourglassIcon />,
   screen: <MonitorIcon />,
@@ -65,9 +67,11 @@ const KIND_ICON: Partial<Record<Shot['kind'], ReactNode>> = {
 
 const noFx: never[] = [];
 
-function Thumb({ shot, assetUrl }: { shot: Shot; assetUrl: (id: string | null | undefined) => string | null }) {
-  const project = useEditor((s) => s.project)!;
-  const [ref, seen] = useInView<HTMLDivElement>();
+/** sem `project`, usa o aberto */
+export function Thumb({ shot, assetUrl, project: given, release }: { shot: Pick<Shot, 'frame'>; release?: boolean; assetUrl: (id: string | null | undefined) => string | null; project?: Project }) {
+  const open = useEditor((s) => s.project)!;
+  const project = given ?? open;
+  const [ref, seen] = useInView<HTMLDivElement>(release);
   return (
     // inert: a miniatura nao recebe clique nem foco (o cartao inteiro e o botao)
     <div className="sb-thumb" ref={ref} inert>

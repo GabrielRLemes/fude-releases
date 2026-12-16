@@ -68,8 +68,8 @@ export const stopSearch = halt;
 
 // editar no meio da busca: ela responderia sobre o projeto antigo. Outro projeto: comeca vazio.
 useEditor.subscribe((now, before) => {
-  if (!S().projectId || (now.project === before.project && now.editVersion === before.editVersion)) return;
-  if (now.project?.meta.projectId !== S().projectId) {
+  if (!S().projectId || (now.opens === before.opens && now.editVersion === before.editVersion)) return;
+  if (now.opens !== before.opens) {
     halt();
     explorer = null;
     put(idle);
