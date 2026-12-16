@@ -7,10 +7,10 @@ function apply(base: PlayerSettings, patch: unknown): PlayerSettings {
   for (const field of Object.keys(DEFAULT_SETTINGS) as (keyof PlayerSettings)[]) {
     const value = (patch as Partial<PlayerSettings>)[field];
     if (typeof value !== 'number' || !Number.isFinite(value)) continue;
-    const min = field === 'textScale' ? 0.8 : field === 'voiceRate' ? 0.5 : 0;
-    const max = field === 'textScale' ? 1.6 : field === 'textSpeed' ? 200 : field === 'autoDelay' ? 10 : field === 'voiceRate' ? 2 : 1;
+    const min = field === 'textScale' ? 0.8 : 0;
+    const max = field === 'textScale' ? 1.6 : field === 'textSpeed' ? 200 : field === 'autoDelay' ? 10 : 1;
     const clamped = Math.max(min, Math.min(value, max));
-    next[field] = ['motion', 'flashes', 'solidBox', 'plainFont', 'readAloud'].includes(field) ? Math.round(clamped) : clamped;
+    next[field] = ['motion', 'flashes', 'solidBox', 'plainFont'].includes(field) ? Math.round(clamped) : clamped;
   }
   return next;
 }

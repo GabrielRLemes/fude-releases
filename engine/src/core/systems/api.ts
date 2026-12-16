@@ -270,10 +270,8 @@ export type CreateRewindSystem = (config: RewindConfig) => RewindSystem;
 // ---------------------------------------------------------------- perfil, progresso e configuracoes
 
 export interface PlayerSettings {
-  readAloud: number;
   solidBox: number;
   plainFont: number;
-  voiceRate: number;
   /** caracteres por segundo; 0 = instantaneo */
   textSpeed: number;
   textScale: number;
@@ -290,10 +288,8 @@ export interface PlayerSettings {
 }
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
-  readAloud: 0,
   solidBox: 0,
   plainFont: 0,
-  voiceRate: 1,
   textSpeed: 40,
   textScale: 1,
   autoDelay: 1.5,

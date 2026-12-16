@@ -35,10 +35,8 @@ import { askConfirm } from '../editor/dialogs';
 import { sceneAlt, spokenOf } from '../core/a11y';
 import { AudioManager } from './audio';
 import { gameKeyOf } from './keys';
-import { controlText, focusMark, GameScreen, KeysHelp, MainMenu, markFocus, moveFocus, screenText, type FocusMark } from './screens';
-import { createSpeaker } from './speech';
+import { focusMark, GameScreen, KeysHelp, MainMenu, markFocus, moveFocus, type FocusMark } from './screens';
 
-const NO_VOICE = 'Este computador não tem voz instalada para ler em português.';
 /** o Historico abre na ultima fala */
 const toEnd = (el: HTMLElement | null) => { if (el) el.scrollTop = el.scrollHeight; };
 
@@ -133,7 +131,7 @@ export function Player(props: Props) {
   const audio = useMemo(() => new AudioManager((id) => assetUrl(id), () => settingsRef.current), [assetUrl]);
   useEffect(() => () => audio.dispose(), [audio]);
 
-  // Leitor de tela e leitura em voz: a fala inteira uma vez por quadro, sem esperar as letras.
+  // Leitor de tela: a fala inteira uma vez por quadro, sem esperar as letras.
   const [spoken, setSpoken] = useState({ n: 0, text: '' });
   const lastFrame = useRef<Frame | undefined>(undefined);
   const tell = (state: RunState) => {
@@ -142,52 +140,6 @@ export function Player(props: Props) {
     lastFrame.current = frame;
     setSpoken((s) => ({ n: s.n + 1, text }));
   };
-  const speaker = useMemo(() => createSpeaker(window, { lang: 'pt-BR', rate: () => settingsRef.current.voiceRate }), []);
-  useEffect(() => () => speaker.stop(), [speaker]);
-  const aloud = settings.readAloud === 1;
-  /** tela aberta, do jogador ou do grafo: a voz e do controle em foco, nao da historia */
-  const onScreen = !!overlay || run?.blocker?.kind === 'screen';
-  const [voiceDone, setVoiceDone] = useState(true);
-  useEffect(() => {
-    if (onScreen && aloud) return setVoiceDone(true); // a tela que abriu ja tomou a voz (onFocus)
-    if (!aloud || skip || !spoken.text) {
-      speaker.stop();
-      setVoiceDone(true);
-      return;
-    }
-    let live = true;
-    setVoiceDone(false);
-    speaker.say(spoken.text, () => live && setVoiceDone(true));
-    return () => { live = false; };
-  }, [spoken, aloud, skip, onScreen, speaker]);
-  const lastScreen = useRef<Element | null>(null);
-  const onFocus = (el: HTMLElement) => {
-    if (!aloud) return;
-    const screen = el.closest('[role=dialog]');
-    const entered = screen !== lastScreen.current && screen;
-    lastScreen.current = screen;
-    const control = !el.matches('button, input, select, .log-list') || (!entered && !el.matches(':focus-visible')) ? '' : controlText(el);
-    const text = [entered && screen.getAttribute('aria-label'), control].filter(Boolean).join('. ');
-    if (text) speaker.say(text, () => setVoiceDone(true)); // tomou a vez da fala: o Auto nao pode ficar esperando por ela
-  };
-  // a pergunta de confirmacao e desenhada fora do jogo, mas quem joga ouvindo precisa dela
-  const onFocusRef = useRef(onFocus);
-  onFocusRef.current = onFocus;
-  useEffect(() => {
-    const listen = (e: FocusEvent) => {
-      const el = e.target as HTMLElement | null;
-      if (el?.closest?.('.dialog-backdrop')) onFocusRef.current(el);
-    };
-    document.addEventListener('focusin', listen);
-    return () => document.removeEventListener('focusin', listen);
-  }, []);
-  // preferencia guardada num computador sem voz: avisa, depois de dar tempo de a lista de vozes carregar
-  useEffect(() => {
-    if (!aloud) return;
-    const t = window.setTimeout(() => speaker.available() || say(NO_VOICE), 2000);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aloud, speaker]);
 
   const say = (msg: string) => {
     setToast(msg);
@@ -321,7 +273,7 @@ export function Player(props: Props) {
   }, [run]);
   const card = run?.blocker?.kind === 'wait' ? run.blocker.card : undefined;
   // cartao que espera o clique: o relogio so corre com o Auto ligado
-  const ticking = !overlay && run?.blocker?.kind === 'wait' && (!card || ((auto || !(card.manual || held)) && voiceDone));
+  const ticking = !overlay && run?.blocker?.kind === 'wait' && (!card || auto || !(card.manual || held));
   useEffect(() => {
     if (!ticking) return;
     const started = performance.now();
@@ -334,10 +286,10 @@ export function Player(props: Props) {
 
   // auto: avanca apos terminar de digitar
   useEffect(() => {
-    if (!auto || overlay || hidden || !typingDone || !voiceDone || run?.blocker?.kind !== 'dialogue') return;
+    if (!auto || overlay || hidden || !typingDone || run?.blocker?.kind !== 'dialogue') return;
     const t = window.setTimeout(() => step({ kind: 'continue' }), settings.autoDelay * 1000);
     return () => window.clearTimeout(t);
-  }, [auto, overlay, hidden, typingDone, voiceDone, run, step, settings.autoDelay]);
+  }, [auto, overlay, hidden, typingDone, run, step, settings.autoDelay]);
 
   // skip: pula falas e cartoes ja vistos, e as esperas entre eles; para em escolha ou conteudo novo
   useEffect(() => {
@@ -367,12 +319,6 @@ export function Player(props: Props) {
   const rewind = () => {
     const st = sys.rewind.rewind();
     if (st) restore(st, undefined, true);
-  };
-  const toggleVoice = () => {
-    if (!aloud && !speaker.available()) return say(NO_VOICE);
-    updateSettings({ readAloud: aloud ? 0 : 1 });
-    say(aloud ? 'Leitura em voz desligada.' : 'Leitura em voz ligada.');
-    if (!aloud && onScreen) speaker.say(screenText(topScreen()));
   };
 
   // teclado do jogo inteiro. So um ouvinte, sempre com o estado do momento
@@ -427,9 +373,6 @@ export function Player(props: Props) {
     } else if (key === 'help') {
       done();
       open('keys');
-    } else if (key === 'voice') {
-      done();
-      toggleVoice();
     } else if (free) {
       done();
       if (key === 'back') sys.hud.rewind && sys.rewind.canRewind() && rewind();
@@ -556,16 +499,6 @@ export function Player(props: Props) {
           <input type="checkbox" checked={settings.plainFont === 1} onKeyDown={toggleOnEnter} onChange={(e) => updateSettings({ plainFont: e.target.checked ? 1 : 0 })} />
           Fonte simples
         </label>
-        <label className="settings-check" title="Lê falas, escolhas e botões com a voz do computador. Com leitor de tela ligado, deixe desligado">
-          <input type="checkbox" checked={aloud} onKeyDown={toggleOnEnter} onChange={toggleVoice} />
-          Ler em voz alta (V)
-        </label>
-        {aloud && (
-          <label>
-            Velocidade da leitura ({settings.voiceRate.toFixed(1)}×)
-            <input type="range" min={0.5} max={2} step={0.1} value={settings.voiceRate} onChange={(e) => updateSettings({ voiceRate: Number(e.target.value) })} />
-          </label>
-        )}
         <button className="link" onClick={() => open('keys')}>Teclas do jogo (F1)</button>
         <button
           className="link"
@@ -715,7 +648,7 @@ export function Player(props: Props) {
   );
 
   return (
-    <div ref={rootRef} tabIndex={-1} className="player" onFocus={(e) => onFocus(e.target as HTMLElement)}>
+    <div ref={rootRef} tabIndex={-1} className="player">
       <div className="player-bar">
         <span>▶ Jogando: {project.meta.title}</span>
         {onSaveTrail && (

@@ -80,7 +80,6 @@ const KEYS: [string, string][] = [
   ['S', 'Pular o que já foi lido'],
   ['L', 'Histórico'],
   ['H', 'Esconder a interface; qualquer tecla devolve'],
-  ['V', 'Ler em voz alta'],
   ['Tab', 'Ir aos botões do jogo'],
   ['Esc', 'Sair dos botões; pausa; fechar a tela aberta'],
   ['F1', 'Esta ajuda'],
@@ -93,21 +92,4 @@ export function KeysHelp({ onBack }: { onBack: () => void }) {
       <button className="menu-btn" onClick={onBack}>Voltar</button>
     </GameScreen>
   );
-}
-
-/** nome da tela e controle em foco, para quem liga a voz com a tela ja aberta */
-export function screenText(screen: Element | null): string {
-  const el = document.activeElement as HTMLElement | null;
-  return [screen?.getAttribute('aria-label'), el && el !== screen && screen?.contains(el) && controlText(el)].filter(Boolean).join('. ');
-}
-
-/** o que a leitura em voz diz de um controle em foco */
-export function controlText(el: HTMLElement): string {
-  const label = el.getAttribute('aria-label');
-  if (label) return label;
-  if (el instanceof HTMLInputElement) {
-    const text = el.closest('label')?.innerText.trim() ?? '';
-    return el.type === 'checkbox' ? `${text}: ${el.checked ? 'ligado' : 'desligado'}` : text;
-  }
-  return el.innerText.trim().replace(/\s*\n\s*/g, '. ');
 }

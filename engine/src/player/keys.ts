@@ -1,9 +1,9 @@
-export type GameKey = 'advance' | 'back' | 'auto' | 'skip' | 'log' | 'hide' | 'voice' | 'help' | 'escape' | 'prev' | 'next' | { option: number };
+export type GameKey = 'advance' | 'back' | 'auto' | 'skip' | 'log' | 'hide' | 'help' | 'escape' | 'prev' | 'next' | { option: number };
 
 const keys = new Map<string, GameKey>([
   ['Enter', 'advance'], [' ', 'advance'], ['ArrowLeft', 'back'], ['PageUp', 'back'],
   ['ArrowUp', 'prev'], ['ArrowDown', 'next'], ['Escape', 'escape'], ['F1', 'help'],
-  ['a', 'auto'], ['s', 'skip'], ['l', 'log'], ['h', 'hide'], ['v', 'voice'],
+  ['a', 'auto'], ['s', 'skip'], ['l', 'log'], ['h', 'hide'],
 ]);
 
 export function gameKeyOf(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey' | 'repeat'>, typing: boolean): GameKey | null {

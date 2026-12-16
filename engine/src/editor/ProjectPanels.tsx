@@ -305,7 +305,7 @@ function AssetCard({ asset: a }: { asset: Asset }) {
           className="asset-alt"
           aria-label={`Descrição de ${a.name}`}
           placeholder="Descrição da imagem"
-          title="Para quem não vê a imagem: lida pelo leitor de tela e pela leitura em voz alta do jogo. Vazia: personagem usa o nome e a expressão; fundo fica calado"
+          title="Para quem não vê a imagem: lida pelo leitor de tela. Vazia: personagem usa o nome e a expressão; fundo fica calado"
           value={a.alt ?? ''}
           onChange={(e) =>
             mutate((p) => {
