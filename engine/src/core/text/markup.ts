@@ -191,6 +191,27 @@ export function wordSpans(glyphs: Glyph[]): { start: number; end: number }[] {
 
 const TAG = /^(\/)?([a-z]+)(?:=(.*))?$/;
 
+/** Usa a mesma gramática do renderizador para conferir traduções sem criar glifos. */
+export function markupTags(text: string) {
+  const tags: string[] = [], broken: string[] = [], stack: string[] = [];
+  for (const [raw] of text.matchAll(/\[\[|\[[^\]]*\]/g)) {
+    if (raw === '[[') continue;
+    const m = TAG.exec(raw.slice(1, -1));
+    const name = m?.[2];
+    if (!name || (!SPAN_TAGS.has(name) && name !== 'pause')) continue;
+    if (m[1]) {
+      if (m[3] !== undefined || stack.at(-1) !== name) broken.push(raw);
+      else stack.pop();
+    } else if (!validValue(name, m[3]) || (name === 'pause' && m[3] === undefined)) broken.push(raw);
+    else {
+      tags.push(raw);
+      if (name !== 'pause') stack.push(name);
+    }
+  }
+  for (const name of stack) broken.push('[/' + name + ']');
+  return { tags, broken };
+}
+
 /** O cursor usa índices UTF-16. Dentro de um token, avança até o fim dele. */
 export function splitLine(text: string, at: number): [string, string] {
   if (at <= 0) return ['', text];

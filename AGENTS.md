@@ -40,6 +40,14 @@ Nada é entregue ao usuário como "pronto" sem o **veredito `APROVADO` do parcei
 - Use as skills de disciplina instaladas: `investigate-first` (bug sem causa clara), `surgical-patch` (correção pequena), `lean-build` (feature nova), `safe-refactor`, `migration` e `verify-and-stop` (portão final).
 - Saída de comandos passa pelo **RTK** automaticamente. Respostas entre agentes usam o estilo **caveman** (curto e técnico). Com o usuário, fale em **português claro**.
 
+## Skills de mattpocock/skills (locais, fora do git)
+
+`diagnosing-bugs`, `tdd`, `prototype` e `codebase-design` entram sozinhas quando o caso pede. `grill-me`, `handoff` e `wait-what` só quando o diretor chama. Onde elas divergem deste arquivo, vale este arquivo:
+- Bug: `investigate-first` para achar a causa; `diagnosing-bugs` quando for difícil, intermitente ou de desempenho.
+- `tdd`: os pontos de teste são decididos pela dupla no plano, sem perguntar ao diretor. A revisão é do parceiro, não da skill `code-review`.
+- `prototype`: o protótipo fica em `.dupla/prototipos/`. Nada de branch descartável nem de código de protótipo no `engine/`.
+- Nenhuma delas autoriza subagentes, commit, push ou issue. `grilling` só roda se o diretor pedir para ser questionado.
+
 ## Registro
 
 - Decisões importantes: uma linha em `.dupla/decisoes.md` (data, decisão, quem propôs, quem aprovou).

@@ -14,6 +14,7 @@ import { BootScreen } from './editor/fude';
 import { TopBar, type FileActions } from './editor/layout/TopBar';
 import { RecoverScreen, StartScreen } from './editor/StartScreen';
 import type { ProjectEntry } from './editor/projectStore';
+import { useStory } from './editor/translate/lang';
 import { BRAND } from './brand';
 import { WorkbenchCtx } from './editor/layout/panels';
 import { Workbench } from './editor/layout/Workbench';
@@ -221,7 +222,8 @@ export function App() {
 
   const files = useWatchAssets(project, projectName, store);
   const broken = useBrokenIssues(project, projectName, store);
-  const issues = useMemo(() => (project ? [...validateProject(project), ...assetIssues(project, files), ...broken] : []), [project, files, broken]);
+  const story = useStory(project);
+  const issues = useMemo(() => (story ? [...validateProject(story), ...assetIssues(story, files), ...broken] : []), [story, files, broken]);
   const issuesByNode = useMemo(() => {
     const m = new Map<string, number>();
     for (const i of issues) if (i.ref) m.set(refKey(i.ref), (m.get(refKey(i.ref)) ?? 0) + 1);

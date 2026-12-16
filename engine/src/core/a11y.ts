@@ -1,3 +1,4 @@
+import { uiText } from './i18n/ui';
 import { configOf } from './graph';
 import { frameOf } from './interpreter';
 import { DEFAULT_HUD_CONFIG } from './systems/api';
@@ -34,7 +35,7 @@ export function sceneAlt(project: Project, frame: Frame, before?: Frame): string
     if (actor.opacity === 0) continue;
     const prev = before?.characters.find(c => c.characterId === actor.characterId && c.opacity !== 0);
     if (secret(actor)) {
-      if (!prev || !secret(prev)) parts.push('Silhueta');
+      if (!prev || !secret(prev)) parts.push(uiText(project)('silhouette'));
     } else if (!prev || secret(prev) || prev.expressionId !== actor.expressionId) parts.push(altOf(project, actor.characterId, actor.expressionId));
   }
   return parts.filter(Boolean).join('. ');
@@ -53,7 +54,7 @@ export function spokenOf(project: Project, run: RunState): string | null {
     case 'wait':
     case 'end': {
       const c = b.card;
-      if (!c) return b.kind === 'end' ? b.endingName || 'Fim' : null;
+      if (!c) return b.kind === 'end' ? b.endingName || uiText(project)('end') : null;
       return [description(project, c.assetId), c.kicker, c.title, c.subtitle, c.text]
         .filter(Boolean).map(stripMarkup).join('. ') || null;
     }

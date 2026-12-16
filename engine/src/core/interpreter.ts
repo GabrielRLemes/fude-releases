@@ -1,6 +1,7 @@
 // Interpretador puro (D7 + R1.4/R1.6/R1.9). Nao toca armazenamento nem DOM.
 // advance() resolve o bloqueante atual com a entrada do host e executa ate o proximo bloqueante.
 
+import { uiText } from './i18n/ui';
 import type { TrailStep } from './trail';
 import { cardOf, cardSeconds } from './cards';
 import { isPlace, isReveal, MAX_TEXTS, textDuration, textName, textOptions } from './text/stageText';
@@ -90,6 +91,7 @@ export function defaultVars(project: Project): Record<string, VarValue> {
 export function newRunState(project: Project, cursor: GraphRef | null = bootRef(project)): RunState {
   return {
     v: 1,
+    ...(project.languages?.current && { lang: project.languages.current }),
     cursor,
     blocker: null,
     vars: defaultVars(project),
@@ -278,11 +280,20 @@ function discardCharacterMotion(motion: StageMotion, characterId: string) {
 }
 
 /** Substitui {nomeDaVariavel} pelo valor atual. Chaves desconhecidas ficam como estao. */
-export function interpolate(project: Project, vars: Record<string, VarValue>, text: string, chapter?: string): string {
+export function interpolate(project: Project, vars: Record<string, VarValue>, text: string, chapter?: string, args?: Record<string, string>): string {
   return text.replace(/\{([A-Za-z_][\w]*)\}/g, (whole, name: string) => {
     const def = project.variables.find((v) => v.name === name);
-    return def ? String(vars[def.id] ?? def.default) : name === 'capitulo' ? chapter ?? whole : whole;
+    if (!def) return name === 'capitulo' ? chapter ?? whole : whole;
+    const value = String(vars[def.id] ?? def.default);
+    if (args) args[name] = value;
+    return value;
   });
+}
+
+function rendered(project: Project, state: RunState, source: string, chapter?: string) {
+  const args: Record<string, string> | undefined = project.languages && source.includes('{') ? Object.create(null) : undefined;
+  const text = interpolate(project, state.vars, source, chapter, args);
+  return args && Object.keys(args).length ? { text, args } : { text };
 }
 
 type Items = { id: string; [k: string]: unknown }[];
@@ -354,6 +365,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       removeTexts(state, motion, t => t.untilScene);
       const name = String(d.name ?? '');
       state.sceneName = name;
+      if (project.languages) state.sceneRef = ref;
       events.push({ type: 'sceneEnter', ref, name });
       // atalhos no proprio node: fundo e transicao de entrada
       const bg = strOrNull(d.bgAssetId);
@@ -595,8 +607,8 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
     }
 
     case 'showText': {
-      const text = interpolate(project, state.vars, typeof d.text === 'string' ? d.text : '', graph.name);
-      if (!text.trim()) return { next: out() };
+      const line = rendered(project, state, typeof d.text === 'string' ? d.text : '', graph.name);
+      if (!line.text.trim()) return { next: out() };
       const options = textOptions(d);
       const style = (pullInputs(graph, node, 'style')[0] as TextStyleValue | undefined) ?? null;
       const duration = options.enter === 'none' ? 0 : options.duration;
@@ -605,7 +617,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         const oldest = state.texts[0]!;
         removeTexts(state, motion, t => t === oldest, duration);
       }
-      (state.texts ??= []).push({ ...options, text, style, source: ref });
+      (state.texts ??= []).push({ ...options, ...line, style, source: ref });
       (motion.texts ??= { entering: [], exiting: [] }).entering.push(options.name);
       return { next: out() };
     }
@@ -621,11 +633,12 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       if (delay > 0 && !resumed) return { block: { kind: 'wait', ref, seconds: delay, resume: 'self' } };
       const speaker = project.characters.find((c) => c.id === d.speakerId) ?? null;
       const style = (pullInputs(graph, node, 'style')[0] as TextStyleValue | undefined) ?? null;
-      const text = interpolate(project, state.vars, String(d.text ?? ''));
+      const line = rendered(project, state, String(d.text ?? ''));
+      const { text } = line;
       const key = refKey(ref);
       if (!state.seenInRun.includes(key)) state.seenInRun.push(key);
       state.dialogueCount += 1;
-      state.log.push({ speakerName: speaker?.name ?? null, text, ref });
+      state.log.push({ speakerName: speaker?.name ?? null, ...line, ref });
       events.push({ type: 'dialogueShown', ref });
       return {
         block: {
@@ -679,11 +692,12 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         events.push({ type: 'error', ref, message: 'Lembrar: memória inexistente.' });
         return { next: out() };
       }
-      const text = interpolate(project, state.vars, String(d.text ?? ''));
+      const line = rendered(project, state, String(d.text ?? ''));
+      const { text } = line;
       if (step && state.vars[def.id] !== true)
         step.changes = [{ varId: def.id, name: def.name, from: state.vars[def.id] ?? def.default, to: true }];
       state.vars[def.id] = true;
-      if (!state.memories.some((m) => m.varId === def.id)) state.memories.push({ varId: def.id, text, ref });
+      if (!state.memories.some((m) => m.varId === def.id)) state.memories.push({ varId: def.id, ...line, ref });
       events.push({ type: 'memoryAdded', varId: def.id, text, ref });
       return { next: out() };
     }
@@ -762,6 +776,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       }
       Object.assign(state, fresh);
       state.route = { start: { graphId: target.graphId, nodeId: target.nodeId }, picks: [] };
+      delete state.sceneRef;
       delete state.texts;
       delete state.look;
       delete state.particles;
@@ -776,18 +791,18 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
     }
 
     case 'continueGame':
-      return { block: { kind: 'screen', ref, screen: 'continue', results: [{ id: 'none', label: 'Sem save' }], data: {} } };
+      return { block: { kind: 'screen', ref, screen: 'continue', results: [{ id: 'none', label: project.languages ? uiText(project)('whyNotFound') : 'Sem save' }], data: {} } };
     case 'loadScreen':
-      return { block: { kind: 'screen', ref, screen: 'load', results: [{ id: 'back', label: 'Voltar' }], data: {} } };
+      return { block: { kind: 'screen', ref, screen: 'load', results: [{ id: 'back', label: uiText(project)('back') }], data: {} } };
     case 'saveScreen':
-      return { block: { kind: 'screen', ref, screen: 'save', results: [{ id: 'back', label: 'Voltar' }], data: {} } };
+      return { block: { kind: 'screen', ref, screen: 'save', results: [{ id: 'back', label: uiText(project)('back') }], data: {} } };
     case 'settingsScreen':
       return {
         block: {
           kind: 'screen',
           ref,
           screen: 'settings',
-          results: [{ id: 'back', label: 'Voltar' }],
+          results: [{ id: 'back', label: uiText(project)('back') }],
           data: { showTextSpeed: d.showTextSpeed !== false, showAutoDelay: d.showAutoDelay !== false, showVolumes: d.showVolumes !== false },
         },
       };

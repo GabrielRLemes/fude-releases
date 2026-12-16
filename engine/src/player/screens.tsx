@@ -2,6 +2,7 @@
 // O menu principal tambem serve a amostra do painel Interface e a conferencia de textos.
 
 import { useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import type { UiKey, UiText } from '../core/i18n/ui';
 import type { HudConfig } from '../core/systems/api';
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex="0"]';
@@ -53,8 +54,8 @@ export function GameScreen({ label, className = '', style, children }: { label: 
   );
 }
 
-export function MainMenu({ title, buttons, hud, background, onPick, children }: {
-  title: string; buttons: { id: string; label: string }[]; hud: HudConfig; background?: string | null; onPick?: (id: string) => void; children?: ReactNode;
+export function MainMenu({ title, buttons, hud, background, onPick, label, children }: {
+  title: string; label?: string; buttons: { id: string; label: string }[]; hud: HudConfig; background?: string | null; onPick?: (id: string) => void; children?: ReactNode;
 }) {
   const inside = (
     <>
@@ -67,29 +68,41 @@ export function MainMenu({ title, buttons, hud, background, onPick, children }: 
   );
   const className = `main-menu menu-${hud.menuLayout}`;
   const style = background ? { backgroundImage: `url("${background}")` } : undefined;
-  return onPick ? <GameScreen label={title || 'Menu principal'} className={className} style={style}>{inside}</GameScreen>
+  return onPick ? <GameScreen label={title || label || ''} className={className} style={style}>{inside}</GameScreen>
     : <div className={`player-screen ${className}`} style={style}>{inside}</div>;
 }
 
-const KEYS: [string, string][] = [
-  ['Enter ou Espaço', 'Avançar; escolher o que está marcado'],
-  ['↑ e ↓', 'Andar pelas opções e botões'],
-  ['1 a 9', 'Pegar a opção direto'],
-  ['← ou PageUp', 'Voltar uma fala'],
-  ['A', 'Ligar ou desligar o Auto'],
-  ['S', 'Pular o que já foi lido'],
-  ['L', 'Histórico'],
-  ['H', 'Esconder a interface; qualquer tecla devolve'],
-  ['Tab', 'Ir aos botões do jogo'],
-  ['Esc', 'Sair dos botões; pausa; fechar a tela aberta'],
-  ['F1', 'Esta ajuda'],
+const KEYS: [key: UiKey | { plain: string }, what: UiKey][] = [
+  ['keysAdvance', 'keysAdvanceWhat'],
+  ['keysMove', 'keysMoveWhat'],
+  ['keysPick', 'keysPickWhat'],
+  ['keysBack', 'rewindLabel'],
+  [{ plain: 'A' }, 'keysAutoWhat'],
+  [{ plain: 'S' }, 'skipLabel'],
+  [{ plain: 'L' }, 'history'],
+  [{ plain: 'H' }, 'keysHideWhat'],
+  [{ plain: 'Tab' }, 'keysTabWhat'],
+  [{ plain: 'Esc' }, 'keysEscWhat'],
+  [{ plain: 'F1' }, 'keysHelpWhat'],
 ];
-export function KeysHelp({ onBack }: { onBack: () => void }) {
+export function KeysHelp({ t, onBack }: { t: UiText; onBack: () => void }) {
   return (
-    <GameScreen label="Teclas do jogo" className="game-keys">
-      <h2>Teclas do jogo</h2>
-      <dl>{KEYS.map(([k, what]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{what}</dd></div>)}</dl>
-      <button className="menu-btn" onClick={onBack}>Voltar</button>
+    <GameScreen label={t('gameKeys')} className="game-keys">
+      <h2>{t('gameKeys')}</h2>
+      <dl>{KEYS.map(([k, what]) => <div key={what}><dt><kbd>{typeof k === 'string' ? t(k) : k.plain}</kbd></dt><dd>{t(what)}</dd></div>)}</dl>
+      <button className="menu-btn" onClick={onBack}>{t('back')}</button>
     </GameScreen>
+  );
+}
+
+/** botoes de idioma: no menu principal e nas configuracoes. Cada idioma aparece com o proprio nome */
+export function LanguagePicker({ options, current, label, onPick }: { options: { id: string; name: string }[]; current: string; label: string; onPick: (id: string) => void }) {
+  if (options.length < 2) return null;
+  return (
+    <div className="language-picker" role="group" aria-label={label}>
+      {options.map((l) => (
+        <button key={l.id} lang={l.id} aria-pressed={l.id === current} className={l.id === current ? 'on' : ''} onClick={() => onPick(l.id)}>{l.name}</button>
+      ))}
+    </div>
   );
 }

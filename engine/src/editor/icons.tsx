@@ -4,6 +4,7 @@
 import type { Icon } from '@phosphor-icons/react';
 import {
   ArrowsOutCardinalIcon,
+  TranslateIcon,
   CloudRainIcon,
   SelectionIcon,
   PathIcon,
@@ -93,6 +94,7 @@ export const PANEL_ICON: Record<CorePanelId, Icon> = {
   endings: FlagCheckeredIcon,
   compare: ColumnsIcon,
   script: ChatTextIcon,
+  translate: TranslateIcon,
   storyboard: FilmStripIcon,
   generator: SparkleIcon,
 };

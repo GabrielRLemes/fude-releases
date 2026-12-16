@@ -52,6 +52,7 @@ import { useUi, type CtxMenuItem } from './layout/uiStore';
 import { usePrefs } from './prefs';
 import { exitKey, useFreshSearch, useRouteSearch } from './routeSearch';
 import { activeGraph, useEditor } from './store';
+import { useStory } from './translate/lang';
 
 /** onde a camera estava em cada grafo (sobrevive a troca de capitulo e de espaco de trabalho) */
 const viewports = new Map<string, Viewport>();
@@ -203,7 +204,7 @@ async function confirmReplace(project: Project, g: Graph, e: Omit<GEdge, 'id'>, 
 }
 
 export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) {
-  const project = useEditor((s) => s.project);
+  const project = useStory(useEditor((s) => s.project));
   const graph = useEditor(activeGraph);
   const selection = useEditor((s) => s.selection);
   const focusRequest = useEditor((s) => s.focusRequest);

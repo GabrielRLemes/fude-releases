@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { frameImages, upcomingImages } from '../core/assets';
 import { getDef } from '../core/catalog';
 import { findNode } from '../core/graph';
+import { relocalize } from '../core/i18n/localize';
+import { uiText } from '../core/i18n/ui';
 import { advance, frameOf } from '../core/interpreter';
 import { stateAtNode, type ReplayResult } from '../core/replay';
 import { followRoute } from '../core/routes';
@@ -15,6 +17,7 @@ import { FudeEmpty } from '../editor/fude';
 import { frameAt, keysOf, useKeyCursor, withPose } from '../editor/keys/keys';
 import { useUi } from '../editor/layout/uiStore';
 import { useEditor } from '../editor/store';
+import { shownProject, useLang, useShownProject } from '../editor/translate/lang';
 import { settle, Stage } from './Stage';
 import { ImageGate, loadImage, urlsOf, useShownUrl } from './imageGate';
 import { CLICK_GRACE } from './CardLayer';
@@ -65,8 +68,12 @@ const trailOf = (project: Project, editVersion: number, res: ReplayResult, targe
 const gate = new ImageGate();
 let gateProject: string | null = null;
 
+/** o mesmo momento com os textos de agora, mesmo que o idioma seja o mesmo (traducao editada) */
+const retext = (project: Project, state: RunState) => (project.languages || state.lang ? relocalize(project, { ...state, lang: '' }) : state);
+
 export function PreviewPanel() {
-  const project = useEditor((s) => s.project);
+  // no idioma escolhido; ids, posicoes e tudo mais sao os do projeto
+  const project = useShownProject();
   const comfort = useEditorComfort();
   const projectName = useEditor((s) => s.projectName);
   const store = useEditor((s) => s.store);
@@ -83,7 +90,12 @@ export function PreviewPanel() {
   const { run, shown, animKey, effects, effectsKey, message, playing, cps, redo, travel } = usePreviewSession();
   const S = usePreviewSession.getState;
   const put = S().set;
-  const setRun = (r: RunState | null) => put({ run: r, shown: null });
+  /** com os textos de agora: um quadro pedido antes da troca ou da tradução pode ficar pronto depois dela */
+  const inLang = (s: RunState) => {
+    const now = shownProject();
+    return now ? retext(now, s) : s;
+  };
+  const setRun = (r: RunState | null) => put({ run: r && inLang(r), shown: null });
   const setMessage = (m: string) => put({ message: m });
   const setPlaying = (v: boolean) => put({ playing: v });
 
@@ -143,7 +155,7 @@ export function PreviewPanel() {
     const fx = screenEffectsOf(events);
     const cur = S();
     cur.set({
-      run: state,
+      run: inLang(state),
       shown: node && refKey(node),
       animKey: animate ? cur.animKey + 1 : cur.animKey,
       effects: fx,
@@ -188,8 +200,9 @@ export function PreviewPanel() {
       if (!project) return;
       const snap = S().snapshots.get(refKey(target));
       if (snap && snap.editVersion === editVersion) {
-        present([snap.state], () => {
-          show(snap.state, [], true, target);
+        const state = retext(project, snap.state);
+        present([state], () => {
+          show(state, [], true, target);
           put({ trail: snap.trail });
           setMessage('Mostrando o momento salvo do play atual.');
         });
@@ -320,6 +333,23 @@ export function PreviewPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editVersion]);
 
+  // traducao escrita ou idioma trocado: o mesmo quadro, com os textos novos. Nada toca de novo
+  const language = useLang((s) => s.preview);
+  const texts = useEditor((s) => s.project?.languages);
+  const said = useRef({ texts, language });
+  useEffect(() => {
+    const old = said.current;
+    said.current = { texts, language };
+    if ((old.texts === texts && old.language === language) || !project) return;
+    // o quadro que entraria no proximo desenho entra ja, para ganhar os textos novos tambem
+    const waiting = next.current;
+    dropNext();
+    waiting?.apply();
+    const { run: now } = S();
+    if (now) put({ run: retext(project, now) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [texts, language]);
+
   const mounted = useRef(false);
   // selecao/edicao -> preview do node (debounce ~150 ms). Cena selecionada -> toca a cena.
   useEffect(() => {
@@ -386,10 +416,12 @@ export function PreviewPanel() {
     const at = backTarget();
     const prev = S().history[at];
     freeCursor();
-    if (prev) present([prev.state], () => {
+    if (!prev || !project) return setLivePath(null);
+    const state = retext(project, prev.state);
+    present([state], () => {
       S().history.length = at;
-      if (prev.state.blocker?.kind === 'wait') setPlaying(false);
-      show(prev.state, [], false);
+      if (state.blocker?.kind === 'wait') setPlaying(false);
+      show(state, [], false);
       put({ trail: prev.trail });
     });
     setLivePath(null);
@@ -439,8 +471,9 @@ export function PreviewPanel() {
       else previewNode(trail.target);
       return;
     }
-    const r = advance(project, moment.state, choose, { trace: true });
-    if (r.state === moment.state) return;
+    const from = relocalize(project, moment.state);
+    const r = advance(project, from, choose, { trace: true });
+    if (r.state === from) return;
     const before = [...trail.steps.slice(0, redo.step), reopen(at)];
     const next: Trail = {
       ...trail, from: 'play', moments: trail.moments.filter((m) => m.step <= redo.step),
@@ -508,7 +541,9 @@ export function PreviewPanel() {
   const instant = ready && picked?.type === 'animate' && held(ready) ? cursor.t : null;
   const frame = useMemo(() => (!run ? null : instant === null ? frameOf(run) : frameAt(run, picked!.data, instant)), [run, instant, picked]);
 
+  const t = useMemo(() => uiText(project ?? {}), [project]);
   if (!project) return null;
+  const languages = project.languages;
   return (
     <div className="preview-panel" ref={root}>
       <div className="preview-toolbar">
@@ -538,13 +573,20 @@ export function PreviewPanel() {
           onClick={() => setPrefs({ previewGuides: !guides })}>
           <GridNineIcon />
         </button>
+        {!!languages?.list.length && (
+          <select className="preview-lang" aria-label="Idioma da prévia" title="Idioma da prévia" value={languages.current ?? languages.base}
+            onChange={(e) => useLang.setState({ preview: e.target.value === languages.base ? null : e.target.value })}>
+            <option value={languages.base}>{languages.baseName}</option>
+            {languages.list.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        )}
         <label className="cps">
           texto
           <input type="range" min={0} max={120} value={cps} onChange={(e) => put({ cps: Number(e.target.value) })} />
         </label>
       </div>
       <div className={`preview-fit ${comfort.reduceMotion ? 'calm' : ''}`}>
-      <LoadingNotice gate={gate} />
+      <LoadingNotice gate={gate} t={t} />
       {frame ? (
         <Stage
           project={project}

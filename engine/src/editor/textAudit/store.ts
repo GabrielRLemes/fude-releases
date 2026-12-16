@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { create } from 'zustand';
+import { localize } from '../../core/i18n/localize';
 import { auditItems, type AuditItem } from '../../core/textAudit';
 import type { GraphRef, Project } from '../../core/types';
 import { useEditor } from '../store';
@@ -18,6 +19,8 @@ export interface TextCut extends Cut {
 interface AuditState {
   /** projeto ja conferido nesta sessao; null = ainda nao */
   project: string | null;
+  /** idioma conferido; null = original */
+  lang: string | null;
   /** medida em curso */
   busy: { done: number; total: number } | null;
   cuts: TextCut[];
@@ -25,7 +28,7 @@ interface AuditState {
   /** a ultima medida falhou no meio */
   failed: boolean;
 }
-const CLEAN: AuditState = { project: null, busy: null, cuts: [], total: 0, failed: false };
+const CLEAN: AuditState = { project: null, lang: null, busy: null, cuts: [], total: 0, failed: false };
 export const useTextAudit = create<AuditState>(() => CLEAN);
 
 /** tempo por fatia: sobra quadro para o editor responder */
@@ -37,7 +40,8 @@ let run = 0;
 const sample = (i: AuditItem): string =>
   i.kind === 'choice' ? i.options.join(' / ') : i.kind === 'menu' ? i.title || i.buttons.join(' / ') : i.kind === 'card' ? i.card.title || i.card.text || i.card.subtitle : i.text;
 
-export async function checkTexts(name: string, project: Project): Promise<void> {
+export async function checkTexts(name: string, source: Project, lang: string | null = null): Promise<void> {
+  const project = localize(source, lang);
   const mine = ++run;
   const memo = known;
   const old = () => mine !== run;
@@ -66,7 +70,7 @@ export async function checkTexts(name: string, project: Project): Promise<void> 
       const cut = memo.get(i.hash);
       return cut ? [{ ...cut, key: i.key, hash: i.hash, ref: i.ref, kind: i.kind, page: i.kind === 'card' ? i.page : undefined, text: sample(i) }] : [];
     });
-    useTextAudit.setState({ project: name, busy: null, cuts, total: items.length, failed: false });
+    useTextAudit.setState({ project: name, lang, busy: null, cuts, total: items.length, failed: false });
   } catch (e) {
     console.error('Conferir textos:', e);
     if (!old()) useTextAudit.setState({ busy: null, failed: true });
@@ -88,9 +92,10 @@ export function useTextAuditFollow(): void {
   const project = useEditor((s) => s.project);
   const name = useEditor((s) => s.projectName);
   const ran = useTextAudit((s) => s.project === name && name !== null);
+  const lang = useTextAudit((s) => s.lang);
   useEffect(() => {
     if (!ran || !project || !name) return;
-    const t = setTimeout(() => void checkTexts(name, project), 600);
+    const t = setTimeout(() => void checkTexts(name, project, lang), 600);
     return () => clearTimeout(t);
-  }, [ran, project, name]);
+  }, [ran, project, name, lang]);
 }

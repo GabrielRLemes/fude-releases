@@ -5,8 +5,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { frameImages, upcomingImages } from '../core/assets';
 import { allDialogueKeys, configOf } from '../core/graph';
 import { advance, frameOf, startGame, type AdvanceOutcome } from '../core/interpreter';
+import { localize, pickLanguage, relocalize } from '../core/i18n/localize';
+import { uiText } from '../core/i18n/ui';
 import { validateSaveAgainstProject } from '../core/saveValidation';
 import {
+  createLanguageChoice,
   createLocalStorage,
   createProgressSystem,
   createRewindSystem,
@@ -21,6 +24,7 @@ import {
   type HudConfig,
   type PlayerSettings,
   type SlotStatus,
+  type StorageError,
 } from '../core/systems/api';
 import { stripMarkup } from '../core/text/markup';
 import type { AdvanceInput, Blocker, Frame, Project, RunState, ScreenEffect } from '../core/types';
@@ -35,7 +39,7 @@ import { askConfirm } from '../editor/dialogs';
 import { sceneAlt, spokenOf } from '../core/a11y';
 import { AudioManager } from './audio';
 import { gameKeyOf } from './keys';
-import { focusMark, GameScreen, KeysHelp, MainMenu, markFocus, moveFocus, type FocusMark } from './screens';
+import { focusMark, GameScreen, KeysHelp, LanguagePicker, MainMenu, markFocus, moveFocus, type FocusMark } from './screens';
 
 /** o Historico abre na ultima fala */
 const toEnd = (el: HTMLElement | null) => { if (el) el.scrollTop = el.scrollHeight; };
@@ -50,24 +54,32 @@ interface Props {
   onSaveTrail?: (state: RunState) => boolean;
 }
 
-const slotLabel = (s: SlotStatus) => (s.kind === 'manual' ? `Slot ${s.slotId.slice(1)}` : s.kind === 'auto' ? `Auto ${s.slotId.slice(1)}` : 'Quicksave');
+/** motivo no idioma do jogador; em portugues, com o detalhe */
+const WHY = { unavailable: 'whyUnavailable', quota: 'whyQuota', corrupt: 'whyCorrupt', incompatible: 'whyIncompatible', notFound: 'whyNotFound' } as const;
+const dateIn = (iso: string, lang: string) => {
+  try {
+    return new Date(iso).toLocaleString(lang);
+  } catch { // codigo de idioma escrito a mao no arquivo do projeto
+    return new Date(iso).toLocaleString();
+  }
+};
 
 export function Player(props: Props) {
   // O autosave do editor muda a revisão sem mudar a partida em andamento.
-  const [{ project, assetUrl }] = useState(props);
+  const [{ project: source, assetUrl }] = useState(props);
   const { onClose, onSaveTrail } = props;
   const sys = useMemo(() => {
     const storage = createLocalStorage();
-    const projectId = project.meta.projectId;
-    const progressCfg = configOf(project, 'progressConfig', DEFAULT_PROGRESS_CONFIG);
+    const projectId = source.meta.projectId;
+    const progressCfg = configOf(source, 'progressConfig', DEFAULT_PROGRESS_CONFIG);
     const progress = createProgressSystem({ storage, projectId, config: progressCfg });
-    const keys = allDialogueKeys(project);
+    const keys = allDialogueKeys(source);
     const saves = createSaveSystem({
-      config: configOf(project, 'saveConfig', DEFAULT_SAVE_CONFIG),
+      config: configOf(source, 'saveConfig', DEFAULT_SAVE_CONFIG),
       storage,
       projectId,
-      revision: project.meta.revision,
-      validate: (rec) => validateSaveAgainstProject(rec, project),
+      revision: source.meta.revision,
+      validate: (rec) => validateSaveAgainstProject(rec, source),
       describe: (st) => ({ sceneName: st.sceneName, progress: progress.percent(keys), lastLine: stripMarkup(st.log.at(-1)?.text ?? '') }),
     });
     return {
@@ -75,11 +87,28 @@ export function Player(props: Props) {
       progress,
       keys,
       progressCfg,
-      rewind: createRewindSystem(configOf(project, 'rewindConfig', DEFAULT_REWIND_CONFIG)),
+      rewind: createRewindSystem(configOf(source, 'rewindConfig', DEFAULT_REWIND_CONFIG)),
       settings: createSettingsSystem({ storage, projectId }),
-      hud: configOf<HudConfig>(project, 'hudConfig', DEFAULT_HUD_CONFIG),
+      language: createLanguageChoice({ storage, projectId }),
+      hud: configOf<HudConfig>(source, 'hudConfig', DEFAULT_HUD_CONFIG),
     };
-  }, [project]);
+  }, [source]);
+
+  // Idioma: o mesmo jogo com os textos trocados. Saves, vistos e finais valem em todos.
+  const [lang, setLang] = useState(() => pickLanguage(source, sys.language.get(), navigator.languages));
+  const project = useMemo(() => localize(source, lang), [source, lang]);
+  /** idioma de agora, para o quadro pedido antes da troca e pronto depois dela */
+  const live = useRef(project);
+  live.current = project;
+  const t = useMemo(() => uiText(project), [project]);
+  const languages = useMemo(() => {
+    const all = source.languages;
+    return all ? [{ id: all.base, name: all.baseName }, ...all.list.filter((l) => !l.hidden)] : [];
+  }, [source]);
+  const shownLang = project.languages?.current ?? source.languages?.base;
+  const inPortuguese = (shownLang ?? 'pt').toLowerCase().startsWith('pt');
+  const why = (e: Pick<StorageError, 'code' | 'message'>) => (inPortuguese ? e.message : t(WHY[e.code]));
+  const slotLabel = (s: SlotStatus) => (s.kind === 'quick' ? t('slotQuick') : t(s.kind === 'manual' ? 'slot' : 'slotAuto', { n: s.slotId.slice(1) }));
 
   const [run, setRun] = useState<RunState | null>(null);
   const [animKey, setAnimKey] = useState(0);
@@ -180,15 +209,16 @@ export function Player(props: Props) {
         audio.dispose();
       }
       const pr = sys.progress.onAdvance(r.events);
-      if (!pr.ok) say(`Progresso não foi salvo: ${pr.error.message}`);
+      if (!pr.ok) say(t('progressFailed', { why: why(pr.error) }));
       const sv = sys.saves.onAdvance(r.events, r.state);
-      if (!sv.ok) say(`Autosave falhou: ${sv.error.message}`);
+      if (!sv.ok) say(t('autosaveFailed', { why: why(sv.error) }));
       else if (sv.value) setSlotsVersion((v) => v + 1);
       sys.rewind.push(r.state, r.events);
       audio.handle(r.events);
-      track(r.state);
-      setRun(r.state);
-      tell(r.state);
+      const shown = relocalize(live.current, r.state);
+      track(shown);
+      setRun(shown);
+      tell(shown);
       setTypingDone(false);
       setAnimKey((k) => k + 1);
       const fx = r.events.flatMap((e) => (e.type === 'screenEffect' ? [e.effect] : []));
@@ -199,20 +229,24 @@ export function Player(props: Props) {
   );
 
   const restore = useCallback(
-    (state: RunState, before?: () => void, hold = false) => present(state, () => {
-      before?.();
-      lastSeenBefore.current = wasSeen(state.blocker);
-      setHeld(hold);
-      audio.stopTransient();
-      track(state);
-      setRun(state);
-      tell(state);
-      setTypingDone(false);
-      setAnimKey((k) => k + 1);
-      setEffects([]);
-      audio.syncMusic(state.music);
-    }),
-    [audio, present, wasSeen],
+    (saved: RunState, before?: () => void, hold = false) => {
+      const ready = relocalize(project, saved); // gravado noutro idioma
+      present(ready, () => {
+        const state = relocalize(live.current, ready);
+        before?.();
+        lastSeenBefore.current = wasSeen(state.blocker);
+        setHeld(hold);
+        audio.stopTransient();
+        track(state);
+        setRun(state);
+        tell(state);
+        setTypingDone(false);
+        setAnimKey((k) => k + 1);
+        setEffects([]);
+        audio.syncMusic(state.music);
+      });
+    },
+    [audio, present, wasSeen, project],
   );
 
   /** quando o relogio trocou o quadro; um clique colado nisso era para o quadro anterior */
@@ -237,7 +271,7 @@ export function Player(props: Props) {
     (slotId: string): boolean => {
       const r = sys.saves.load(slotId);
       if (!r.ok) {
-        say(`Não foi possível carregar: ${r.error.message}`);
+        say(t('loadFailed', { why: why(r.error) }));
         return false;
       }
       restore(r.value, () => {
@@ -245,7 +279,7 @@ export function Player(props: Props) {
         sys.rewind.clear(); // R1.9: load limpa a pilha de rewind
         sys.rewind.push(r.value, []);
         setOverlays([]);
-        say('Jogo carregado.');
+        say(t('loaded'));
       });
       return true;
     },
@@ -259,7 +293,7 @@ export function Player(props: Props) {
     if (b.screen === 'continue') {
       const latest = sys.saves.latest();
       if (!(latest && latest.status === 'ok' && loadSlot(latest.slotId))) {
-        say('Nenhum save para continuar.');
+        say(t('nothingToContinue'));
         step({ kind: 'screen', result: 'none' });
       }
     } else if (b.screen === 'quit') onClose();
@@ -268,8 +302,11 @@ export function Player(props: Props) {
 
   // espera automatica
   const waitLeft = useRef(0);
+  /** trocar de idioma nao devolve o tempo ja esperado */
+  const keepWait = useRef<number | null>(null);
   useEffect(() => {
-    waitLeft.current = run?.blocker?.kind === 'wait' ? run.blocker.seconds * 1000 : 0;
+    waitLeft.current = keepWait.current ?? (run?.blocker?.kind === 'wait' ? run.blocker.seconds * 1000 : 0);
+    keepWait.current = null;
   }, [run]);
   const card = run?.blocker?.kind === 'wait' ? run.blocker.card : undefined;
   // cartao que espera o clique: o relogio so corre com o Auto ligado
@@ -310,7 +347,21 @@ export function Player(props: Props) {
       settingsRef.current = r.value;
       setSettings(r.value);
       audio.refreshVolumes();
-    } else say(`Configuração não salva: ${r.error.message}`);
+    } else say(t('settingsFailed', { why: why(r.error) }));
+  };
+
+  /** troca os textos do quadro que esta na tela, sem avancar nem repetir entrada */
+  const pickLang = (id: string) => {
+    const next = localize(source, id);
+    if (next === project) return;
+    const r = sys.language.set(id);
+    if (!r.ok) say(t('settingsFailed', { why: why(r.error) }));
+    const left = waitLeft.current;
+    setLang(id);
+    const now = run && relocalize(next, run);
+    setRun(now);
+    if (now) setSpoken((s) => ({ n: s.n + 1, text: spokenOf(next, now) ?? '' }));
+    keepWait.current = left;
   };
 
   const inStory = !!run?.blocker && ['dialogue', 'choice', 'wait'].includes(run.blocker.kind);
@@ -399,9 +450,9 @@ export function Player(props: Props) {
   const saveTarget = inStory ? run : run?.blocker?.kind === 'screen' && run.blocker.screen === 'save' ? suspended : null;
 
   const renderSlots = (mode: 'save' | 'load', onBack: () => void) => (
-    <GameScreen key={mode} label={mode === 'save' ? 'Salvar' : 'Carregar'}>
-      <h2>{mode === 'save' ? 'Salvar' : 'Carregar'}</h2>
-      {mode === 'save' && !saveTarget && <p className="muted">Nenhuma partida em andamento. Use “Menu” no jogo para voltar aqui com a partida suspensa.</p>}
+    <GameScreen key={mode} label={t(mode)}>
+      <h2>{t(mode)}</h2>
+      {mode === 'save' && !saveTarget && <p className="muted">{t('noRun')}</p>}
       <div className={`slot-grid slots-${sys.hud.slotLayout}`}>
         {slots
           .filter((s) => mode === 'load' || s.kind !== 'auto')
@@ -417,9 +468,9 @@ export function Player(props: Props) {
                   else if (saveTarget) {
                     const r = sys.saves.save(s.slotId, saveTarget);
                     if (r.ok) {
-                      say(`Salvo em ${slotLabel(s)}.`);
+                      say(t('saved', { slot: slotLabel(s) }));
                       setSlotsVersion((v) => v + 1);
-                    } else say(`Falha ao salvar: ${r.error.message}`);
+                    } else say(t('saveFailed', { why: why(r.error) }));
                   }
                 }}
               >
@@ -427,19 +478,19 @@ export function Player(props: Props) {
                 {s.status === 'ok' && (
                   <>
                     <span>{s.meta.sceneName ?? '—'} · {s.meta.progress}%</span>
-                    <small>{new Date(s.meta.savedAt).toLocaleString()}</small>
+                    <small>{dateIn(s.meta.savedAt, shownLang ?? 'pt-BR')}</small>
                     <em>{s.meta.lastLine.slice(0, 60)}</em>
                   </>
                 )}
-                {s.status === 'empty' && <span className="muted">vazio</span>}
-                {s.status === 'incompatible' && <span className="warn">incompatível: {s.reason}</span>}
-                {s.status === 'corrupt' && <span className="warn">corrompido: {s.reason}</span>}
+                {s.status === 'empty' && <span className="muted">{t('slotEmpty')}</span>}
+                {s.status === 'incompatible' && <span className="warn">{t('slotIncompatible', { why: why({ code: 'incompatible', message: s.reason }) })}</span>}
+                {s.status === 'corrupt' && <span className="warn">{t('slotCorrupt', { why: why({ code: 'corrupt', message: s.reason }) })}</span>}
               </button>
             );
           })}
       </div>
       <button className="menu-btn" onClick={onBack}>
-        Voltar
+        {t('back')}
       </button>
     </GameScreen>
   );
@@ -452,68 +503,74 @@ export function Player(props: Props) {
   };
 
   const renderSettings = (onBack: () => void, show: Record<string, unknown>) => (
-    <GameScreen key="settings" label="Configurações">
-      <h2>Configurações</h2>
+    <GameScreen key="settings" label={t('settings')}>
+      <h2>{t('settings')}</h2>
       <div className="settings-form">
+        {languages.length > 1 && (
+          <div className="settings-language">
+            {t('language')}
+            <LanguagePicker options={languages} current={shownLang!} label={t('language')} onPick={pickLang} />
+          </div>
+        )}
         {show.showTextSpeed === true && (
           <label>
-            Velocidade do texto ({settings.textSpeed === 0 ? 'instantâneo' : `${settings.textSpeed} car/s`})
+            {t('textSpeed')} ({settings.textSpeed === 0 ? t('textInstant') : t('textPerSecond', { n: settings.textSpeed })})
             <input type="range" min={0} max={120} value={settings.textSpeed} onChange={(e) => updateSettings({ textSpeed: Number(e.target.value) })} />
           </label>
         )}
         {show.showAutoDelay === true && (
           <label>
-            Tempo do modo auto ({settings.autoDelay.toFixed(1)}s)
+            {t('autoDelay')} ({settings.autoDelay.toFixed(1)}s)
             <input type="range" min={0} max={6} step={0.1} value={settings.autoDelay} onChange={(e) => updateSettings({ autoDelay: Number(e.target.value) })} />
           </label>
         )}
         {/* sempre disponivel, como o conforto: ler bem nao depende do que o autor mostra */}
         <label className="settings-size">
-          Tamanho do texto ({Math.round(settings.textScale * 100)}%)
+          {t('textSize')} ({Math.round(settings.textScale * 100)}%)
           <input type="range" min={0.8} max={1.6} step={0.1} value={settings.textScale} onChange={(e) => updateSettings({ textScale: Number(e.target.value) })} />
-          <span className="settings-sample">Assim fica a fala.</span>
+          <span className="settings-sample">{t('textSample')}</span>
         </label>
         {show.showVolumes === true &&
           (['masterVolume', 'musicVolume', 'sfxVolume', 'voiceVolume'] as const).map((k) => (
             <label key={k}>
-              {{ masterVolume: 'Volume geral', musicVolume: 'Música', sfxVolume: 'Efeitos', voiceVolume: 'Voz' }[k]} ({Math.round(settings[k] * 100)}%)
+              {t(({ masterVolume: 'volumeMaster', musicVolume: 'volumeMusic', sfxVolume: 'volumeSfx', voiceVolume: 'volumeVoice' } as const)[k])} ({Math.round(settings[k] * 100)}%)
               <input type="range" min={0} max={1} step={0.05} value={settings[k]} onChange={(e) => updateSettings({ [k]: Number(e.target.value) })} />
             </label>
           ))}
         {/* conforto (etapa 6): sempre disponivel, nao depende das opcoes que o autor mostra */}
-        <label className="settings-check" title="Para tremores, efeitos em loop e transições animadas">
+        <label className="settings-check" title={t('reduceMotionTip')}>
           <input type="checkbox" checked={settings.motion === 0 || systemReduced} disabled={systemReduced} onKeyDown={toggleOnEnter}
             onChange={(e) => updateSettings({ motion: e.target.checked ? 0 : 1 })} />
-          Reduzir movimento{systemReduced ? ' (ativado pelo sistema)' : ''}
+          {t('reduceMotion')}{systemReduced ? ` (${t('bySystem')})` : ''}
         </label>
-        <label className="settings-check" title="Troca clarões e piscadas por uma cor fixa">
+        <label className="settings-check" title={t('noFlashesTip')}>
           <input type="checkbox" checked={comfort.noFlashes} disabled={comfort.reduceMotion} onKeyDown={toggleOnEnter}
             onChange={(e) => updateSettings({ flashes: e.target.checked ? 0 : 1 })} />
-          Sem flashes{comfort.reduceMotion ? ' (incluído em reduzir movimento)' : ''}
+          {t('noFlashes')}{comfort.reduceMotion ? ` (${t('inReduceMotion')})` : ''}
         </label>
-        <label className="settings-check" title="Fundo opaco e contraste alto na fala e nas escolhas, no lugar do estilo do jogo">
+        <label className="settings-check" title={t('solidBoxTip')}>
           <input type="checkbox" checked={settings.solidBox === 1} onKeyDown={toggleOnEnter} onChange={(e) => updateSettings({ solidBox: e.target.checked ? 1 : 0 })} />
-          Caixa sólida
+          {t('solidBox')}
         </label>
-        <label className="settings-check" title="Troca as fontes do jogo por uma fácil de ler">
+        <label className="settings-check" title={t('plainFontTip')}>
           <input type="checkbox" checked={settings.plainFont === 1} onKeyDown={toggleOnEnter} onChange={(e) => updateSettings({ plainFont: e.target.checked ? 1 : 0 })} />
-          Fonte simples
+          {t('plainFont')}
         </label>
-        <button className="link" onClick={() => open('keys')}>Teclas do jogo (F1)</button>
+        <button className="link" onClick={() => open('keys')}>{t('gameKeys')} (F1)</button>
         <button
           className="link"
           onClick={async () => {
-            if (await askConfirm('Apagar o progresso (falas vistas e finais) deste jogo?', 'Apagar', true)) {
+            if (await askConfirm(t('resetAsk'), t('erase'), true, t('cancel'))) {
               const r = sys.progress.reset();
-              say(r.ok ? 'Progresso apagado.' : `Falha: ${r.error.message}`);
+              say(r.ok ? t('erased') : t('failed', { why: why(r.error) }));
             }
           }}
         >
-          Resetar progresso
+          {t('resetProgress')}
         </button>
       </div>
       <button className="menu-btn" onClick={onBack}>
-        Voltar
+        {t('back')}
       </button>
     </GameScreen>
   );
@@ -523,9 +580,10 @@ export function Player(props: Props) {
     switch (b.screen) {
       case 'mainMenu': {
         return (
-          <MainMenu key="mainMenu" title={String(b.data.title ?? '')} buttons={b.results} hud={sys.hud} background={shownUrl(b.data.backgroundAssetId as string | null)}
+          <MainMenu key="mainMenu" title={String(b.data.title ?? '')} label={t('mainMenu')} buttons={b.results} hud={sys.hud} background={shownUrl(b.data.backgroundAssetId as string | null)}
             onPick={(result) => step({ kind: 'screen', result })}>
-            {sys.progressCfg.showInMenu && <div className="progress">Progresso: {sys.progress.percent(sys.keys)}% · Finais: {sys.progress.profile().endings.length}</div>}
+            {sys.progressCfg.showInMenu && <div className="progress">{t('progress', { percent: sys.progress.percent(sys.keys), endings: sys.progress.profile().endings.length })}</div>}
+            {languages.length > 1 && <LanguagePicker options={languages} current={shownLang!} label={t('language')} onPick={pickLang} />}
           </MainMenu>
         );
       }
@@ -550,18 +608,18 @@ export function Player(props: Props) {
     });
   };
   const overlayNode = (() => {
-    if (overlay === 'keys') return <KeysHelp onBack={closeTop} />;
+    if (overlay === 'keys') return <KeysHelp t={t} onBack={closeTop} />;
     if (overlay === 'pause')
       return (
-        <GameScreen key="pause" label="Pausa">
-          <h2>Pausa</h2>
-          <button className="menu-btn" onClick={closeTop}>Continuar</button>
-          {sys.hud.save && inStory && <button className="menu-btn" onClick={() => open('save')}>Salvar</button>}
-          {sys.hud.load && <button className="menu-btn" onClick={() => open('load')}>Carregar</button>}
-          {sys.hud.log && <button className="menu-btn" onClick={() => open('log')}>Histórico</button>}
+        <GameScreen key="pause" label={t('pause')}>
+          <h2>{t('pause')}</h2>
+          <button className="menu-btn" onClick={closeTop}>{t('continue')}</button>
+          {sys.hud.save && inStory && <button className="menu-btn" onClick={() => open('save')}>{t('save')}</button>}
+          {sys.hud.load && <button className="menu-btn" onClick={() => open('load')}>{t('load')}</button>}
+          {sys.hud.log && <button className="menu-btn" onClick={() => open('log')}>{t('history')}</button>}
           {/* sempre aqui: o conforto de leitura nao depende dos botoes que o autor mostra */}
-          <button className="menu-btn" onClick={() => open('settings')}>Configurações</button>
-          <button className="menu-btn" onClick={toMenu}>Menu principal</button>
+          <button className="menu-btn" onClick={() => open('settings')}>{t('settings')}</button>
+          <button className="menu-btn" onClick={toMenu}>{t('mainMenu')}</button>
         </GameScreen>
       );
     if (overlay === 'save' || overlay === 'load') return renderSlots(overlay, closeTop);
@@ -569,9 +627,9 @@ export function Player(props: Props) {
       return renderSettings(closeTop, { showTextSpeed: true, showAutoDelay: true, showVolumes: true });
     if (overlay === 'log')
       return (
-        <GameScreen key="log" label="Histórico" className="log">
-          <h2>Histórico</h2>
-          <div className="log-list" tabIndex={0} role="log" aria-live="off" aria-label="Falas até aqui" ref={toEnd}>
+        <GameScreen key="log" label={t('history')} className="log">
+          <h2>{t('history')}</h2>
+          <div className="log-list" tabIndex={0} role="log" aria-live="off" aria-label={t('logLabel')} ref={toEnd}>
             {run?.log.map((l, i) => (
               <p key={i}>
                 {l.speakerName && sys.hud.speakerStyle !== 'hidden' && <strong>{l.speakerName}: </strong>}
@@ -580,7 +638,7 @@ export function Player(props: Props) {
             ))}
           </div>
           <button className="menu-btn" onClick={closeTop}>
-            Voltar
+            {t('back')}
           </button>
         </GameScreen>
       );
@@ -591,41 +649,41 @@ export function Player(props: Props) {
     <>
       {sys.hud.rewind && (
         <button
-          aria-label="Voltar uma fala"
+          aria-label={t('rewindLabel')}
           disabled={!sys.rewind.canRewind()}
           onClick={rewind}
         >
-          ⏪ Voltar
+          {t('hudRewind')}
         </button>
       )}
       {sys.hud.auto && (
         <button className={auto ? 'on' : ''} aria-pressed={auto} onClick={() => setAuto((a) => !a)}>
-          Auto
+          {t('hudAuto')}
         </button>
       )}
       {sys.hud.skip && (
-        <button className={skip ? 'on' : ''} aria-pressed={skip} aria-label="Pular o que já foi lido" onClick={() => setSkip((s) => !s)}>
-          Skip
+        <button className={skip ? 'on' : ''} aria-pressed={skip} aria-label={t('skipLabel')} onClick={() => setSkip((s) => !s)}>
+          {t('hudSkip')}
         </button>
       )}
-      {sys.hud.log && <button aria-label="Histórico" onClick={() => open('log')}>Log</button>}
-      {sys.hud.save && <button onClick={() => open('save')}>Salvar</button>}
-      {sys.hud.load && <button onClick={() => open('load')}>Carregar</button>}
+      {sys.hud.log && <button aria-label={t('history')} onClick={() => open('log')}>{t('hudLog')}</button>}
+      {sys.hud.save && <button onClick={() => open('save')}>{t('save')}</button>}
+      {sys.hud.load && <button onClick={() => open('load')}>{t('load')}</button>}
       {sys.hud.quicksave && (
         <>
           <button
-            aria-label="Salvar rápido"
+            aria-label={t('quickSaveLabel')}
             onClick={() => {
               if (!run) return;
               const r = sys.saves.quicksave(run);
-              say(r.ok ? 'Quicksave feito.' : `Falha: ${r.error.message}`);
+              say(r.ok ? t('quickSaved') : t('failed', { why: why(r.error) }));
               setSlotsVersion((v) => v + 1);
             }}
           >
-            Q.Save
+            {t('hudQuickSave')}
           </button>
           <button
-            aria-label="Carregar rápido"
+            aria-label={t('quickLoadLabel')}
             onClick={() => {
               const r = sys.saves.quickload();
               if (r.ok) {
@@ -633,24 +691,24 @@ export function Player(props: Props) {
                   setSuspended(null);
                   sys.rewind.clear();
                   sys.rewind.push(r.value, []);
-                  say('Quickload.');
+                  say(t('quickLoaded'));
                 });
-              } else say(`Sem quicksave: ${r.error.message}`);
+              } else say(t('quickLoadFailed', { why: why(r.error) }));
             }}
           >
-            Q.Load
+            {t('hudQuickLoad')}
           </button>
         </>
       )}
-      {sys.hud.settings && <button aria-label="Configurações" onClick={() => open('settings')}>Config</button>}
-      <button onClick={toMenu}>Menu</button>
+      {sys.hud.settings && <button aria-label={t('settings')} onClick={() => open('settings')}>{t('hudSettings')}</button>}
+      <button onClick={toMenu}>{t('hudMenu')}</button>
     </>
   );
 
   return (
     <div ref={rootRef} tabIndex={-1} className="player">
       <div className="player-bar">
-        <span>▶ Jogando: {project.meta.title}</span>
+        <span>▶ Jogando: {source.meta.title}</span>
         {onSaveTrail && (
           <button className="push" disabled={!trailed.current} onClick={() => trailed.current && say(onSaveTrail(trailed.current) ? 'Trilha pronta: escolha onde guardar.' : 'Esta partida é longa demais para virar trilha.')}
             title={trailed.current ? 'Grava as escolhas desta partida num arquivo .fudetrilha, para abrir no painel Finais. Não leva textos nem dados seus' : 'Esta partida não tem trilha: comece um Novo jogo'}>
@@ -662,14 +720,14 @@ export function Player(props: Props) {
       <div className="sr-only" role="status">{toast}</div>
       {/* so texto: fica fora do palco, que sai da leitura enquanto uma tela esta aberta */}
       <div className="sr-only" aria-live="polite" aria-atomic="true"><span key={spoken.n}>{spoken.text}</span></div>
-      <div ref={stageRef} className={`player-stage ${comfort.reduceMotion ? 'calm' : ''} ${settings.solidBox ? 'read-solid' : ''} ${settings.plainFont ? 'read-plain' : ''} ${hidden ? 'ui-hidden' : ''}`}
+      <div ref={stageRef} lang={shownLang} className={`player-stage ${comfort.reduceMotion ? 'calm' : ''} ${settings.solidBox ? 'read-solid' : ''} ${settings.plainFont ? 'read-plain' : ''} ${hidden ? 'ui-hidden' : ''}`}
         onClickCapture={(e) => {
           if (hidden) {
             e.stopPropagation();
             setHidden(false);
           } else if (e.detail > 0) (e.target as Element).closest<HTMLElement>('.hud button, .dialogue-hud button')?.blur(); // Espaco volta a avancar, em vez de repetir o botao
         }}>
-        <LoadingNotice gate={gate} />
+        <LoadingNotice gate={gate} t={t} />
         {run && (
           <Stage
             project={project}

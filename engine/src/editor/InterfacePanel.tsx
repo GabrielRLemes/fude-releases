@@ -1,8 +1,9 @@
 // Aba "Interface": edita a caixa de dialogo e os botoes do jogo (node Config: HUD) num lugar so.
 // Miniatura ao vivo + "Editor de layout" em tela grande: arrastar a caixa e os botoes, redimensionar a caixa.
 
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react';
 import { configOf, nodesOfType } from '../core/graph';
+import { uiBuiltin, uiText } from '../core/i18n/ui';
 import { newId } from '../core/ids';
 import { DEFAULT_HUD_CONFIG, type HudConfig } from '../core/systems/api';
 import { MainMenu } from '../player/screens';
@@ -129,6 +130,8 @@ function LayoutMock({
     onCancel?.();
   };
   const handlers = (kind: DragKind) => (editable ? { onPointerDown: down(kind), onPointerMove: move, onPointerUp: up, onPointerCancel: cancel } : {});
+  const project = useEditor((s) => s.project);
+  const t = useMemo(() => uiText(project ?? {}), [project]);
   const inBox = hud.hudPosition === 'box';
   const hudStyle: CSSProperties = inBox ? hudButtonVars(hud) : hudBarStyle(hud);
 
@@ -144,14 +147,14 @@ function LayoutMock({
           </div>
           {inBox && (
             <div className="dialogue-hud" style={hudStyle}>
-              <HudMock hud={hud} />
+              <HudMock hud={hud} t={t} />
             </div>
           )}
           {editable && <div className="resize-handle" title="Arraste para redimensionar" {...handlers('resize')} />}
         </div>
         {!inBox && (
           <div className={`hud hud-${hud.hudPosition}`} style={{ ...hudStyle, cursor: editable ? 'move' : undefined }} {...handlers('hud')}>
-            <HudMock hud={hud} />
+            <HudMock hud={hud} t={t} />
           </div>
         )}
       </div>
@@ -402,10 +405,10 @@ export function InterfacePanel() {
         {color('hudBg', 'Fundo')}
         {color('hudTextColor', 'Texto')}
       </div>
-      {HUD_BUTTON_LABELS.filter(([, l]) => l !== 'Q.Load').map(([k, label]) => (
+      {HUD_BUTTON_LABELS.filter(([, l]) => l !== 'hudQuickLoad').map(([k, label]) => (
         <label key={k} className="inline toggle">
           <input type="checkbox" checked={Boolean(hud[k])} onChange={(e) => set({ [k]: e.target.checked })} />
-          {label === 'Q.Save' ? 'Quicksave / Quickload' : label}
+          {label === 'hudQuickSave' ? 'Quicksave / Quickload' : uiBuiltin('pt', label)}
         </label>
       ))}
       <button className="link" onClick={() => set({ ...DEFAULT_HUD_CONFIG })}>

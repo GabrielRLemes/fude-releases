@@ -1,6 +1,7 @@
 // Estilo da caixa de dialogo e da barra de botoes a partir do Config: HUD (fonte unica para Stage, preview e painel Interface).
 
 import type { CSSProperties } from 'react';
+import type { UiKey, UiText } from '../core/i18n/ui';
 import { DEFAULT_HUD_CONFIG, type HudConfig } from '../core/systems/api';
 
 const clamp = (v: unknown, a: number, b: number, d: number) => {
@@ -89,28 +90,28 @@ export const choiceStyle = (hud: HudConfig) => ({ '--choice-w': `${clamp(hud.cho
 /** --ts = tamanho de leitura escolhido pelo jogador (posto pelo Stage) */
 export const dialogTextStyle = (hud: HudConfig): CSSProperties => ({ fontSize: `calc(${clamp(hud.textSize, 12, 72, 30)}px * var(--ts, 1))` });
 
-export const HUD_BUTTON_LABELS: [keyof HudConfig, string][] = [
-  ['rewind', '⏪ Voltar'],
-  ['auto', 'Auto'],
-  ['skip', 'Skip'],
-  ['log', 'Log'],
-  ['save', 'Salvar'],
-  ['load', 'Carregar'],
-  ['quicksave', 'Q.Save'],
-  ['quicksave', 'Q.Load'],
-  ['settings', 'Config'],
+export const HUD_BUTTON_LABELS: [keyof HudConfig, UiKey][] = [
+  ['rewind', 'hudRewind'],
+  ['auto', 'hudAuto'],
+  ['skip', 'hudSkip'],
+  ['log', 'hudLog'],
+  ['save', 'save'],
+  ['load', 'load'],
+  ['quicksave', 'hudQuickSave'],
+  ['quicksave', 'hudQuickLoad'],
+  ['settings', 'hudSettings'],
 ];
 
 /** botoes de mentira para o editor ver o layout */
-export function HudMock({ hud }: { hud: HudConfig }) {
+export function HudMock({ hud, t }: { hud: HudConfig; t: UiText }) {
   return (
     <>
       {HUD_BUTTON_LABELS.filter(([k]) => hud[k]).map(([, label], i) => (
         <button key={i} tabIndex={-1}>
-          {label}
+          {t(label)}
         </button>
       ))}
-      <button tabIndex={-1}>Menu</button>
+      <button tabIndex={-1}>{t('hudMenu')}</button>
     </>
   );
 }

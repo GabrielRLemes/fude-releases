@@ -7,7 +7,7 @@ import { create } from 'zustand';
 
 type Req =
   | { kind: 'text'; title: string; initial: string; resolve: (v: string | null) => void }
-  | { kind: 'confirm'; title: string; okLabel: string; careful: boolean; resolve: (v: boolean) => void }
+  | { kind: 'confirm'; title: string; okLabel: string; cancelLabel: string; careful: boolean; resolve: (v: boolean) => void }
   | { kind: 'alert'; title: string; resolve: () => void };
 
 const useDialogs = create<{ queue: Req[] }>(() => ({ queue: [] }));
@@ -22,9 +22,9 @@ function pop() {
 export const askText = (title: string, initial = ''): Promise<string | null> =>
   new Promise((resolve) => push({ kind: 'text', title, initial, resolve }));
 
-/** careful: apaga algo sem volta; o foco comeca em Cancelar */
-export const askConfirm = (title: string, okLabel = 'OK', careful = false): Promise<boolean> =>
-  new Promise((resolve) => push({ kind: 'confirm', title, okLabel, careful, resolve }));
+/** careful: apaga algo sem volta; o foco comeca em Cancelar. cancelLabel: o jogo pergunta no idioma do jogador */
+export const askConfirm = (title: string, okLabel = 'OK', careful = false, cancelLabel = 'Cancelar'): Promise<boolean> =>
+  new Promise((resolve) => push({ kind: 'confirm', title, okLabel, cancelLabel, careful, resolve }));
 
 export const notify = (title: string): Promise<void> => new Promise((resolve) => push({ kind: 'alert', title, resolve }));
 
@@ -110,7 +110,7 @@ export function DialogHost() {
           />
         )}
         <div className="dialog-actions">
-          {req.kind !== 'alert' && <button ref={cancelRef} onClick={() => finish(false)}>Cancelar</button>}
+          {req.kind !== 'alert' && <button ref={cancelRef} onClick={() => finish(false)}>{req.kind === 'confirm' ? req.cancelLabel : 'Cancelar'}</button>}
           <button ref={okRef} className="primary" onClick={() => finish(true)}>
             {req.kind === 'confirm' ? req.okLabel : 'OK'}
           </button>

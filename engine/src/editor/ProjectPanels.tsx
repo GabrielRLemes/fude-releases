@@ -341,16 +341,24 @@ function TextAudit({ cuts }: { cuts: TextCut[] }) {
   const project = useEditor((s) => s.project);
   const name = useEditor((s) => s.projectName);
   const { select, updateNodeData } = useEditor.getState();
-  const { busy, total, failed, project: checked } = useTextAudit();
+  const { busy, total, failed, project: checked, lang } = useTextAudit();
   const ran = checked === name;
+  const languages = project?.languages;
+  const inLang = languages?.list.find((l) => l.id === lang)?.name;
   useTextAuditFollow();
   if (!project || !name) return null;
   return (
     <>
       <div className="text-audit">
-        <button disabled={!!busy} onClick={() => void checkTexts(name, project)} title="Mede cada fala, escolha, texto, cartão e menu no tamanho normal e no maior tamanho de leitura (160%)">
+        <button disabled={!!busy} onClick={() => void checkTexts(name, project, inLang ? lang : null)} title="Mede cada fala, escolha, texto, cartão e menu no tamanho normal e no maior tamanho de leitura (160%)">
           Conferir textos
         </button>
+        {!!languages?.list.length && (
+          <select aria-label="Idioma conferido" title="Idioma conferido" value={inLang ? lang! : ''} onChange={(e) => void checkTexts(name, project, e.target.value || null)}>
+            <option value="">{languages.baseName}</option>
+            {languages.list.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+        )}
         <small className="hint" role="status">
           {busy ? `Medindo ${busy.done} de ${busy.total}…` : failed ? 'A medida parou no meio. Tente de novo.' : !ran ? 'Acha textos cortados na tela.' : cuts.length ? `${cuts.length} de ${total} não cabem.` : `${total} textos conferidos: todos cabem.`}
         </small>

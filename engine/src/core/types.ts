@@ -119,7 +119,18 @@ export interface ProjectMeta {
   revision: number;
 }
 
+export interface TextEntry { text: string; from: string }
+export interface Language { id: string; name: string; hidden?: true; texts: Record<string, TextEntry> }
+export interface Languages {
+  base: string;
+  baseName: string;
+  list: Language[];
+  /** Apenas na cópia localizada em memória. */
+  current?: string;
+}
+
 export interface Project {
+  languages?: Languages;
   formatVersion: 1;
   meta: ProjectMeta;
   assets: Asset[];
@@ -171,6 +182,7 @@ export type TextReveal = 'type' | 'fade' | 'rise' | 'word';
 export type TextPlace = 'center' | 'bottom' | 'top';
 
 export interface StageText {
+  args?: Record<string, string>;
   name: string;
   text: string;
   x: number;
@@ -373,12 +385,14 @@ export type Blocker =
   | { kind: 'error'; ref: GraphRef | null; message: string };
 
 export interface LogEntry {
+  args?: Record<string, string>;
   speakerName: string | null;
   text: string;
   ref: GraphRef;
 }
 
 export interface MemoryEntry {
+  args?: Record<string, string>;
   varId: ID;
   text: string;
   ref: GraphRef;
@@ -386,6 +400,8 @@ export interface MemoryEntry {
 
 /** Estado reversivel da partida (R1.7). Serializavel em JSON. */
 export interface RunState {
+  lang?: string;
+  sceneRef?: GraphRef;
   route?: import('./routes').Route;
   v: 1;
   /** proximo node a executar quando o bloqueante for resolvido */

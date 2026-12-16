@@ -112,12 +112,12 @@ export function scriptText(project: Project, graphId: ID): string {
 
 export interface TextUnit { id: string; ref: GraphRef; field: string; text: string; speakerId?: ID | null }
 
-const fields: Record<string, string[]> = {
+export const scriptFields: Record<string, string[]> = {
   dialogue: ['text'], showText: ['text'], remember: ['text'], titleCard: ['kicker', 'title', 'subtitle'],
   passage: ['title', 'text'], end: ['title', 'name', 'text'], mainMenu: ['title'],
 };
 
-export function textUnits(project: Project): TextUnit[] {
+export function textUnits(project: Project, translation = false): TextUnit[] {
   const units: TextUnit[] = [];
   for (const graph of project.graphs) for (const node of orderedNodes(graph)) {
     const ref = { graphId: graph.id, nodeId: node.id };
@@ -128,7 +128,12 @@ export function textUnits(project: Project): TextUnit[] {
       if (node.type === 'dialogue') unit.speakerId = typeof d.speakerId === 'string' ? d.speakerId : null;
       units.push(unit);
     };
-    if (Object.hasOwn(fields, node.type)) for (const key of fields[node.type]!) add(key, d[key]);
+    if (translation && node.type === 'scene') add('name', d.name);
+    if (Object.hasOwn(scriptFields, node.type)) for (const key of scriptFields[node.type]!) {
+      if (translation && key === 'title' && typeof d.title !== 'string')
+        add(key, node.type === 'end' ? 'FIM' : node.type === 'titleCard' ? '{capitulo}' : '');
+      else add(key, d[key]);
+    }
     if (node.type === 'choice' && Array.isArray(d.options))
       for (const o of d.options) if (o?.id) add('option.' + o.id, o.text);
     if (node.type === 'credits' && Array.isArray(d.pages))

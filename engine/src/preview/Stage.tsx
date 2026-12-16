@@ -10,6 +10,7 @@ import { CAMERA_LIMITS, clampCamera } from '../core/fx/camera';
 import { FULL_COMFORT, fxDef, type Comfort } from '../core/fx/registry';
 import { DEFAULT_HUD_CONFIG } from '../core/systems/api';
 import { altOf } from '../core/a11y';
+import { uiText } from '../core/i18n/ui';
 import { choiceStyle, dialogBoxClass, dialogBoxStyle, dialogTextStyle, hudBarStyle, hudButtonVars, HudMock, uiVars } from './dialogBox';
 import { stripMarkup } from '../core/text/markup';
 import { CardLayer, cardCovers, cardMoves, cardOfBlocker, type CardClock } from './CardLayer';
@@ -207,8 +208,9 @@ export function Stage(props: StageProps) {
   /** com o enquadramento em edicao, o arraste e da camera: atores e textos ficam atras dele */
   const editable = !still && props.editable && !props.onCamera;
   const hud = configOf(project, 'hudConfig', DEFAULT_HUD_CONFIG);
+  const t = useMemo(() => uiText(project), [project]);
   const boxStyle = dialogBoxStyle(hud);
-  const hudButtons = still ? null : props.hud ?? (props.hudMock ? <HudMock hud={hud} /> : null);
+  const hudButtons = still ? null : props.hud ?? (props.hudMock ? <HudMock hud={hud} t={t} /> : null);
   const outer = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.5);
@@ -702,7 +704,7 @@ export function Stage(props: StageProps) {
                   <EffectStack effects={c.effects} still={calm}>
                     {url ? (
                       <div className="char-img" style={{ '--mask': `url("${url}")` } as React.CSSProperties}>
-                        <img src={url} alt={exit ? '' : hidden ? 'Silhueta' : altOf(project, c.characterId, c.expressionId)} draggable={false} decoding="sync" style={hidden ? { filter: 'brightness(0)' } : undefined} />
+                        <img src={url} alt={exit ? '' : hidden ? t('silhouette') : altOf(project, c.characterId, c.expressionId)} draggable={false} decoding="sync" style={hidden ? { filter: 'brightness(0)' } : undefined} />
                         {tintLayers(c.effects)}
                       </div>
                     ) : (
@@ -799,7 +801,7 @@ export function Stage(props: StageProps) {
           )}
 
           {b?.kind === 'choice' && (
-            <div className={`choices choices-${hud.choiceLayout}`} role="group" aria-label="Escolha" style={choiceStyle(hud)} inert={covering} onClick={still ? undefined : e => e.stopPropagation()}>
+            <div className={`choices choices-${hud.choiceLayout}`} role="group" aria-label={t('choice')} style={choiceStyle(hud)} inert={covering} onClick={still ? undefined : e => e.stopPropagation()}>
               {b.options.map((o) => (
                 <button key={o.id} className="choice-btn" onClick={still ? undefined : () => props.onChoose?.(o.id)}>
                   {o.text}

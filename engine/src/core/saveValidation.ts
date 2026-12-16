@@ -32,6 +32,15 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
   if (save.projectId !== project.meta.projectId) return 'Save de outro projeto.';
   const state = save.state;
   if (!state || state.v !== 1) return 'Estado do save inválido.';
+  const validRef = (r: GraphRef) => typeof r?.graphId === 'string' && typeof r.nodeId === 'string';
+  const validArgs = (args: unknown) => args === undefined || (!!args && typeof args === 'object'
+    && !Array.isArray(args) && Object.values(args).every(v => typeof v === 'string'));
+  if ((state.lang !== undefined && typeof state.lang !== 'string')
+    || (state.sceneRef !== undefined && !validRef(state.sceneRef))
+    || !Array.isArray(state.log) || !Array.isArray(state.memories)
+    || state.log.some(l => !validRef(l?.ref) || !validArgs(l.args))
+    || state.memories.some(m => !validRef(m?.ref) || !validArgs(m.args)))
+    return 'Dados de tradução do save inválidos.';
   for (const key of ['particles', 'light', 'mask'] as const) {
     const value = state[key];
     if (value === undefined) continue;
@@ -53,7 +62,10 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
   }
   if (state.look !== undefined && !validStageLook(state.look)) return 'Clima de cor do save inválido.';
   if (state.texts !== undefined && (!validTexts(state.texts)
-    || state.texts.some(t => findNode(project, t.source)?.node.type !== 'showText')))
+    || state.texts.some(t => {
+      const source = findNode(project, t.source);
+      return !validArgs(t.args) || (source ? source.node.type !== 'showText' : !project.languages && save.revision === project.meta.revision);
+    })))
     return 'Texto na tela do save inválido.';
   if (!Array.isArray(state.characters)) return 'Atores do save inválidos.';
   for (const actor of state.characters) {

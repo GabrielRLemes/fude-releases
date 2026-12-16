@@ -53,7 +53,8 @@ export function auditItems(project: Project): AuditItem[] {
         const ref = { graphId: graph.id, nodeId: node.id };
         const page = content.kind === 'card' ? content.page : undefined;
         const key = refKey(ref) + (page === undefined ? '' : ':' + page);
-        const hash = (page ?? '-') + ':' + hud + ':' + digest(content);
+        const lang = project.languages?.current;
+        const hash = (lang ? encodeURIComponent(lang) + '/' : '') + (page ?? '-') + ':' + hud + ':' + digest(content);
         result.push({ ...content, ref, key, hash });
       }
       switch (node.type) {

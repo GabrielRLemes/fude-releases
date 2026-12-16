@@ -14,6 +14,7 @@ import { EndingsPanel } from '../panels/EndingsPanel';
 import { PathPanel } from '../panels/PathPanel';
 import { ScriptPanel } from '../panels/ScriptPanel';
 import { StoryboardPanel } from '../panels/StoryboardPanel';
+import { TranslatePanel } from '../panels/TranslatePanel';
 import { isLabId, labById } from '../../labs/registry';
 import { usePrefs } from '../prefs';
 import { AssetsPanel, CharactersPanel, ProblemsPanel, VariablesPanel } from '../ProjectPanels';
@@ -99,6 +100,8 @@ export function PanelView({ id }: { id: PanelId }) {
       return <ComparePanel />;
     case 'script':
       return <ScriptPanel />;
+    case 'translate':
+      return <TranslatePanel />;
     case 'storyboard':
       return <StoryboardPanel />;
     case 'generator':
