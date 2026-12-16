@@ -14,6 +14,7 @@ export interface Shot {
   speed: number;
   sceneName: string | null;
   events: GameEvent[];
+  steps: { ref: GraphRef; type: string; visit: number; exit?: string | null }[];
   options?: { id: string; text: string }[];
   visit?: number;
   chosen?: string;
@@ -33,6 +34,8 @@ export function walkChapter(project: Project, graphId: string,
   const graph = graphById(project, graphId);
   const start = graph && startOf(graph);
   const shots: Shot[] = [];
+  const counts = new Map<string, number>();
+  let steps: Shot['steps'] = [];
   const reached = new Set<string>();
   const visits: Record<string, number> = {};
   let position = choicePosition(opts.choices, visits);
@@ -47,16 +50,24 @@ export function walkChapter(project: Project, graphId: string,
 
   function add(kind: ShotKind, ref: GraphRef | null, events: GameEvent[], extra: Partial<Shot> = {}) {
     // O spread descarta motion, que nao e enumeravel.
-    shots.push({ index: shots.length, kind, ref, events, frame: { ...frameOf(state) },
+    shots.push({ index: shots.length, kind, ref, events, steps, frame: { ...frameOf(state) },
       sceneName: state.sceneName, speakerName: null, text: '', speed: 1, ...extra });
   }
 
   while (start) {
     if (shots.length >= limit) {
+      steps = [];
       add('limit', null, [], { message: 'Limite de quadros atingido.' });
       break;
     }
-    const result = advance(project, state, input, { stopBeforeLeavingGraph: graphId, stopOnError: true, maxSteps: remaining });
+    const result = advance(project, state, input, { trace: true, stopBeforeLeavingGraph: graphId, stopOnError: true, maxSteps: remaining });
+    const resumed = state.blocker?.kind === 'wait' && state.blocker.resume === 'self';
+    steps = result.trail!.map(({ ref, type, exit }, i) => {
+      const key = refKey(ref);
+      const visit = (counts.get(key) ?? 0) + (resumed && !i ? 0 : 1);
+      counts.set(key, visit);
+      return { ref, type, visit, exit };
+    });
     state = result.state;
     trimHistory(state);
     remaining -= result.steps;

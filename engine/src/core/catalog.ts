@@ -143,6 +143,7 @@ function lookField(key: keyof typeof LOOK_LIMITS, label: string): FieldDef {
   return { key, label, type: 'number', min, max, step: key === 'blur' ? 0.5 : 0.05, showIf: customLook };
 }
 
+const transitionField = { key: 'transition', type: 'transition', min: 0, max: 10, step: 0.1 } as const;
 const TRANSITION_DEFAULT = { kind: 'fade', duration: 0.4 };
 const SCREEN_FX_OPTIONS = [
   { value: 'shake', label: 'Tremer' },
@@ -286,7 +287,7 @@ const DEFS: NodeDef[] = [
     fields: [
       { key: 'assetId', label: 'Imagem', type: 'asset', assetKind: 'image' },
       { key: 'name', label: 'Nome (placeholder)', type: 'text' },
-      { key: 'transition', label: 'Transição', type: 'transition' },
+      { ...transitionField, label: 'Transição' },
       { key: 'waitTransition', label: 'Esperar a transição terminar', type: 'bool' },
     ],
     defaults: () => ({ assetId: null, name: 'Fundo', transition: { ...TRANSITION_DEFAULT }, waitTransition: false }),
@@ -447,7 +448,7 @@ const DEFS: NodeDef[] = [
       { key: 'y', label: 'Y (%)', type: 'number', min: -50, max: 150, step: 1 },
       { key: 'scale', label: 'Escala', type: 'number', min: 0.1, max: 4, step: 0.05 },
       { key: 'flip', label: 'Espelhar', type: 'bool' },
-      { key: 'transition', label: 'Entrada', type: 'transition' },
+      { ...transitionField, label: 'Entrada' },
       { key: 'quickFx', label: 'Efeito rápido (sem ligar node)', type: 'select', options: [{ value: 'none', label: 'Nenhum' }, ...QUICK_FX_OPTIONS] },
       { ...intensityField, key: 'quickIntensity', label: 'Intensidade do efeito' },
       { ...speedField, key: 'quickSpeed', label: 'Velocidade do efeito' },
@@ -474,7 +475,7 @@ const DEFS: NodeDef[] = [
     outputs: flowOut,
     fields: [
       { key: 'characterId', label: 'Personagem', type: 'character' },
-      { key: 'transition', label: 'Saída', type: 'transition' },
+      { ...transitionField, label: 'Saída' },
     ],
     defaults: () => ({ characterId: null, transition: { ...TRANSITION_DEFAULT } }),
   },

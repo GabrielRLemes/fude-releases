@@ -1,7 +1,7 @@
 {
   "name": "vn-node-engine",
   "private": true,
-  "version": "0.20.0",
+  "version": "0.21.0",
   "productName": "Fude VN Engine",
   "main": "dist-electron/main.cjs",
   "type": "module",

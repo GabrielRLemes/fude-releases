@@ -8,7 +8,7 @@ const TimelinePanel = lazy(() => import('./TimelinePanel'));
 registerLab({
   id: 'lab:timeline',
   label: 'Linha do tempo',
-  hint: 'Faixas de fundo, personagens, falas, música e sons do capítulo, no tempo estimado',
+  hint: 'O capítulo em faixas, no tempo estimado: estique a duração, mova as chaves e leve um clipe para antes de outra fala',
   icon: FilmReelIcon,
   render: () => createElement(Suspense, { fallback: null }, createElement(TimelinePanel)),
 });

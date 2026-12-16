@@ -12,6 +12,7 @@ import { httpProjectStore, type ProjectStore } from './projectStore';
 
 import { History, combine, edit, type CommitOptions, type HistEntry } from './history';
 import { makeFragment, placeFragment, remapRefs, type Fragment } from './clipboard';
+import { moveLinks } from './edit/moveStep';
 import { canInsert, candidateFor, type End } from './edit/compat';
 import { estimateSize } from './graph/place';
 import { freeSpot } from './placement';
@@ -47,6 +48,7 @@ export interface EditorState {
   reconnect(graphId: string, edgeId: string, e: Link): string | null;
   insertLines(after: GraphRef, handle: string, lines: Line[], newCharacters?: Character[]): GraphRef[];
   splitDialogue(ref: GraphRef, at: number): GraphRef | null;
+  moveStep(ref: GraphRef, after: GraphRef, handle: string): boolean;
   removeLine(ref: GraphRef): GraphRef | null;
   insertOnEdge(graphId: string, nodeId: string, edgeId: string): boolean;
   connectNew(type: string, at: XY, end: End): string | null;
@@ -500,6 +502,16 @@ export const useEditor = create<EditorState>((set, get) => {
         node.data.text = left;
       }, { graphId: ref.graphId });
       return result;
+    },
+    moveStep(ref, after, handle) {
+      const project = get().project;
+      const links = project && moveLinks(project, ref, after, handle);
+      if (!links) return false;
+      get().commit('Mover na linha do tempo', p => {
+        const graph = graphOf(p, ref.graphId)!;
+        graph.edges = graph.edges.map(e => links.find(x => x.id === e.id) ?? e);
+      }, { graphId: ref.graphId });
+      return true;
     },
     removeLine({ graphId, nodeId }) {
       let previous: GraphRef | null = null;
