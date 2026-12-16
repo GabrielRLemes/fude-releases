@@ -56,7 +56,7 @@ describe('createProjectsApi', () => {
     expect((await api(req({ path: '/..%2Flista/assets' }))).status).toBe(404);
     expect((await api(req({ path: '/desconhecido/assets' }))).status).toBe(404);
     fs.unlinkSync(path.join(dir, 'link.png'));
-    fs.unlinkSync(path.join(root, 'lista', 'lista.feng'));
+    fs.unlinkSync(path.join(root, 'lista', 'projeto.json'));
     expect((await list()).status).toBe(404);
   });
 

@@ -5,18 +5,26 @@ import type { Asset, Project } from '../core/types';
 import { desktop } from '../desktopApi';
 
 export interface ProjectEntry { ref: string; name: string; title: string; location: string /* só texto */; modified: number; legacy: boolean; missing?: boolean }
-export type LoadResult = { project: Project; migrated?: boolean } | { corrupt: true; hasBak: boolean; hasLegacy: boolean };
+export interface Version { revision: number; savedAt: number }
+export type LoadResult =
+  /** editor = arrumação de painéis que veio num .feng de outro computador (oferecida uma vez) */
+  | { project: Project; migrated?: boolean; editor?: string }
+  | { corrupt: true; hasBak: boolean; hasLegacy: boolean; hasPackage: boolean }
+  /** o .feng da pasta foi trocado por fora e é diferente do projeto em edição */
+  | { conflict: true; mine: Version; file: Version };
+export type RecoverFrom = 'bak' | 'legacy' | 'package';
 export interface ProjectStore {
   readonly desktop: boolean;                       // false no dev web: sem diálogos
   list(): Promise<ProjectEntry[]>;                 // recentes + pasta padrão, sem duplicatas, mais recente primeiro
   load(ref: string): Promise<LoadResult | null>;   // null = não existe; migra project.json legado em cópia verificada
-  save(ref: string, project: Project): Promise<void>;          // atômico + .feng.bak
+  save(ref: string, project: Project): Promise<void>;          // projeto.json atômico + .bak
+  pack(ref: string, editor?: string): Promise<void>;           // deixa o .feng da pasta em dia
+  resolve(ref: string, keep: 'mine' | 'file'): Promise<string>; // conflito: ref a abrir; a outra versão fica guardada
   create(name: string, project: Project, where: 'default' | 'pick'): Promise<string | null>; // pick = diálogo de pasta
-  openFile(): Promise<string | null>;              // diálogo "Abrir .feng"
+  openFile(): Promise<string | null>;              // diálogo "Abrir projeto" (.feng ou .zip antigo); arquivo avulso vira projeto na pasta padrão
   duplicate(ref: string, name: string): Promise<string>;      // projectId novo
-  exportPackage(ref: string): Promise<boolean>;    // diálogo salvar .zip (.feng + assets referenciados)
-  importPackage(): Promise<string | null>;         // diálogo abrir .zip → pasta nova na raiz padrão
-  recover(ref: string, from: 'bak' | 'legacy'): Promise<Project>;
+  exportPackage(ref: string, editor?: string): Promise<{ file: string; size: number; missing: number } | null>; // diálogo salvar .feng completo
+  recover(ref: string, from: RecoverFrom): Promise<Project>;
   forget(ref: string): Promise<void>;              // tira dos recentes (não apaga nada)
   reveal(ref: string): Promise<void>;              // mostra a pasta no Explorer
   onOpenRequest(cb: (ref: string) => void | Promise<void>): () => void; // argv / second-instance / duplo-clique, enfileirado até o 1º assinante
@@ -64,7 +72,10 @@ export const httpProjectStore: ProjectStore = {
   forget: ref => post<void>(encodeURIComponent(ref) + '/forget'),
   openFile: desktop.openFile,
   exportPackage: desktop.exportPackage,
-  importPackage: desktop.importPackage,
+  async pack(ref, editor) {
+    await check(await fetch('/api/projects/' + encodeURIComponent(ref) + '/pack', { method: 'POST', headers: WRITE_HEADERS, body: editor ?? '' }));
+  },
+  resolve: (ref, keep) => post<string>(encodeURIComponent(ref) + '/resolve', { keep }),
   reveal: desktop.reveal,
   onOpenRequest: desktop.onOpenRequest,
   async save(name, project) {

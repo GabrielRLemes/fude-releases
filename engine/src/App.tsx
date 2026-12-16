@@ -9,16 +9,16 @@ import { validateProject } from './core/validate';
 import { useBrokenIssues, useWatchAssets } from './editor/assetDisk';
 import { desktop } from './desktopApi';
 import { BootError } from './editor/BootError';
-import { askText, DialogHost, notify } from './editor/dialogs';
+import { askConfirm, askText, DialogHost, notify } from './editor/dialogs';
 import { BootScreen } from './editor/fude';
 import { TopBar, type FileActions } from './editor/layout/TopBar';
-import { RecoverScreen, StartScreen } from './editor/StartScreen';
-import type { ProjectEntry } from './editor/projectStore';
+import { ConflictScreen, RecoverScreen, StartScreen } from './editor/StartScreen';
+import type { ProjectEntry, Version } from './editor/projectStore';
 import { useStory } from './editor/translate/lang';
 import { BRAND } from './brand';
 import { WorkbenchCtx } from './editor/layout/panels';
 import { Workbench } from './editor/layout/Workbench';
-import { usePrefs, UI_SCALE } from './editor/prefs';
+import { receiveLayout, shareLayout, usePrefs, UI_SCALE } from './editor/prefs';
 import { QuickAddHost } from './editor/QuickAdd';
 import { ContextMenuHost } from './editor/ContextMenu';
 import { PopoutHost } from './editor/layout/PopoutHost';
@@ -55,7 +55,8 @@ export function App() {
   const [booted, setBooted] = useState(false);
   const [home, setHome] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
-  const [recover, setRecover] = useState<{ ref: string; title: string; hasBak: boolean; hasLegacy: boolean } | null>(null);
+  const [recover, setRecover] = useState<{ ref: string; title: string; hasBak: boolean; hasLegacy: boolean; hasPackage: boolean } | null>(null);
+  const [conflict, setConflict] = useState<{ ref: string; title: string; mine: Version; file: Version } | null>(null);
   const [bootError, setBootError] = useState('');
   const [bootTry, setBootTry] = useState(0);
   const prefs = usePrefs();
@@ -76,16 +77,33 @@ export function App() {
       void notify('O projeto atual não foi salvo, então ele continua aberto. Tente salvar (Ctrl+S) e repita.');
       return false;
     }
+    if (after.projectName) {
+      // o trabalho já está salvo; o .feng da pasta é a cópia para levar, então uma falha aqui não prende ninguém
+      await store.pack(after.projectName, shareLayout()).catch((e: Error) => after.setStatus(`Projeto salvo. O arquivo .${BRAND.projectExt} não foi atualizado: ${e.message}`));
+    }
     return true;
+  };
+
+  /** Ctrl+S e Arquivo › Salvar: grava e deixa o .feng da pasta em dia */
+  const saveAll = async () => {
+    await useEditor.getState().saveNow();
+    await savedIdle();
+    const st = useEditor.getState();
+    if (!st.projectName || st.dirty || st.saving) return;
+    try {
+      await store.pack(st.projectName, shareLayout());
+    } catch (e) {
+      st.setStatus(`Projeto salvo. O arquivo .${BRAND.projectExt} não foi atualizado: ${(e as Error).message}`);
+    }
   };
 
   const titleOf = (ref: string) => entries.find((e) => e.ref === ref)?.title ?? 'Projeto';
 
   useEffect(() => desktop.onUpdateRequest(async () => {
-    if (!booted || busy || recover) return false;
+    if (!booted || busy || recover || conflict) return false;
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     return leaveCurrent();
-  }), [booted, busy, recover]);
+  }), [booted, busy, recover, conflict]);
 
   const open = async (ref: string) => {
     if (ref === useEditor.getState().projectName) return void setHome(false);
@@ -104,19 +122,27 @@ export function App() {
         void notify('O projeto mudou durante a abertura. Salve e abra de novo.');
         return;
       }
-      if ('corrupt' in r) return void setRecover({ ref, title: titleOf(ref), hasBak: r.hasBak, hasLegacy: r.hasLegacy });
+      if ('corrupt' in r) return void setRecover({ ref, title: titleOf(ref), hasBak: r.hasBak, hasLegacy: r.hasLegacy, hasPackage: r.hasPackage });
+      if ('conflict' in r) return void setConflict({ ref, title: titleOf(ref), mine: r.mine, file: r.file });
       ed.openProject(ref, r.project);
       ed.setStatus(r.migrated
         ? `Projeto convertido para .${BRAND.projectExt}. O project.json antigo ficou intacto, como cópia.`
         : `Projeto "${r.project.meta.title}" aberto.`);
       setHome(false);
       void refresh();
+      const use = r.editor && receiveLayout(r.editor, r.project.meta.title);
+      if (use) {
+        void askConfirm(`“${r.project.meta.title}” trouxe a arrumação de painéis de quem fez o projeto. Quer usar? Ela vira um espaço de trabalho novo, e os seus continuam como estão.`, 'Usar', false, 'Manter a minha')
+          .then((yes) => { if (yes) use(); });
+      }
     } catch (e) {
       void notify(`Erro ao abrir: ${(e as Error).message}`);
     } finally {
       setBusy(null);
     }
   };
+  const saveRef = useRef(saveAll);
+  saveRef.current = saveAll;
   const openRef = useRef(open);
   openRef.current = open;
 
@@ -201,7 +227,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        if (!useEditor.getState().playerOpen) void useEditor.getState().saveNow();
+        if (!useEditor.getState().playerOpen) void saveRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -257,6 +283,7 @@ export function App() {
 
   const file: FileActions = {
     entries,
+    save: saveAll,
     goHome: () => {
       setHome(true);
       void refresh();
@@ -269,7 +296,10 @@ export function App() {
       if (!(await leaveCurrent())) return;
       await run('Criando o projeto…', () => store.create(name, createEmptyProject(name), where));
     },
-    openFile: () => run('Abrindo…', () => store.openFile()),
+    openFile: async () => {
+      if (!(await leaveCurrent())) return;
+      await run('Abrindo…', () => store.openFile());
+    },
     open: (ref) => void open(ref),
     duplicate: async () => {
       const cur = useEditor.getState();
@@ -284,18 +314,19 @@ export function App() {
     exportPackage: async () => {
       const ref = useEditor.getState().projectName;
       if (!ref || !(await leaveCurrent())) return;
-      setBusy('Exportando o pacote…');
+      setBusy('Preparando o arquivo…');
       try {
-        if (await store.exportPackage(ref)) useEditor.getState().setStatus('Pacote exportado.');
+        const done = await store.exportPackage(ref, shareLayout());
+        if (done) {
+          const size = (done.size / 1048576).toFixed(1).replace('.', ',');
+          useEditor.getState().setStatus(`Projeto completo em ${done.file} (${size} MB).`);
+          if (done.missing) void notify(`O arquivo foi criado, mas ${done.missing === 1 ? '1 imagem, som ou vídeo não estava' : `${done.missing} imagens, sons ou vídeos não estavam`} na pasta do projeto. Veja a aba Problemas.`);
+        }
       } catch (e) {
-        void notify(`Erro ao exportar: ${(e as Error).message}`);
+        void notify(`Não deu para criar o arquivo: ${(e as Error).message}`);
       } finally {
         setBusy(null);
       }
-    },
-    importPackage: async () => {
-      if (!(await leaveCurrent())) return;
-      await run('Importando o pacote…', () => store.importPackage());
     },
     reveal: (ref) => void store.reveal(ref ?? useEditor.getState().projectName ?? '').catch((e: Error) => notify(e.message)),
   };
@@ -318,6 +349,7 @@ export function App() {
           title={recover.title}
           hasBak={recover.hasBak}
           hasLegacy={recover.hasLegacy}
+          hasPackage={recover.hasPackage}
           isDesktop={store.desktop}
           onReveal={() => file.reveal(recover.ref)}
           onCancel={() => setRecover(null)}
@@ -345,6 +377,31 @@ export function App() {
         <DialogHost />
       </>
     );
+  if (conflict)
+    return (
+      <>
+        <ConflictScreen
+          {...conflict}
+          busy={!!busy}
+          onCancel={() => setConflict(null)}
+          onPick={async (keep) => {
+            if (busy || !(await leaveCurrent())) return;
+            setBusy('Guardando as duas versões…');
+            let ref = '';
+            try {
+              ref = await store.resolve(conflict.ref, keep);
+              setConflict(null);
+            } catch (e) {
+              void notify(`Nada foi mudado: ${(e as Error).message}`);
+            } finally {
+              setBusy(null);
+            }
+            if (ref) await open(ref);
+          }}
+        />
+        <DialogHost />
+      </>
+    );
   if (home || !project)
     return (
       <>
@@ -357,7 +414,6 @@ export function App() {
           onOpen={(ref) => void open(ref)}
           onNew={(w) => void file.newProject(w)}
           onOpenFile={() => void file.openFile()}
-          onImport={() => void file.importPackage()}
           onReveal={(ref) => file.reveal(ref)}
           onForget={(ref) => void store.forget(ref).then(refresh)}
           onBack={project ? () => setHome(false) : undefined}

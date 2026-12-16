@@ -4,7 +4,7 @@ import path from 'node:path';
 import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createEmptyProject } from '../src/core/demo';
-import { readPackage, writePackage } from './projectPackage';
+import { openPackage, writePackage } from './projectPackage';
 
 let dir: string;
 let file: string;
@@ -12,9 +12,20 @@ const png = 'a'.repeat(24) + '.png';
 const json = Buffer.from(JSON.stringify(createEmptyProject()));
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vn-zip-'));
-  file = path.join(dir, 'pacote.zip');
+  file = path.join(dir, 'pacote.feng');
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+function readPackage(from: string) {
+  const pkg = openPackage(from);
+  try {
+    return { name: pkg.name, project: pkg.project, assets: new Map(pkg.assets.map(f => [f, pkg.readAsset(f)])), manifest: pkg.manifest };
+  } finally {
+    pkg.close();
+  }
+}
+const write = (project: ReturnType<typeof createEmptyProject>, assetPath: (f: string) => string, editor?: string) =>
+  writePackage(file, { json: JSON.stringify(project), project, editor, engine: '0.26.0', assetPath });
 
 function read(entries: Zippable, mutate?: (bytes: Buffer, central: number) => void) {
   const bytes = Buffer.from(zipSync(entries));
@@ -24,16 +35,34 @@ function read(entries: Zippable, mutate?: (bytes: Buffer, central: number) => vo
 }
 
 describe('Pacote .feng', () => {
-  it('exporta apenas os arquivos do catálogo, sem duplicar referências, e reimporta sem perda', () => {
+  it('exporta apenas os arquivos do catálogo, sem duplicar referências, e reimporta sem perda', async () => {
     const project = createEmptyProject('Café');
     for (const id of ['1', '2']) project.assets.push({ id, name: id, file: png, kind: 'image' });
     fs.writeFileSync(path.join(dir, png), 'imagem');
     fs.writeFileSync(path.join(dir, 'b'.repeat(24) + '.png'), 'órfão');
-    writePackage(file, 'Meu Café', project, name => path.join(dir, name));
-    expect(Object.keys(unzipSync(fs.readFileSync(file)))).toEqual(['Meu Café.feng', 'assets/' + png]);
-    expect(readPackage(file)).toEqual({ name: 'Meu Café', project, assets: new Map([[png, Buffer.from('imagem')]]) });
-    expect(() => writePackage(file, 'Café', project, () => path.join(dir, 'ausente'))).toThrow();
+    await write(project, name => path.join(dir, name), '{}');
+    expect(Object.keys(unzipSync(fs.readFileSync(file)))).toEqual(['feng.json', 'projeto.json', 'editor.json', 'assets/' + png]);
+    expect(readPackage(file)).toMatchObject({ project, assets: new Map([[png, Buffer.from('imagem')]]), manifest: { version: 2, missing: [], engine: '0.26.0' } });
+    await write(project, () => path.join(dir, 'ausente'));
+    expect(readPackage(file)).toMatchObject({ project, manifest: { missing: [png] } });
+    await expect(writePackage(file, { json: '{}', project, engine: '', assetPath: () => '' })).rejects.toThrow();
     expect(readPackage(file).project).toEqual(project);
+    expect(fs.readdirSync(dir).some(f => f.endsWith('.tmp'))).toBe(false);
+  });
+
+  it('abre o .zip das versões antigas e recusa formato futuro, conteúdo trocado e mistura', async () => {
+    expect(read({ 'Meu Café.feng': json })).toMatchObject({ name: 'Meu Café', manifest: null });
+    const project = createEmptyProject('Café');
+    await write(project, () => '', '{}');
+    const parts = unzipSync(fs.readFileSync(file)) as Record<string, Uint8Array>;
+    const manifest = JSON.parse(Buffer.from(parts['feng.json']!).toString());
+    const as = (m: object) => Buffer.from(JSON.stringify({ ...manifest, ...m }));
+    expect(read(parts).project).toEqual(project);
+    expect(() => read({ ...parts, 'feng.json': as({ version: 3 }) })).toThrow(/versão mais nova/);
+    expect(() => read({ ...parts, 'editor.json': Buffer.from('{"v":1}') })).toThrow(/corrompido/);
+    expect(() => read({ ...parts, 'projeto.json': json })).toThrow(/corrompido/);
+    expect(() => read({ ...parts, 'feng.json': as({ missing: [png] }) })).toThrow();
+    expect(() => read({ ...parts, 'x.feng': json })).toThrow();
   });
 
   it.each(['../x.feng', '..\\x.feng', '/x.feng', 'C:/x.feng', '\\\\srv\\x.feng', 'con.feng', 'NUL.txt.feng',
@@ -49,7 +78,7 @@ describe('Pacote .feng', () => {
   });
 
   it('limita entradas, tamanho anunciado e saída real do deflate', () => {
-    expect(() => read({ 'x.feng': json }, b => b.writeUInt16LE(4097, b.length - 12))).toThrow(/Quantidade/);
+    expect(() => read({ 'x.feng': json }, b => b.writeUInt16LE(20001, b.length - 12))).toThrow(/Quantidade/);
     expect(() => read({ 'x.feng': json }, (b, c) => {
       b.writeUInt32LE(21 * 1024 * 1024, 22);
       b.writeUInt32LE(21 * 1024 * 1024, c + 24);
@@ -61,7 +90,7 @@ describe('Pacote .feng', () => {
   });
 
   it('confere CRC e rejeita cabeçalho local divergente', () => {
-    expect(() => read({ 'x.feng': [json, { level: 0 }] }, b => { b[36] = 0; })).toThrow(/corrompida/);
+    expect(() => read({ 'x.feng': [json, { level: 0 }] }, b => { b[36] = 0; })).toThrow(/corrompido/);
     expect(() => read({ 'x.feng': json }, b => { b[30] = 47; })).toThrow();
   });
 

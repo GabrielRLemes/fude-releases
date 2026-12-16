@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createSafeProjects, isTrustedWrite } from './fsSafe';
+import { openPackage } from './projectPackage';
 
 let tmp: string;
 let root: string;
@@ -24,7 +25,7 @@ describe('fsSafe (R1.10/R2.3)', () => {
     const next = { ...project, meta: { ...project.meta, revision: 2 } };
     s.writeProject(ref, JSON.stringify(next));
     expect(s.load(ref)).toEqual({ project: next });
-    expect(JSON.parse(fs.readFileSync(path.join(root, 'demo', 'demo.feng.bak'), 'utf8'))).toEqual(project);
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'demo', 'projeto.json.bak'), 'utf8'))).toEqual(project);
     expect(s.list()).toMatchObject([{ name: 'demo', ref }]);
   });
 
@@ -35,7 +36,7 @@ describe('fsSafe (R1.10/R2.3)', () => {
     expect(() => s.writeProject(ref, JSON.stringify({ formatVersion: 2 }))).toThrow();
     const rename = fs.renameSync;
     const mock = vi.spyOn(fs, 'renameSync').mockImplementation((a, b) => {
-      if (String(b).endsWith('.feng')) throw new Error('falha de rename');
+      if (String(b).endsWith('projeto.json')) throw new Error('falha de rename');
       rename(a, b);
     });
     try {
@@ -104,23 +105,25 @@ describe('fsSafe (R1.10/R2.3)', () => {
     const feng = path.join(dir, 'Meu café.feng');
     fs.writeFileSync(legacy, JSON.stringify(old));
     fs.writeFileSync(path.join(dir, 'assets', file), 'png');
+    const work = path.join(dir, 'projeto.json');
     const { ref, legacy: wasLegacy } = s.list()[0]!;
     expect(wasLegacy).toBe(true);
     expect(s.load(ref)).toEqual({ project: old, migrated: true });
-    expect(fs.readFileSync(feng)).toEqual(fs.readFileSync(legacy));
+    expect(fs.readFileSync(work)).toEqual(fs.readFileSync(legacy));
+    expect(fs.existsSync(feng)).toBe(false);
     expect(fs.readFileSync(s.assetPath(ref, file).path, 'utf8')).toBe('png');
     const edited = { ...old, meta: { ...old.meta, title: 'Depois' } };
     s.writeProject(ref, JSON.stringify(edited));
     const again = createSafeProjects(root);
     expect(again.load(ref)).toEqual({ project: edited });
     expect(again.list()).toMatchObject([{ ref, title: 'Depois', legacy: false }]);
-    fs.writeFileSync(feng, '{');
-    expect(again.load(ref)).toEqual({ corrupt: true, hasBak: true, hasLegacy: true });
+    fs.writeFileSync(work, '{');
+    expect(again.load(ref)).toEqual({ corrupt: true, hasBak: true, hasLegacy: true, hasPackage: false });
     expect(() => again.writeProject(ref, PROJECT)).toThrow();
-    expect(fs.readFileSync(feng, 'utf8')).toBe('{');
+    expect(fs.readFileSync(work, 'utf8')).toBe('{');
     expect(again.recover(ref, 'bak')).toEqual(old);
     expect(fs.readdirSync(dir).some(f => f.endsWith('.corrupt'))).toBe(true);
-    fs.writeFileSync(feng, '{"formatVersion":1}');
+    fs.writeFileSync(work, '{"formatVersion":1}');
     expect(again.recover(ref, 'legacy')).toEqual(old);
     expect(fs.readFileSync(legacy, 'utf8')).toBe(JSON.stringify(old));
     expect(again.load(ref)).toEqual({ project: old });
@@ -134,18 +137,19 @@ describe('fsSafe (R1.10/R2.3)', () => {
     const { ref } = s.list()[0]!;
     const file = path.join(dir, 'p.feng');
     fs.writeFileSync(file, 'quebrado');
-    expect(s.load(ref)).toEqual({ corrupt: true, hasBak: false, hasLegacy: true });
+    expect(s.load(ref)).toEqual({ corrupt: true, hasBak: false, hasLegacy: true, hasPackage: false });
     expect(fs.readFileSync(file, 'utf8')).toBe('quebrado');
     fs.writeFileSync(path.join(dir, 'outro.feng'), PROJECT);
     expect(() => s.openFile(file)).toThrow(/apenas um/);
     expect(() => s.create('p', project)).toThrow();
   });
 
-  it('registra uma ref estável por caminho externo, recusa caminhos como refs e esquece sem apagar', () => {
+  it('registra uma ref estável por caminho externo, recusa caminhos como refs e esquece sem apagar', async () => {
     const profile = path.join(tmp, 'profile');
     const s = createSafeProjects(root, profile);
     const ref = s.create('Área 1', project, tmp);
     const file = path.join(tmp, 'Área 1', 'Área 1.feng');
+    await s.flush();
     expect(s.openFile(file)).toBe(ref);
     const again = createSafeProjects(root, profile);
     expect(again.list()).toMatchObject([{ ref }]);
@@ -156,10 +160,11 @@ describe('fsSafe (R1.10/R2.3)', () => {
     expect(fs.existsSync(file)).toBe(true);
   });
 
-  it('oculta o recente padrão até abrir novamente, mantendo a mesma ref', () => {
+  it('oculta o recente padrão até abrir novamente, mantendo a mesma ref', async () => {
     const s = createSafeProjects(root);
     const ref = s.create('Novo', project);
     const file = path.join(s.location(ref), 'Novo.feng');
+    await s.flush();
     s.forget(ref);
     const again = createSafeProjects(root);
     expect(again.list()).toEqual([]);
@@ -168,7 +173,7 @@ describe('fsSafe (R1.10/R2.3)', () => {
     expect(again.list()).toMatchObject([{ ref }]);
   });
 
-  it('duplica com ID novo, importa em pasta nova e mantém apenas assets referenciados', () => {
+  it('duplica com ID novo, importa em pasta nova e mantém apenas assets referenciados', async () => {
     const s = createSafeProjects(root);
     const ref = s.create('Café', project);
     const asset = s.writeAsset(ref, 'a.png', Buffer.from('png'));
@@ -177,12 +182,282 @@ describe('fsSafe (R1.10/R2.3)', () => {
     s.writeProject(ref, JSON.stringify(edited));
     const copy = s.duplicate(ref, 'Outra');
     expect(s.load(copy)).toMatchObject({ project: { meta: { projectId: expect.not.stringMatching(project.meta.projectId), title: 'Outra' } } });
-    const zip = path.join(tmp, 'p.zip');
-    s.exportPackage(ref, zip);
-    const imported = s.importPackage(zip);
+    const out = path.join(tmp, 'Café.feng');
+    expect(await s.exportPackage(ref, out)).toMatchObject({ missing: 0 });
+    const imported = s.importFile(out);
     expect(s.location(imported)).toBe(path.join(root, 'Café-2'));
     expect(s.load(imported)).toEqual({ project: edited });
     expect(fs.readdirSync(path.join(s.location(imported), 'assets'))).toEqual([asset.file]);
+  });
+
+  describe('.feng completo', () => {
+    const bump = (p: typeof project, title: string) => ({ ...p, meta: { ...p.meta, title, revision: p.meta.revision + 1 } });
+    async function withArt(s: ReturnType<typeof createSafeProjects>, name = 'Meu jogo') {
+      const p = createEmptyProject(name);
+      const ref = s.create(name, p);
+      const asset = s.writeAsset(ref, 'a.png', Buffer.from('png'));
+      p.assets.push({ id: 'x', name: 'arte', ...asset });
+      s.writeProject(ref, JSON.stringify(p));
+      return { ref, p, asset, file: path.join(s.location(ref), name + '.feng') };
+    }
+
+    it('refaz só quando algo mudou: projeto, arrumação ou arquivo que voltou', async () => {
+      const s = createSafeProjects(root);
+      const { ref, p, asset, file } = await withArt(s);
+      expect(s.pending).toBe(true);
+      expect(await s.flush()).toEqual([]);
+      expect(s.pending).toBe(false);
+      const ident = () => openPackage(file);
+      const first = ident();
+      first.close();
+      expect(first.project).toEqual(p);
+      expect(first.assets).toEqual([asset.file]);
+      const before = fs.statSync(file).mtimeMs;
+      await s.pack(ref);
+      expect(fs.statSync(file).mtimeMs).toBe(before);
+      await s.pack(ref, '{"v":1}');
+      let now = ident();
+      now.close();
+      expect(now.editor).toBe('{"v":1}');
+      const art = path.join(s.location(ref), 'assets', asset.file);
+      fs.renameSync(art, art + 'x');
+      await s.pack(ref);
+      expect(fs.readFileSync(art, 'utf8')).toBe('png'); // a única cópia estava no .feng
+      fs.rmSync(art);
+      fs.rmSync(file);
+      expect(await s.exportPackage(ref, path.join(tmp, 'x.feng'))).toMatchObject({ missing: 1 });
+      fs.renameSync(art + 'x', art);
+      await s.pack(ref);
+      now = ident();
+      now.close();
+      expect(now.manifest!.missing).toEqual([]);
+      expect(now.editor).toBe('{"v":1}');
+    });
+
+    it('converte o .feng de texto sem perder nada e aceita queda no meio', async () => {
+      const dir = path.join(root, 'velho');
+      const file = path.join(dir, 'velho.feng');
+      fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+      fs.writeFileSync(file, PROJECT);
+      let s = createSafeProjects(root);
+      const { ref } = s.list()[0]!;
+      expect(s.load(ref)).toEqual({ project });
+      expect(fs.readFileSync(file, 'utf8')).toBe(PROJECT);
+      fs.rmSync(path.join(dir, '.fude-estado.json')); // caiu entre projeto.json e o estado
+      const edited = bump(project, 'Editado');
+      s = createSafeProjects(root);
+      expect(s.load(ref)).toEqual({ project });
+      s.writeProject(ref, JSON.stringify(edited));
+      expect(s.load(ref)).toEqual({ project: edited });
+      expect(await s.flush()).toEqual([]);
+      const pkg = openPackage(file);
+      pkg.close();
+      expect(pkg.project).toEqual(edited);
+      expect(createSafeProjects(root).load(ref)).toEqual({ project: edited });
+    });
+
+    it('pasta copiada para outro computador abre sem perguntas', async () => {
+      const s = createSafeProjects(root);
+      const { p, file, ref } = await withArt(s);
+      await s.flush();
+      s.writeProject(ref, JSON.stringify(bump(p, 'Depois'))); // .feng atrasado por uma queda
+      const other = path.join(tmp, 'outro');
+      fs.cpSync(path.dirname(file), path.join(other, 'Meu jogo'), { recursive: true });
+      const b = createSafeProjects(other);
+      expect(b.load(b.list()[0]!.ref)).toMatchObject({ project: { meta: { title: 'Depois' } } });
+      // só o .feng, sem mais nada, dentro de uma pasta
+      const lone = path.join(tmp, 'terceiro');
+      fs.mkdirSync(path.join(lone, 'Meu jogo'), { recursive: true });
+      fs.copyFileSync(file, path.join(lone, 'Meu jogo', 'Meu jogo.feng'));
+      const c = createSafeProjects(lone);
+      const entry = c.list()[0]!;
+      expect(entry.title).toBe('Meu jogo');
+      expect(c.load(entry.ref)).toMatchObject({ project: p });
+      expect(fs.readFileSync(c.assetPath(entry.ref, p.assets[0]!.file).path, 'utf8')).toBe('png');
+    });
+
+    it('arquivo avulso é importado sem tocar na origem, mesmo ao lado de outro projeto', async () => {
+      const a = createSafeProjects(path.join(tmp, 'a'));
+      const { ref, p } = await withArt(a);
+      const s = createSafeProjects(root);
+      const mine = await withArt(s, 'Outro');
+      await s.flush();
+      const file = path.join(s.location(mine.ref), 'Meu jogo (1).feng');
+      await a.exportPackage(ref, file, '{"v":1}');
+      const bytes = fs.readFileSync(file);
+      expect(s.openFile(file)).toBeNull();
+      expect(s.twin(file)).toBeNull();
+      const got = s.importFile(file);
+      expect(s.location(got)).toBe(path.join(root, 'Meu jogo'));
+      expect(s.load(got)).toEqual({ project: p, editor: '{"v":1}' });
+      expect(s.load(got)).toEqual({ project: p }); // a arrumação é oferecida uma vez só
+      expect(fs.readFileSync(file)).toEqual(bytes);
+      expect(s.load(mine.ref)).toEqual({ project: mine.p });
+      expect(s.twin(file)).toMatchObject({ ref: got, title: 'Meu jogo' });
+      const both = s.importFile(file, true);
+      expect(s.load(both)).toMatchObject({ project: { meta: { title: 'Meu jogo', projectId: expect.not.stringMatching(p.meta.projectId) } } });
+    });
+
+    it('atualizar guarda a pasta anterior inteira e a ref antiga vai com ela', async () => {
+      const s = createSafeProjects(root);
+      const { ref, p, file } = await withArt(s);
+      const out = path.join(tmp, 'novo.feng');
+      s.writeProject(ref, JSON.stringify(bump(p, 'Do outro PC')));
+      await s.exportPackage(ref, out);
+      const mine = bump(p, 'Minha');
+      s.writeProject(ref, JSON.stringify(mine));
+      const next = await s.replaceWith(ref, out);
+      expect(next).not.toBe(ref);
+      expect(s.location(next)).toBe(path.dirname(file));
+      expect(s.load(next)).toMatchObject({ project: { meta: { title: 'Do outro PC' } } });
+      expect(s.location(ref)).toMatch(/Meu jogo \(anterior /);
+      expect(s.load(ref)).toEqual({ project: mine });
+      s.writeProject(ref, JSON.stringify(bump(mine, 'Anterior mexida')));
+      expect(s.twin(out)!.ref).toBe(next);
+      const broken = path.join(tmp, 'quebrado.feng');
+      fs.writeFileSync(broken, fs.readFileSync(out).fill(0, 200, 260));
+      await expect(s.replaceWith(next, broken)).rejects.toThrow();
+      expect(s.load(next)).toMatchObject({ project: { meta: { title: 'Do outro PC' } } });
+      expect(fs.readdirSync(root).some(f => f.startsWith('.vn-stage-'))).toBe(false);
+    });
+
+    it.each(['mine', 'file'] as const)('.feng trocado por fora nunca é sobrescrito; escolha %s guarda as duas', async (keep) => {
+      const s = createSafeProjects(root);
+      const { ref, p, file } = await withArt(s);
+      const out = path.join(tmp, 'novo.feng');
+      s.writeProject(ref, JSON.stringify(bump(p, 'De fora')));
+      await s.exportPackage(ref, out);
+      const mine = bump(p, 'Minha');
+      s.writeProject(ref, JSON.stringify(mine));
+      await s.flush();
+      fs.copyFileSync(out, file);
+      const bytes = fs.readFileSync(file);
+      s.writeProject(ref, JSON.stringify(bump(mine, 'Minha 2')));
+      expect(await s.flush()).toEqual([expect.stringMatching(/trocado por fora/)]);
+      expect(fs.readFileSync(file)).toEqual(bytes);
+      expect(s.load(ref)).toMatchObject({ conflict: true, mine: { revision: 3 }, file: { revision: 2 } });
+      const opened = await s.resolve(ref, keep);
+      expect(s.load(opened)).toMatchObject({ project: { meta: { title: keep === 'mine' ? 'Minha 2' : 'De fora' } } });
+      expect(await s.flush()).toEqual([]);
+      const titles = s.list().map(e => e.title).sort();
+      expect(titles).toEqual(['De fora', 'Minha 2']);
+      for (const e of s.list()) expect(s.load(e.ref)).toHaveProperty('project');
+    });
+
+    it('troca do .feng durante a gravação também é respeitada', async () => {
+      const s = createSafeProjects(root);
+      const { ref, p, file } = await withArt(s);
+      const out = path.join(tmp, 'novo.feng');
+      s.writeProject(ref, JSON.stringify(bump(p, 'De fora')));
+      await s.exportPackage(ref, out);
+      s.writeProject(ref, JSON.stringify(bump(p, 'Minha')));
+      await s.flush();
+      s.writeProject(ref, JSON.stringify(bump(p, 'Minha 2')));
+      const open = fs.promises.open;
+      const mock = vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
+        fs.copyFileSync(out, file);
+        return open(...args);
+      });
+      try {
+        await expect(s.pack(ref)).rejects.toThrow(/trocado por fora/);
+      } finally {
+        mock.mockRestore();
+      }
+      expect(fs.readFileSync(file)).toEqual(fs.readFileSync(out));
+      expect(fs.readdirSync(path.dirname(file)).some(f => f.endsWith('.tmp'))).toBe(false);
+    });
+
+    it('.feng parcial que chega durante a gravação não é apagado', async () => {
+      const s = createSafeProjects(root);
+      const { ref, p, file } = await withArt(s);
+      await s.flush();
+      s.writeProject(ref, JSON.stringify(bump(p, 'Depois')));
+      const open = fs.promises.open;
+      const mock = vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
+        fs.writeFileSync(file, 'PK parcial');
+        return open(...args);
+      });
+      try {
+        await expect(s.pack(ref)).rejects.toThrow(/trocado por fora/);
+      } finally {
+        mock.mockRestore();
+      }
+      expect(fs.readFileSync(file, 'utf8')).toBe('PK parcial');
+      expect(await s.flush()).toEqual([]);
+      const kept = fs.readdirSync(path.dirname(file)).find(f => f.endsWith('.corrupt'))!;
+      expect(fs.readFileSync(path.join(path.dirname(file), kept), 'utf8')).toBe('PK parcial');
+    });
+
+    it('sair durante uma gravação espera ela terminar e pega o que veio depois', async () => {
+      const s = createSafeProjects(root);
+      const { ref, p, file } = await withArt(s);
+      const running = s.pack(ref);
+      const last = bump(p, 'Último');
+      s.writeProject(ref, JSON.stringify(last));
+      expect(s.pending).toBe(true);
+      expect(await s.flush()).toEqual([]);
+      await running;
+      expect(s.pending).toBe(false);
+      const pkg = openPackage(file);
+      pkg.close();
+      expect(pkg.project).toEqual(last);
+    });
+
+    it('.feng de texto em Downloads vira projeto na pasta padrão e Downloads nunca é renomeada', async () => {
+      const s = createSafeProjects(root, path.join(tmp, 'profile'));
+      const downloads = path.join(tmp, 'Downloads');
+      fs.mkdirSync(downloads);
+      fs.writeFileSync(path.join(downloads, 'foto.jpg'), 'x');
+      const file = path.join(downloads, 'Antigo.feng');
+      fs.writeFileSync(file, PROJECT);
+      expect(s.openFile(file)).toBeNull();
+      const ref = s.importFile(file);
+      expect(s.load(ref)).toEqual({ project });
+      expect(fs.readdirSync(downloads).sort()).toEqual(['Antigo.feng', 'foto.jpg']);
+      // projeto que já morava numa pasta com outras coisas
+      const mixed = s.create('Misto', bump(project, 'Misto'), tmp);
+      fs.writeFileSync(path.join(s.location(mixed), 'planilha.xlsx'), 'x');
+      const next = await s.replaceWith(mixed, file);
+      expect(s.location(next)).toBe(path.join(root, 'Antigo-2'));
+      expect(fs.existsSync(path.join(tmp, 'Misto', 'planilha.xlsx'))).toBe(true);
+      expect(s.load(mixed)).toMatchObject({ project: { meta: { title: 'Misto' } } });
+      // conflito nessa pasta: escolher o arquivo não pode perguntar de novo depois
+      await s.flush();
+      fs.copyFileSync(file, path.join(s.location(mixed), 'Misto.feng'));
+      expect(s.load(mixed)).toHaveProperty('conflict');
+      const other = await s.resolve(mixed, 'file');
+      expect(s.load(other)).toMatchObject({ project: { meta: { title: 'Café' } } });
+      expect(s.load(mixed)).toMatchObject({ project: { meta: { title: 'Misto' } } });
+    });
+
+    it('disco cheio ao recuperar um asset não deixa pedaço nem refaz o .feng', async () => {
+      const s = createSafeProjects(root);
+      const { ref, asset, file } = await withArt(s);
+      await s.flush();
+      const bytes = fs.readFileSync(file);
+      const art = path.join(s.location(ref), 'assets', asset.file);
+      fs.rmSync(art);
+      const mock = vi.spyOn(fs, 'fsyncSync').mockImplementation(() => { throw new Error('ENOSPC'); });
+      try {
+        await expect(s.pack(ref)).rejects.toThrow(/ENOSPC/);
+      } finally {
+        mock.mockRestore();
+      }
+      expect(fs.readdirSync(path.dirname(art))).toEqual([]);
+      expect(fs.readFileSync(file)).toEqual(bytes);
+      await s.pack(ref);
+      expect(fs.readFileSync(art, 'utf8')).toBe('png');
+    });
+
+    it('recupera projeto.json danificado a partir do .feng completo', async () => {
+      const s = createSafeProjects(root);
+      const { ref, p, file } = await withArt(s);
+      await s.flush();
+      fs.writeFileSync(path.join(path.dirname(file), 'projeto.json'), '{');
+      expect(s.load(ref)).toEqual({ corrupt: true, hasBak: true, hasLegacy: false, hasPackage: true });
+      expect(s.recover(ref, 'package')).toEqual(p);
+      expect(s.load(ref)).toEqual({ project: p });
+    });
   });
 
   it('escrita só de origem loopback com header do editor', () => {

@@ -105,6 +105,7 @@ async function updateParts(asset) {
     return false;
   }
   await windows.register(installed.version, asset.version).catch(() => {});
+  await windows.refreshIcons().catch(() => {});
   return true;
 }
 

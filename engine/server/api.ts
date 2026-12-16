@@ -5,6 +5,8 @@
 import fs from 'node:fs';
 import { createSafeProjects, MAX_ASSET_BYTES, MAX_PROJECT_BYTES, SafeFsError } from './fsSafe';
 
+const MAX_EDITOR_BYTES = 512 * 1024;
+
 export interface ApiRequest {
   method: string;
   /** caminho depois de /api/projects (ex.: '/demo/assets/abc.png'), ainda percent-encoded */
@@ -79,6 +81,12 @@ export function createProjectsApi(projectsRoot: string | ReturnType<typeof creat
           store.forget(name);
           return json(200, null);
         }
+        if (sub === 'pack') {
+          const editor = (await req.readBody(MAX_EDITOR_BYTES)).toString();
+          await store.pack(name, editor || undefined);
+          return json(200, null);
+        }
+        if (sub === 'resolve') return json(200, await store.resolve(name, JSON.parse((await req.readBody(1024)).toString())?.keep));
         if (sub === 'duplicate' || sub === 'recover') {
           const body = JSON.parse((await req.readBody(1024)).toString());
           return json(200, sub === 'duplicate' ? store.duplicate(name, body?.name) : store.recover(name, body?.from));

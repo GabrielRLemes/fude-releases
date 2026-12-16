@@ -161,16 +161,31 @@ function registerDesktopApi(win: BrowserWindow, dir: string, store: Store) {
     if (typeof ref !== 'string') throw new Error('Referência de projeto inválida.');
     return ref;
   }
-  async function pickFile(extension: 'feng' | 'zip') {
-    const title = extension === 'feng' ? 'Abrir projeto' : 'Importar pacote';
-    const result = await dialog.showOpenDialog(win, {
-      title, properties: ['openFile'], filters: [{ name: title, extensions: [extension] }],
+  /** Abre o projeto da própria pasta; um arquivo avulso é extraído para a pasta de projetos. */
+  async function openAny(file: string): Promise<string | null> {
+    const known = path.extname(file).toLowerCase() === '.zip' ? null : store.openFile(file);
+    if (known) return known;
+    const twin = store.twin(file);
+    if (!twin) return store.importFile(file);
+    const about = ({ savedAt, revision }: { savedAt: number; revision: number }) =>
+      `${new Date(savedAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}, revisão ${revision}`;
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'question',
+      title: 'Projeto já existe',
+      message: `Você já tem o projeto “${twin.title}” neste computador.`,
+      detail: `Neste computador: ${about(twin.mine)}\nNo arquivo: ${about(twin.file)}\n\nAo atualizar, a versão de agora continua guardada em outra pasta e na lista de recentes.`,
+      buttons: ['Abrir o que já tenho', 'Atualizar com este arquivo', 'Guardar os dois', 'Cancelar'],
+      defaultId: 0, cancelId: 3, noLink: true,
     });
-    return result.canceled ? null : result.filePaths[0];
+    if (response === 0) return twin.ref;
+    if (response === 1) return store.replaceWith(twin.ref, file);
+    return response === 2 ? store.importFile(file, true) : null;
   }
   handle('projects:open', async () => {
-    const file = await pickFile('feng');
-    return file ? store.openFile(file) : null;
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Abrir projeto', properties: ['openFile'], filters: [{ name: 'Projeto do Fude', extensions: ['feng', 'zip'] }],
+    });
+    return result.canceled || !result.filePaths[0] ? null : openAny(result.filePaths[0]);
   });
   handle('projects:create', async (value) => {
     const { name, project } = value as { name: string; project: Project };
@@ -181,32 +196,29 @@ function registerDesktopApi(win: BrowserWindow, dir: string, store: Store) {
     const parent = result.filePaths[0];
     return result.canceled || !parent ? null : store.create(name, project, parent);
   });
-  handle('projects:import', async () => {
-    const file = await pickFile('zip');
-    return file ? store.importPackage(file) : null;
-  });
   handle('projects:export', async (value) => {
-    const ref = requireRef(value);
+    const { ref: raw, editor } = value as { ref: unknown; editor: unknown };
+    const ref = requireRef(raw);
+    if (editor !== undefined && (typeof editor !== 'string' || editor.length > 512 * 1024)) throw new Error('Arrumação inválida.');
     const result = await dialog.showSaveDialog(win, {
-      title: 'Exportar pacote',
-      defaultPath: path.basename(store.location(ref)) + '.zip',
-      filters: [{ name: 'Pacote ZIP', extensions: ['zip'] }],
+      title: 'Compartilhar projeto',
+      defaultPath: path.join(app.getPath('desktop'), path.basename(store.location(ref)) + '.feng'),
+      filters: [{ name: 'Projeto do Fude', extensions: ['feng'] }],
     });
-    if (result.canceled || !result.filePath) return false;
-    if (path.extname(result.filePath).toLowerCase() !== '.zip') throw new Error('Escolha um arquivo .zip.');
-    store.exportPackage(ref, result.filePath);
-    return true;
+    if (result.canceled || !result.filePath) return null;
+    return { file: result.filePath, ...await store.exportPackage(ref, result.filePath, editor) };
   });
   handle('projects:reveal', async (value) => {
     const error = await shell.openPath(store.location(requireRef(value)));
     if (error) throw new Error(error);
   });
   // O preload pede um item por vez, somente enquanto a UI tiver um assinante.
-  handle('projects:next', () => {
+  handle('projects:next', async () => {
     while (pendingFiles.length) {
       const file = pendingFiles.shift()!;
       try {
-        return store.openFile(file);
+        const ref = await openAny(file);
+        if (ref) return ref;
       } catch (error) {
         dialog.showErrorBox('Não foi possível abrir o projeto', `${file}\n\n${String(error)}`);
       }
@@ -217,11 +229,19 @@ function registerDesktopApi(win: BrowserWindow, dir: string, store: Store) {
   handle('ui:devtools', () => wc.toggleDevTools());
   handle('ui:reload', () => wc.reload());
   handle('ui:quit', () => app.quit());
-  handle('ui:update-result', (value) => {
+  handle('ui:update-result', async (value) => {
     const { saved, token: reply } = value as { saved: unknown; token: unknown };
     if (!updateToken || reply !== updateToken) return;
     if (saved !== true) return reportUpdate('cancelled');
     const token = updateToken;
+    const errors = await store.flush();
+    if (errors.length) {
+      dialog.showMessageBoxSync(win, {
+        type: 'warning', title: 'O arquivo .feng não foi atualizado', buttons: ['Continuar'],
+        message: 'Seu trabalho está salvo na pasta do projeto, mas o arquivo .feng para copiar ficou na versão anterior.', detail: errors.join('\n'),
+      });
+    }
+    if (!token || token !== updateToken) return; // o launcher desistiu enquanto esperava
     app.once('will-quit', (event) => {
       if (token !== updateToken) return;
       event.preventDefault();
@@ -414,7 +434,7 @@ if (!app.requestSingleInstanceLock() || process.argv.includes(quitFlag)) {
     }) !== 0) return reportUpdate('cancelled');
     setTimeout(() => {
       if (updateToken === token) reportUpdate('cancelled');
-    }, 30000).unref();
+    }, 75000).unref(); // o launcher espera 90 s
     mainWindow.webContents.send('ui:update', token);
   });
 
@@ -439,7 +459,20 @@ if (!app.requestSingleInstanceLock() || process.argv.includes(quitFlag)) {
     let api: ReturnType<typeof createProjectsApi>;
     let generator: { prefix: string; handler: typeof api } | undefined;
     try {
-      store = createSafeProjects(dir, profileDir);
+      store = createSafeProjects(dir, profileDir, app.getVersion());
+      let flushed = false;
+      app.on('will-quit', (event) => {
+        if (flushed || !store.pending) return;
+        event.preventDefault();
+        void store.flush().then((errors) => {
+          flushed = true;
+          if (errors.length) {
+            dialog.showErrorBox('O arquivo .feng não foi atualizado',
+              `Seu trabalho está salvo na pasta do projeto, mas o arquivo .feng para copiar ficou na versão anterior:\n\n${errors.join('\n')}`);
+          }
+          app.quit();
+        });
+      });
       api = createProjectsApi(store);
       if (__HAS_GENERATOR__) {
         // O esbuild elimina inclusive o require na edição lite.

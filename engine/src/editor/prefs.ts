@@ -296,6 +296,45 @@ export const usePrefs = create<PrefsStore>((set, get) => ({
   },
 }));
 
+interface SharedLayout { v: 1; layout: LayoutState; custom: Record<string, LayoutState>; favNodes: string[] }
+/** Arrumação que viaja dentro do .feng: painéis, espaços salvos e nodes favoritos. Nada do computador nem da pessoa. */
+export function shareLayout(): string {
+  const s = usePrefs.getState();
+  return JSON.stringify({ v: 1, layout: whole(s), custom: s.custom, favNodes: s.favNodes } satisfies SharedLayout);
+}
+
+/** Prepara a arrumação recebida. null = inválida ou igual à atual; a função devolvida aplica. */
+export function receiveLayout(text: string, title: string): (() => void) | null {
+  const s = usePrefs.getState();
+  let raw: SharedLayout;
+  try {
+    raw = JSON.parse(text) as SharedLayout;
+  } catch {
+    return null;
+  }
+  if (raw?.v !== 1 || !raw.layout) return null;
+  // Reusa a validação das preferências; labs desligados aqui não são ligados por um arquivo.
+  const { prefs: got } = validatePrefs({ ...defaultPrefs(), labs: s.labs, layout: raw.layout, custom: raw.custom, favNodes: raw.favNodes });
+  const plain = (l: LayoutState) => JSON.stringify(clean(l, { labs: s.labs, popouts: {} }));
+  const taken = new Set([...Object.keys(s.custom), ...Object.keys(WORKSPACES)]);
+  const free = (name: string) => {
+    let n = name;
+    for (let i = 2; taken.has(n); i++) n = `${name} (${i})`;
+    taken.add(n);
+    return n;
+  };
+  const extra = Object.entries(got.custom).filter(([name, l]) => !(s.custom[name] && plain(s.custom[name]) === plain(l)));
+  if (plain(got.layout) === plain(whole(s)) && !extra.length) return null;
+  return () => {
+    const name = free(title.slice(0, 60) || 'Do projeto');
+    usePrefs.setState((now) => ({
+      custom: { ...now.custom, ...Object.fromEntries(extra.map(([n, l]) => [free(n), l])), [name]: got.layout },
+      favNodes: [...new Set([...now.favNodes, ...got.favNodes])],
+    }));
+    usePrefs.getState().useWorkspace(name);
+  };
+}
+
 // grava (com pequeno atraso para nao escrever a cada pixel de arrasto de divisoria)
 let t: number | undefined;
 usePrefs.subscribe((s) => {

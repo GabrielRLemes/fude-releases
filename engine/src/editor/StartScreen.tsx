@@ -1,11 +1,11 @@
 // Tela inicial (etapa 4a): a Fude + recentes + criar/abrir/importar. Tambem o aviso de projeto corrompido.
 // O renderer so conhece refs opacos; caminhos aparecem apenas como texto (ProjectEntry.location).
 
-import { ArchiveIcon, ArrowLeftIcon, FileIcon, FolderOpenIcon, FolderSimplePlusIcon, PlusIcon, XIcon } from '@phosphor-icons/react';
+import { ArrowLeftIcon, FileIcon, FolderOpenIcon, FolderSimplePlusIcon, PlusIcon, XIcon } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
 import { BRAND } from '../brand';
 import { FudeArt } from './fude';
-import type { ProjectEntry } from './projectStore';
+import type { ProjectEntry, RecoverFrom, Version } from './projectStore';
 
 const ago = (t: number) => {
   if (!t) return '';
@@ -24,7 +24,7 @@ const shortPath = (p: string) => {
   return parts.length <= 4 ? p : [parts[0], '…', ...parts.slice(-3)].join(sep);
 };
 
-export function StartScreen({ entries, current, currentTitle, isDesktop, busy, onOpen, onNew, onOpenFile, onImport, onReveal, onForget, onBack }: {
+export function StartScreen({ entries, current, currentTitle, isDesktop, busy, onOpen, onNew, onOpenFile, onReveal, onForget, onBack }: {
   entries: ProjectEntry[];
   /** ref do projeto que ja esta aberto (volta da tela inicial) */
   current: string | null;
@@ -35,7 +35,6 @@ export function StartScreen({ entries, current, currentTitle, isDesktop, busy, o
   onOpen: (ref: string) => void;
   onNew: (where: 'default' | 'pick') => void;
   onOpenFile: () => void;
-  onImport: () => void;
   onReveal: (ref: string) => void;
   onForget: (ref: string) => void;
   onBack?: () => void;
@@ -71,11 +70,8 @@ export function StartScreen({ entries, current, currentTitle, isDesktop, busy, o
               <button disabled={!!busy} onClick={() => onNew('pick')} title="Criar o projeto numa pasta escolhida por você">
                 <FolderSimplePlusIcon size={16} /> Novo em outra pasta…
               </button>
-              <button disabled={!!busy} onClick={onOpenFile} title={`Abrir um arquivo .${BRAND.projectExt}`}>
-                <FileIcon size={16} /> Abrir .{BRAND.projectExt}…
-              </button>
-              <button disabled={!!busy} onClick={onImport} title="Importar um pacote .zip exportado pelo editor">
-                <ArchiveIcon size={16} /> Importar pacote…
+              <button disabled={!!busy} onClick={onOpenFile} title={`Abrir um arquivo .${BRAND.projectExt}, deste ou de outro computador`}>
+                <FileIcon size={16} /> Abrir projeto…
               </button>
             </>
           )}
@@ -136,14 +132,41 @@ export function StartScreen({ entries, current, currentTitle, isDesktop, busy, o
 }
 
 /** projeto que nao abriu: oferece as saidas, nunca sobrescreve nada sozinho */
-export function RecoverScreen({ title, hasBak, hasLegacy, isDesktop, busy = false, onPick, onReveal, onCancel }: {
+const when = ({ savedAt, revision }: Version) =>
+  `${new Date(savedAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}, revisão ${revision}`;
+
+/** O .feng da pasta foi trocado (copiado de outro computador, OneDrive...) e difere do projeto em edição. */
+export function ConflictScreen({ title, mine, file, busy, onPick, onCancel }: {
+  title: string;
+  mine: Version;
+  file: Version;
+  busy: boolean;
+  onPick: (keep: 'mine' | 'file') => void;
+  onCancel: () => void;
+}) {
+  return (
+    <main className="boot-error recover-screen">
+      <FudeArt kind="busca-vazia" size={150} />
+      <h1 className="boot-title">“{title}” tem duas versões</h1>
+      <p>O arquivo .{BRAND.projectExt} da pasta foi trocado e é diferente do projeto que estava em edição aqui. Escolha qual abrir. A outra também fica guardada, como um projeto à parte.</p>
+      <div className="boot-actions">
+        <button disabled={busy} onClick={() => onPick('mine')}>Abrir a que eu editava ({when(mine)})</button>
+        <button disabled={busy} onClick={() => onPick('file')}>Abrir a do arquivo .{BRAND.projectExt} ({when(file)})</button>
+        <button disabled={busy} onClick={onCancel}>Voltar</button>
+      </div>
+    </main>
+  );
+}
+
+export function RecoverScreen({ title, hasBak, hasLegacy, hasPackage, isDesktop, busy = false, onPick, onReveal, onCancel }: {
   title: string;
   /** recuperando: botoes travados (um clique so) */
   busy?: boolean;
   hasBak: boolean;
   hasLegacy: boolean;
+  hasPackage: boolean;
   isDesktop: boolean;
-  onPick: (from: 'bak' | 'legacy') => void;
+  onPick: (from: RecoverFrom) => void;
   onReveal: () => void;
   onCancel: () => void;
 }) {
@@ -152,11 +175,12 @@ export function RecoverScreen({ title, hasBak, hasLegacy, isDesktop, busy = fals
       <FudeArt kind="erro" size={150} lines />
       <h1 className="boot-title">“{title}” não abriu</h1>
       <p>
-        O arquivo .{BRAND.projectExt} está danificado ou incompleto. Nada foi alterado.
-        {hasBak || hasLegacy ? ' Escolha de onde recuperar; o arquivo danificado é guardado ao lado, com outro nome.' : ' Não há cópia de segurança para recuperar.'}
+        O projeto está danificado ou incompleto. Nada foi alterado.
+        {hasBak || hasLegacy || hasPackage ? ' Escolha de onde recuperar; o arquivo danificado é guardado ao lado, com outro nome.' : ' Não há cópia de segurança para recuperar.'}
       </p>
       <div className="boot-actions">
         {hasBak && <button className="primary" disabled={busy} onClick={() => onPick('bak')}>Recuperar a última cópia de segurança</button>}
+        {hasPackage && <button disabled={busy} onClick={() => onPick('package')}>Recuperar do arquivo .{BRAND.projectExt} completo</button>}
         {hasLegacy && <button disabled={busy} onClick={() => onPick('legacy')}>Recuperar do project.json antigo</button>}
         {isDesktop && <button onClick={onReveal}>Mostrar na pasta</button>}
         <button disabled={busy} onClick={onCancel}>Voltar</button>

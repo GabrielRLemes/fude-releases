@@ -60,7 +60,7 @@ it('só descreve entradas, fundo novo e expressão alterada', () => {
   expect(altOf(p, actor.id, null)).toBe('Aiko');
 });
 
-it('preserva alt em .feng, cópia e ZIP em pasta temporária', () => {
+it('preserva alt em .feng e cópia, em pasta temporária', async () => {
   const tmp = mkdtempSync(join(tmpdir(), 'fude-alt-'));
   try {
     const store = createSafeProjects(join(tmp, 'projects'));
@@ -68,9 +68,9 @@ it('preserva alt em .feng, cópia e ZIP em pasta temporária', () => {
     const ref = store.create('Demo', p);
     p.assets.push({ id: 'art', name: 'Arte', alt: 'Céu azul', ...store.writeAsset(ref, 'a.png', Buffer.from('png')) });
     store.writeProject(ref, JSON.stringify(p));
-    const zip = join(tmp, 'p.zip');
-    store.exportPackage(ref, zip);
-    for (const id of [ref, store.duplicate(ref, 'Outra'), store.importPackage(zip)]) {
+    const file = join(tmp, 'p.feng');
+    await store.exportPackage(ref, file);
+    for (const id of [ref, store.duplicate(ref, 'Outra'), store.importFile(file)]) {
       expect(store.load(id)).toMatchObject({ project: { formatVersion: 1, assets: p.assets } });
     }
   } finally { rmSync(tmp, { recursive: true, force: true }); }

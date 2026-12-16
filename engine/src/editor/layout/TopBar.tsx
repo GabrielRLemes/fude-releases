@@ -31,7 +31,7 @@ export interface FileActions {
   open: (ref: string) => void;
   duplicate: () => Promise<void>;
   exportPackage: () => Promise<void>;
-  importPackage: () => Promise<void>;
+  save: () => Promise<void>;
   reveal: (ref?: string) => void;
 }
 
@@ -53,14 +53,13 @@ export function TopBar({ file, errorCount, warnCount }: {
     { sep: true },
     { label: 'Novo projeto…', onClick: () => void file.newProject() },
     { label: 'Novo em outra pasta…', disabled: !s.store.desktop, onClick: () => void file.newProject('pick') },
-    { label: `Abrir .${BRAND.projectExt}…`, disabled: !s.store.desktop, onClick: () => void file.openFile() },
+    { label: 'Abrir projeto…', disabled: !s.store.desktop, onClick: () => void file.openFile() },
     { heading: 'Recentes' },
     ...recent.map((e) => ({ label: e.title, title: e.location, checked: e.ref === s.projectName, onClick: () => file.open(e.ref) })),
     { sep: true },
-    { label: 'Salvar', kbd: 'Ctrl+S', disabled: s.saving, onClick: () => void s.saveNow() },
+    { label: 'Salvar', kbd: 'Ctrl+S', disabled: s.saving, onClick: () => void file.save() },
     { label: 'Duplicar projeto…', onClick: () => void file.duplicate() },
-    { label: 'Exportar pacote (.zip)…', disabled: !s.store.desktop, onClick: () => void file.exportPackage() },
-    { label: 'Importar pacote (.zip)…', disabled: !s.store.desktop, onClick: () => void file.importPackage() },
+    { label: `Compartilhar projeto (.${BRAND.projectExt})…`, title: 'Um arquivo só, com tudo: história, imagens, sons, vídeos e a arrumação dos painéis', disabled: !s.store.desktop, onClick: () => void file.exportPackage() },
     { label: 'Mostrar na pasta', disabled: !s.store.desktop, onClick: () => file.reveal() },
     { label: 'Abrir pasta de projetos', disabled: !desktop.isDesktop, onClick: () => void desktop.openProjectsFolder() },
     { sep: true },
@@ -230,7 +229,7 @@ export function TopBar({ file, errorCount, warnCount }: {
         <button
           className={`ghost save-state ${s.saving ? 'saving' : s.dirty ? 'dirty' : ''}`}
           title="Salvar agora (Ctrl+S). O projeto também salva sozinho 2 s depois de cada mudança."
-          onClick={() => void s.saveNow()}
+          onClick={() => void file.save()}
         >
           <span className="lbl">{s.saving ? 'Salvando…' : s.dirty ? 'Alterações pendentes' : 'Salvo'}</span>
         </button>

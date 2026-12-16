@@ -131,6 +131,11 @@ async function register(before, after) {
     `if ($name) { Set-ItemProperty $key DisplayName $name.Replace('${before}','${after}') }; 'true'`);
 }
 
+// Sem isto, o Windows segue mostrando o ícone antigo no atalho e nos arquivos .feng.
+async function refreshIcons() {
+  await run(path.join(process.env.SystemRoot, 'System32/ie4uinit.exe'), ['-show'], { windowsHide: true, timeout: 10000 });
+}
+
 async function unchanged(asset, before, system) {
   const current = await system.detect();
   if (current.kind === 'ambiguous' || JSON.stringify(current) !== JSON.stringify(before)
@@ -157,6 +162,6 @@ async function install(file, asset, before, folder, system = { detect, running, 
   }
 }
 module.exports = {
-  identify, detect, closeEditor, install, launch, defaultFolder, targetFolder, checkFolder, register, confirm,
+  identify, detect, closeEditor, install, launch, defaultFolder, targetFolder, checkFolder, register, refreshIcons, confirm,
   unchanged: (asset, before, system = { detect, running }) => unchanged(asset, before, system),
 };

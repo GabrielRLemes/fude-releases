@@ -1,7 +1,7 @@
 {
   "name": "vn-node-engine",
   "private": true,
-  "version": "0.25.0",
+  "version": "0.26.0",
   "productName": "Fude VN Engine",
   "main": "dist-electron/main.cjs",
   "type": "module",
@@ -31,6 +31,10 @@
       {
         "from": "dist-electron/edition.json",
         "to": "edition.json"
+      },
+      {
+        "from": "build/arquivo-t3vn.ico",
+        "to": "arquivo-t3vn.ico"
       }
     ],
     "asar": true,
