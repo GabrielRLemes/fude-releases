@@ -1,5 +1,6 @@
 // Validacao do projeto (D7 + R1.1–R1.4, R1.9). Roda no editor e antes do preview/jogador.
 
+import { normalizeKeys } from './fx/keys';
 import { textName } from './text/stageText';
 import { getDef, socketOf } from './catalog';
 import { wouldCreateDataCycle } from './data';
@@ -58,6 +59,8 @@ export function validateProject(project: Project): ValidationIssue[] {
       if (def.singleton === 'graph') graphCount.set(node.type, (graphCount.get(node.type) ?? 0) + 1);
 
       const d = node.data;
+      if (node.type === 'animate' && !normalizeKeys(d.keys, d.target === 'camera' ? 'camera' : 'character').length)
+        warn('Animar sem chaves válidas. A história vai passar direto.', ref);
       if (node.type === 'showText' && (typeof d.text !== 'string' || !d.text.trim()))
         warn('Texto na tela vazio. Escreva o que deve aparecer.', ref);
       if (node.type === 'hideText' && textName(d.name) && !textNames.has(textName(d.name)))

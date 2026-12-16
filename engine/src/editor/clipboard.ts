@@ -1,4 +1,5 @@
 import { getDef, type FieldDef, type SocketDef } from '../core/catalog';
+import { KEY_LIMITS, normalizeKeys } from '../core/fx/keys';
 import { edgePoints, graphById, graphFrames } from '../core/graph';
 import { newId } from '../core/ids';
 import type { GEdge, GNode, GraphFrame, Project } from '../core/types';
@@ -92,6 +93,14 @@ function safeTree(value: unknown, depth = 0): boolean {
 function validFields(fields: FieldDef[], data: GNode['data']): boolean {
   return fields.every(field => {
     const v = data[field.key];
+    if (field.type === 'keys') {
+      if (!Array.isArray(v) || v.length > KEY_LIMITS.count || !unique(v)) return false;
+      return v.every(item => {
+        const [key] = normalizeKeys([item], data.target === 'camera' ? 'camera' : 'character');
+        return key && Object.entries(key).every(([k, value]) => item[k] === value)
+          && Object.keys(item).every(k => Object.hasOwn(key, k));
+      });
+    }
     if (v == null) return true;
     if (field.type === 'longtext' || field.type === 'richtext') return typeof v === 'string';
     if (field.type === 'items') return Array.isArray(v) && unique(v)

@@ -10,39 +10,21 @@ import { findNode, incoming, refTargets, variableById } from '../core/graph';
 import { newId } from '../core/ids';
 import { wrapSelection } from '../core/text/markup';
 import type { Clause, Cond, GraphRef, Project, ValidationIssue, VarType } from '../core/types';
-import { OPS_BY_TYPE } from '../core/types';
+import { OPS_BY_TYPE, refKey } from '../core/types';
 import { usePreviewSession } from '../preview/previewSession';
 import { TypingText } from '../preview/TypingText';
 import { FudeEmpty } from './fude';
 import { FxPreview, hasFxPreview } from './fxPreview';
 import { fold, helpOf } from './nodeHelp';
 import { usePrefs } from './prefs';
+import { KeysEditor } from './keys/KeysEditor';
+import { retarget } from './keys/keys';
+import { NumberInput } from './NumberInput';
 import { useEditor } from './store';
 
 type Data = Record<string, unknown>;
 
 // ------------------------------------------------------------------ editores basicos
-
-function NumberInput({ value, onChange, f }: { value: unknown; onChange: (v: number) => void; f: FieldDef }) {
-  const [text, setText] = useState<string | null>(null);
-  return (
-    <input
-      type="number"
-      value={text ?? String(value ?? 0)}
-      min={f.min}
-      max={f.max}
-      step={f.step ?? 1}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={() => {
-        if (text === null) return;
-        const n = Number(text);
-        if (Number.isFinite(n)) onChange(Math.min(f.max ?? Infinity, Math.max(f.min ?? -Infinity, n)));
-        setText(null);
-      }}
-      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-    />
-  );
-}
 
 function VarValueInput({ type, value, onChange }: { type: VarType | undefined; value: unknown; onChange: (v: unknown) => void }) {
   if (type === 'bool')
@@ -691,7 +673,9 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
     // "Personalizado" comeca do clima que estava escolhido, em vez de voltar para as cores neutras
     const from = def.type === 'colorLook' && patch.preset === 'custom' && found.node.data.preset !== 'custom'
       ? normalizeLook(found.node.data).value ?? NEUTRAL_LOOK : null;
-    updateNodeData(selected, from ? { ...from, ...patch } : patch);
+    // Animar: trocar de personagem para camera (ou o contrario) troca tambem as chaves, no mesmo passo
+    const keys = def.type === 'animate' && (patch.target === 'camera' || patch.target === 'character') ? retarget(found.node.data, patch.target) : null;
+    updateNodeData(selected, from ? { ...from, ...patch } : keys ? { ...patch, keys } : patch);
   };
   // node Fim antigo nao tem os campos do cartao: mostra o que o jogo usa no lugar
   const data = CARD_TYPES.includes(def.type) ? { ...cardDefaults(def.type), ...found.node.data } : found.node.data;
@@ -721,7 +705,13 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
         </div>
       ))}
       {def.fields.length === 0 && <small className="hint">Este node não tem campos.</small>}
-      {fields.map((f) => (
+      {fields.map((f) => f.type === 'keys' ? (
+        // fora de <label>: um clique na faixa nao pode acionar o primeiro botao dela
+        <div key={f.key} className="field field-block">
+          <span>{f.label}</span>
+          <KeysEditor key={refKey(selected)} project={project} source={selected} data={data} set={set} />
+        </div>
+      ) : (
         <label key={f.key} className={`field ${f.type === 'richtext' || f.type === 'longtext' || f.type === 'items' || f.type === 'cond' ? 'field-block' : ''}`}>
           <span>{f.label}</span>
           <Field f={f} data={data} set={set} project={project} />

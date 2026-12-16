@@ -59,6 +59,7 @@ export function projectRefs(project: Project): RefUse[] {
             add('variable', id, variables.has(id) ? undefined : value == null ? 'escolha uma variável.' : 'variável inexistente.');
             break;
           case 'character':
+            if (node.type === 'animate' && data.target === 'camera') break;
             if (node.type === 'camera' && (data.mode === 'point' || data.mode === 'reset')) break;
             if (id || field.key !== 'speakerId')
               add('character', id, characters.has(id) ? undefined : id ? 'personagem inexistente.' : 'escolha um personagem.');

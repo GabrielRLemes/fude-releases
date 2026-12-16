@@ -41,6 +41,7 @@ export type FieldType =
   | 'varValue'
   | 'cond'
   | 'graphRef'
+  | 'keys'
   | 'items'
   | 'transition';
 
@@ -397,6 +398,21 @@ const DEFS: NodeDef[] = [
       { key: 'waitMove', label: 'Esperar a câmera chegar', type: 'bool' },
     ],
     defaults: () => ({ mode: 'character', characterId: null, framing: 'face', height: 0.82, x: 50, y: 50, zoom: 1.6, duration: 0.8, ease: 'smooth', waitMove: false }),
+  },
+  {
+    type: 'animate',
+    label: 'Animar',
+    category: 'Cena',
+    graphKinds: ['story'],
+    inputs: flowIn,
+    outputs: flowOut,
+    fields: [
+      cardSelect('target', 'Alvo', { character: 'Personagem', camera: 'Câmera' }),
+      { key: 'characterId', label: 'Personagem', type: 'character', showIf: { key: 'target', in: ['character'] } },
+      { key: 'keys', label: 'Chaves', type: 'keys' },
+      { key: 'waitMove', label: 'Esperar a animação terminar', type: 'bool' },
+    ],
+    defaults: () => ({ target: 'character', characterId: null, keys: [{ id: 'k1', t: 1, ease: 'smooth', x: 50, y: 100 }], waitMove: false }),
   },
   {
     type: 'moveCharacter',

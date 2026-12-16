@@ -278,6 +278,26 @@ export interface StageCamera {
 
 export type MoveEase = 'smooth' | 'linear' | 'in' | 'out';
 
+export type KeyEase = MoveEase | 'back' | 'hold';
+export interface MotionKey {
+  id: ID;
+  t: number;
+  /** Curva de chegada nesta chave. */
+  ease: KeyEase;
+  x?: number;
+  y?: number;
+  scale?: number;
+  opacity?: number;
+  angle?: number;
+  zoom?: number;
+}
+export type PoseValues = Pick<MotionKey, 'x' | 'y' | 'scale' | 'opacity' | 'angle' | 'zoom'>;
+export interface MotionTrack {
+  from: PoseValues;
+  keys: MotionKey[];
+  duration: number;
+}
+
 export interface StageCharacter {
   characterId: ID;
   expressionId: ID | null;
@@ -286,9 +306,11 @@ export interface StageCharacter {
   y: number;
   scale: number;
   flip: boolean;
+  opacity?: number;
+  angle?: number;
   effects: EffectValue[];
   enter: Transition;
-  /** node showCharacter ou moveCharacter que posicionou o personagem (R1.13); trocar expressao nao muda a origem */
+  /** node showCharacter, moveCharacter ou animate que posicionou o personagem (R1.13); trocar expressao nao muda a origem */
   source: GraphRef;
 }
 

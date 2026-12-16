@@ -8,6 +8,7 @@ import { pullInputs } from './data';
 import { normalizeAct, type StageAct } from './fx/acts';
 import { maskDuration, RULE_PATTERNS, stageMask } from './fx/rules';
 import { fadeDuration, stageLight, stageParticles } from './fx/particles';
+import { cameraOf, endOfTrack, normalizeKeys } from './fx/keys';
 import { CAMERA_LIMITS, clampCamera, frameCharacter } from './fx/camera';
 import { LOOK_PRESETS, normalizeLook } from './fx/look';
 import { isHexColor, transitionDef } from './fx/transitions';
@@ -29,6 +30,10 @@ import type {
   GraphRef,
   LookTarget,
   MoveEase,
+  MotionTrack,
+  MotionKey,
+  PoseValues,
+  ID,
   Project,
   RunState,
   ScreenEffect,
@@ -106,8 +111,7 @@ export interface StageMotion {
   particles?: { entering: boolean; out?: StageParticles };
   light?: { entering: boolean; out?: StageLight };
   mask?: { entering: boolean; out?: StageMask };
-  camera?: { duration: number; ease: MoveEase };
-  moving?: Record<string, { duration: number; ease: MoveEase }>;
+  tracks?: { actors?: Record<ID, MotionTrack>; camera?: MotionTrack };
   card?: { enter: boolean; out?: CardValue; same: boolean };
   background?: Frame['background'];
   texts?: { entering: string[]; exiting: StageText[] };
@@ -239,11 +243,35 @@ function removeTexts(state: RunState, motion: StageMotion, matches: (t: StageTex
   if (!state.texts.length) delete state.texts;
 }
 
+function actorTracks(motion: StageMotion): Record<ID, MotionTrack> {
+  return (motion.tracks ??= {}).actors ??= Object.create(null);
+}
+
+function discardTrack(motion: StageMotion, characterId: ID) {
+  const tracks = motion.tracks;
+  if (!tracks?.actors) return;
+  delete tracks.actors[characterId];
+  if (!Object.keys(tracks.actors).length) delete tracks.actors;
+  if (!tracks.actors && !tracks.camera) delete motion.tracks;
+}
+
+function actorPose({ x, y, scale, opacity = 1, angle = 0 }: StageCharacter): PoseValues {
+  return { x, y, scale, opacity, angle };
+}
+
+const normalCamera = { x: 50, y: 50, zoom: 1 };
+
+function playCamera(state: RunState, motion: StageMotion, keys: MotionKey[], duration: number) {
+  const tracks = motion.tracks ??= {};
+  const from = tracks.camera?.from ?? { ...(state.camera ?? normalCamera) };
+  tracks.camera = { from, keys, duration };
+  const target = cameraOf(endOfTrack(tracks.camera));
+  if (target) state.camera = target;
+  else delete state.camera;
+}
+
 function discardCharacterMotion(motion: StageMotion, characterId: string) {
-  if (motion.moving) {
-    delete motion.moving[characterId];
-    if (!Object.keys(motion.moving).length) delete motion.moving;
-  }
+  discardTrack(motion, characterId);
   if (!motion.acting) return;
   motion.acting = motion.acting.filter(a => a.characterId !== characterId);
   if (!motion.acting.length) delete motion.acting;
@@ -416,6 +444,32 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       return { next: out() };
     }
 
+    case 'animate': {
+      const camera = d.target === 'camera';
+      const keys = normalizeKeys(d.keys, camera ? 'camera' : 'character');
+      if (!keys.length) return { next: out() };
+      const duration = keys[keys.length - 1]!.t;
+      if (camera) playCamera(state, motion, keys, duration);
+      else {
+        const actor = state.characters.find(c => c.characterId === d.characterId);
+        if (!actor) {
+          events.push({ type: 'error', ref, message: 'Animar: personagem não está em cena.' });
+          return { next: out() };
+        }
+        const actors = actorTracks(motion);
+        const from = actors[actor.characterId]?.from ?? actorPose(actor);
+        const track = { from, keys, duration };
+        actors[actor.characterId] = track;
+        Object.assign(actor, endOfTrack(track));
+        if (actor.opacity === 1) delete actor.opacity;
+        if (actor.angle === 0) delete actor.angle;
+        actor.source = ref;
+      }
+      if (d.waitMove === true && duration > 0)
+        return { block: { kind: 'wait', ref, seconds: duration } };
+      return { next: out() };
+    }
+
     case 'camera':
     case 'moveCharacter': {
       const camera = node.type === 'camera';
@@ -436,20 +490,25 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
             : d.framing === 'bust' ? 0.66 : d.framing === 'body' ? 0.5 : 0.82;
           ({ x, y } = frameCharacter(actor, height));
         } else {
+          const from = motion.tracks?.actors?.[actor.characterId]?.from ?? actorPose(actor);
           actor.x = x;
           actor.y = y;
           actor.source = ref;
           if (d.changeScale === true) actor.scale = Math.min(4, Math.max(0.1, num(d.scale, 1)));
           if (d.side === 'flip' || d.side === 'normal') actor.flip = d.side === 'flip';
-          if (!motion.entering.includes(actor.characterId))
-            (motion.moving ??= Object.create(null))[actor.characterId] = { duration, ease };
+          if (motion.entering.includes(actor.characterId)) discardTrack(motion, actor.characterId);
+          else {
+            const actors = actorTracks(motion);
+            // so o que este trecho muda: um Animar anterior que ainda some ou gira segue no ritmo dele
+            const { x: toX, y: toY, ...rest } = actorPose(actor);
+            const changed = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v !== from[k as keyof PoseValues]));
+            actors[actor.characterId] = { from, keys: [{ id: 'k1', t: duration, ease, x: toX, y: toY, ...changed }], duration };
+          }
         }
       }
       if (camera) {
         const target = d.mode === 'reset' ? undefined : clampCamera(x, y, num(d.zoom, 1.6));
-        if (target) state.camera = target;
-        else delete state.camera;
-        motion.camera = { duration, ease };
+        playCamera(state, motion, [{ id: 'k1', t: duration, ease, ...(target ?? normalCamera) }], duration);
       }
       if (d.waitMove === true && duration > 0)
         return { block: { kind: 'wait', ref, seconds: duration } };
@@ -516,7 +575,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         return { next: out() };
       }
       sc.expressionId = strOrNull(d.expressionId);
-      // source continua sendo o ultimo showCharacter ou moveCharacter que definiu a pose (drag/clique no preview editam esse node)
+      // source continua sendo o ultimo showCharacter, moveCharacter ou animate que definiu a pose (drag/clique no preview editam esse node)
       if (!motion.entering.includes(sc.characterId)) sc.enter = { kind: 'none', duration: 0 };
       return { next: out() };
     }

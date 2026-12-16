@@ -8,10 +8,11 @@ import { advance, frameOf } from '../core/interpreter';
 import { stateAtNode, type ReplayResult } from '../core/replay';
 import { followRoute } from '../core/routes';
 import { followOption } from '../core/trail';
-import type { AdvanceInput, GameEvent, Graph, GraphRef, Project, RunState, ScreenEffect } from '../core/types';
+import type { AdvanceInput, GameEvent, Graph, GraphRef, PoseValues, Project, RunState, ScreenEffect } from '../core/types';
 import { refKey } from '../core/types';
 import { ArrowCounterClockwiseIcon, GridNineIcon, PlayIcon, SkipBackIcon, SkipForwardIcon } from '@phosphor-icons/react';
 import { FudeEmpty } from '../editor/fude';
+import { frameAt, keysOf, useKeyCursor, withPose } from '../editor/keys/keys';
 import { useUi } from '../editor/layout/uiStore';
 import { useEditor } from '../editor/store';
 import { settle, Stage } from './Stage';
@@ -155,12 +156,28 @@ export function PreviewPanel() {
   const direct = useRef<string | null>(null);
   /** o que a previa deve mostrar: node e versao do projeto */
   const keyOf = (target: GraphRef, version: number) => `${refKey(target)}@${version}`;
-  const place = (source: GraphRef, patch: Record<string, unknown>) => {
-    updateNodeData(source, patch);
+  const place = (source: GraphRef, patch: Record<string, unknown>, step?: string) => {
+    // com nome, cada arraste e um passo de desfazer, mesmo um logo depois do outro
+    if (step) useEditor.getState().transaction(step, () => updateNodeData(source, patch));
+    else updateNodeData(source, patch);
     const now = useEditor.getState();
     const target = now.project && previewTarget(now.project, now.selected);
     const scene = target && findNode(now.project!, target)?.node.type === 'scene'; // cena toca do comeco, como sempre
     direct.current = target && !scene ? keyOf(target, now.editVersion) : null;
+  };
+  /** node Animar com o cursor posto: a previa fica parada nesse instante, e mudar uma chave nao repete o movimento */
+  const cursor = useKeyCursor();
+  const held = (target: GraphRef | null | undefined) => !!target && useKeyCursor.getState().node === refKey(target);
+  const freeCursor = () => cursor.set({ node: null, picked: null, playing: false });
+  const pose = (source: GraphRef, patch: PoseValues) => {
+    const data = project && findNode(project, source)?.node.data;
+    if (!data) return;
+    const keys = keysOf(data);
+    const when = held(source) ? cursor.t : keys.at(-1)?.t ?? 1;
+    const next = withPose(keys, when, patch);
+    if (!next) return setMessage('Não cabe mais nenhuma chave neste node.');
+    if (held(source)) cursor.set({ t: next.keys.find((k) => k.id === next.id)!.t, picked: next.id, playing: false });
+    place(source, { keys: next.keys }, 'Animar na prévia');
   };
   /** espera antes de mostrar a selecao */
   const debounce = useRef(0);
@@ -222,6 +239,7 @@ export function PreviewPanel() {
       if (!project || !run || gate.waiting) return;
       const r = advance(project, run, input, { trace: true });
       if (r.state === run) return;
+      freeCursor();
       present([r.state], () => {
         if (timed) timedAt.current = performance.now();
         const known = S().trail;
@@ -260,6 +278,7 @@ export function PreviewPanel() {
       const sceneId = sceneBefore(found.graph, target.nodeId) ?? target.nodeId;
       const sceneRef = { graphId: target.graphId, nodeId: sceneId };
       resetPlay();
+      freeCursor();
       // a selecao que ainda esperava a vez perde para o play
       win().clearTimeout(debounce.current);
       const pending = previewTarget(project, selected);
@@ -296,7 +315,7 @@ export function PreviewPanel() {
     resetPlay();
     const target = project && previewTarget(project, selected);
     // arraste na previa: o quadro fica ate o novo chegar
-    if (target && direct.current === keyOf(target, editVersion)) put({ playing: false });
+    if (target && (direct.current === keyOf(target, editVersion) || held(target))) put({ playing: false });
     else put({ playing: false, run: null, shown: null }); // a trilha velha fica, apagada, ate a nova chegar
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editVersion]);
@@ -307,7 +326,7 @@ export function PreviewPanel() {
     if (!project) return;
     const target = previewTarget(project, selected);
     const key = target && keyOf(target, editVersion);
-    const still = !!key && direct.current === key;
+    const still = !!key && (direct.current === key || held(target));
     direct.current = null;
     const remount = !mounted.current; // destacar/devolver: a carga em curso continua
     mounted.current = true;
@@ -366,6 +385,7 @@ export function PreviewPanel() {
   const back = () => {
     const at = backTarget();
     const prev = S().history[at];
+    freeCursor();
     if (prev) present([prev.state], () => {
       S().history.length = at;
       if (prev.state.blocker?.kind === 'wait') setPlaying(false);
@@ -398,6 +418,7 @@ export function PreviewPanel() {
     const trail = S().trail;
     const at = redo.trail === trail ? trail.steps[redo.step] : undefined;
     if (!project || !trail || !at?.choice || !current(trail)) return;
+    freeCursor();
     const choose: AdvanceInput = { kind: 'choose', optionId: redo.optionId };
     // a escolha que esta na tela: e o mesmo que clicar nela
     if (at.choice.chosen === null) {
@@ -447,6 +468,7 @@ export function PreviewPanel() {
     if (!project || travel.projectId !== projectId || travel.editVersion !== editVersion) return;
     const { result: r, start } = travel;
     resetPlay();
+    freeCursor();
     // a selecao que ainda esperava a vez perde para o caminho
     win().clearTimeout(debounce.current);
     const pending = previewTarget(project, selected);
@@ -466,10 +488,25 @@ export function PreviewPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [travel]);
 
-  const frame = useMemo(() => (run ? frameOf(run) : null), [run]);
+  // o cursor da faixa de chaves foi posto com a previa noutro momento (play, carregando): traz o node, uma vez.
+  // Andar na historia solta o cursor, entao mover o cursor dentro do mesmo node nunca refaz a carga.
+  useEffect(() => {
+    if (!cursor.node || !selected || !held(selected) || (S().shown === cursor.node && !playing && !gate.waiting)) return;
+    resetPlay();
+    setPlaying(false);
+    put({ seenSel: keyOf(selected, editVersion) });
+    win().clearTimeout(debounce.current);
+    previewNode(selected, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cursor.node]);
+
   // node Camera de ponto selecionado e parado na previa: arrastar e roda mudam o enquadramento dele
   const picked = project && selected ? findNode(project, selected)?.node : null;
-  const cameraNode = !playing && selected && shown === refKey(selected) && picked?.type === 'camera' && picked.data.mode === 'point' ? selected : null;
+  const ready = !playing && selected && shown === refKey(selected) ? selected : null;
+  const cameraNode = picked?.type === 'camera' && picked.data.mode === 'point' ? ready : null;
+  const cameraKeys = picked?.type === 'animate' && picked.data.target === 'camera' ? ready : null;
+  const instant = ready && picked?.type === 'animate' && held(ready) ? cursor.t : null;
+  const frame = useMemo(() => (!run ? null : instant === null ? frameOf(run) : frameAt(run, picked!.data, instant)), [run, instant, picked]);
 
   if (!project) return null;
   return (
@@ -490,6 +527,7 @@ export function PreviewPanel() {
             const t = previewTarget(project, selected);
             if (t) {
               setPlaying(false);
+              freeCursor();
               previewNode(t);
             }
           }}
@@ -521,12 +559,13 @@ export function PreviewPanel() {
           hudMock
           highlight={selected}
           guides={guides}
-          onCharacterMove={(source, pose) => {
+          onCharacterMove={(source, to) => {
             const n = findNode(project, source)?.node;
-            if (n?.type === 'showCharacter') place(source, pose);
-            else if (n?.type === 'moveCharacter') place(source, 'scale' in pose ? { ...pose, changeScale: true } : pose);
+            if (n?.type === 'showCharacter') place(source, to);
+            else if (n?.type === 'moveCharacter') place(source, 'scale' in to ? { ...to, changeScale: true } : to);
+            else if (n?.type === 'animate') pose(source, to);
           }}
-          onCamera={cameraNode ? (c) => place(cameraNode, { ...c }) : undefined}
+          onCamera={cameraNode ? (c) => place(cameraNode, { ...c }) : cameraKeys ? (c) => pose(cameraKeys, { ...c }) : undefined}
           onCharacterClick={(source) => select(source, true)}
           onTextMove={(source, x, y) => {
             if (findNode(project, source)?.node.type === 'showText') place(source, { x, y });

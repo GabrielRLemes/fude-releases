@@ -9,6 +9,7 @@ import { getDef } from '../../core/catalog';
 import { cardOf } from '../../core/cards';
 import { normalizeAct } from '../../core/fx/acts';
 import { clampCamera, frameCharacter } from '../../core/fx/camera';
+import { cameraOf, endOfTrack } from '../../core/fx/keys';
 import { normalizeLook } from '../../core/fx/look';
 import { stageLight, stageParticles } from '../../core/fx/particles';
 import { MASK_SHAPES, stageMask } from '../../core/fx/rules';
@@ -16,10 +17,12 @@ import { normalizeEffect, normalizeQuickEffect } from '../../core/fx/registry';
 import { transitionOf } from '../../core/interpreter';
 import { parseMarkup, typingDuration } from '../../core/text/markup';
 import { isReveal, textDuration, textOptions } from '../../core/text/stageText';
-import type { MoveEase, Project, ScreenEffect, StageCharacter, Transition } from '../../core/types';
+import type { MotionTrack, MoveEase, PoseValues, Project, ScreenEffect, StageCharacter, Transition } from '../../core/types';
 import { Stage, type StageProps } from '../../preview/Stage';
+import { poseOf } from '../../preview/tracks';
 import { TypingText } from '../../preview/TypingText';
 import { isMissing, loadImage } from '../../preview/imageGate';
+import { keysOf } from '../keys/keys';
 import './fxPreview.css';
 
 export interface FxPreviewProps {
@@ -31,7 +34,7 @@ export interface FxPreviewProps {
   reducedMotion?: boolean;
 }
 
-const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'moveCharacter', 'camera', 'particles', 'light', 'sceneMask', 'characterAction', 'screenEffect', 'colorLook', 'dialogue', 'textStyle', 'showText', 'hideText', 'playAudio', 'titleCard', 'passage', 'credits', 'end'];
+const supported = ['scene', 'background', 'showCharacter', 'hideCharacter', 'moveCharacter', 'camera', 'animate', 'particles', 'light', 'sceneMask', 'characterAction', 'screenEffect', 'colorLook', 'dialogue', 'textStyle', 'showText', 'hideText', 'playAudio', 'titleCard', 'passage', 'credits', 'end'];
 export function hasFxPreview(nodeType: string): boolean {
   const def = getDef(nodeType);
   return supported.includes(nodeType) || (def?.category === 'Efeitos' && def.pure === true);
@@ -125,8 +128,9 @@ const Sample = memo(function Sample({ type, d, reduced, pictures }: { type: stri
     ...(type === 'hideText' && { duration: textDuration(d.duration) }),
   } : null;
   // camera e mover alternam entre a partida e o destino no mesmo palco, como o clima
-  const camera = type === 'camera';
-  const move = type === 'moveCharacter';
+  const keys = type === 'animate' ? keysOf(d) : null;
+  const camera = type === 'camera' || (!!keys && d.target === 'camera');
+  const move = type === 'moveCharacter' || (!!keys && !camera);
   // clima e luz ficam ligados; "parar" e "apagar" mostram a saida de uma chuva ou de um halo
   const here = { graphId: '', nodeId: 'amostra' };
   const ambient = type === 'particles' || type === 'light';
@@ -137,7 +141,7 @@ const Sample = memo(function Sample({ type, d, reduced, pictures }: { type: stri
   const masks = type === 'sceneMask';
   const mask = masks ? stageMask(d.shape === 'stop' ? { ...d, shape: Object.keys(MASK_SHAPES)[0], size: 12 } : d, here) : undefined;
   const toggles = !!look || camera || move || stops || masks;
-  const glide = camera || move ? { duration: Math.max(0, Number(d.duration) || 0), ease: (d.ease ?? 'smooth') as MoveEase } : null;
+  const glide = camera || move ? { duration: keys ? keys.at(-1)?.t ?? 0 : Math.max(0, Number(d.duration) || 0), ease: (d.ease ?? 'smooth') as MoveEase } : null;
   const transition = d.transition ? transitionOf(d.transition, !bg) : still;
   const ruled = bg && transition.kind === 'rule';
   const sided = (show || hide) && (transition.kind === 'slide' || transition.kind === 'offscreen') && transition.duration > 0;
@@ -189,15 +193,31 @@ const Sample = memo(function Sample({ type, d, reduced, pictures }: { type: stri
     const there = !before && cycle % 2 === 0;
     const character: StageCharacter = {
       characterId: 'sample', expressionId: show || hide || act || toggles || floating || continuous ? 'neutral' : null, source: { graphId: '', nodeId: '' },
-      x: 50, y: 100, flip: false, scale: 1, ...(move && there && {
+      x: 50, y: 100, flip: false, scale: 1, ...(move && !keys && there && {
         x: Number(d.x), y: Number(d.y), ...(d.changeScale === true && { scale: Number(d.scale) }), flip: d.side === 'flip',
       }), enter: show ? transition : still, effects: before ? [] : effects,
     };
-    if (move && !there && Math.abs(Number(d.x) - 50) < 10) character.x = 20; // destino no meio: parte do lado
+    const goal = keys ? [...keys].reverse().find((k) => k.x !== undefined)?.x : Number(d.x);
+    const aside = move && goal !== undefined && Math.abs(goal - 50) < 10 ? 20 : 50; // destino no meio: parte do lado
+    // ida pela trilha do node, volta direta; a chave com o destino e a mesma que o jogo monta
+    const home: PoseValues = camera ? { x: 50, y: 50, zoom: 1 } : { x: aside, y: 100, scale: 1, opacity: 1, angle: 0 };
+    const end = keys && endOfTrack({ from: home, keys, duration: glide!.duration });
+    if (move && !there) character.x = aside;
+    if (keys && move && there) Object.assign(character, end);
     const spot = d.mode === 'point' ? { x: Number(d.x), y: Number(d.y) } : frameCharacter(character,
       d.framing === 'custom' ? Number(d.height) : d.framing === 'bust' ? 0.66 : d.framing === 'body' ? 0.5 : 0.82);
     // "voltar ao normal" parte de um close, para se ver a volta
-    const lens = !camera || there === (d.mode === 'reset') ? undefined : clampCamera(spot.x, spot.y, d.mode === 'reset' ? 1.6 : Number(d.zoom));
+    const lensOf = (there: boolean) => keys ? (camera && there ? cameraOf(end!) : undefined) : !camera || there === (d.mode === 'reset') ? undefined : clampCamera(spot.x, spot.y, d.mode === 'reset' ? 1.6 : Number(d.zoom));
+    const lens = lensOf(there);
+    const track: MotionTrack | null = !glide ? null : keys && there ? { from: home, keys, duration: glide.duration } : (() => {
+      const normal = { x: 50, y: 50, zoom: 1 };
+      const duration = keys ? Math.min(0.6, glide.duration) : glide.duration;
+      const to = camera ? lens ?? normal : poseOf(character);
+      const from = keys ? end! : camera ? lensOf(!there) ?? normal : there ? home : {
+        ...home, x: Number(d.x), y: Number(d.y), ...(d.changeScale === true && { scale: Number(d.scale) }),
+      };
+      return { from, keys: [{ id: 'k1', t: duration, ease: glide.ease, ...to }], duration };
+    })();
     const old = { assetId: ruled ? 'antes' : null, name: '', transition: still };
     const masked = !!mask && there === (d.shape !== 'stop');
     const frame: StageProps['frame'] = {
@@ -220,7 +240,7 @@ const Sample = memo(function Sample({ type, d, reduced, pictures }: { type: stri
       motion: playing || toggles || screen.length > 0 || ((act || sided || ruled) && !before) ? {
         background: bg ? old : undefined, entering: show ? ['sample'] : [],
         ...(act && !before && { acting: [{ ...act, characterId: 'sample' }] }),
-        ...(glide && playing && (camera ? { camera: glide } : { moving: { sample: glide } })),
+        ...(track && playing && { tracks: camera ? { camera: track } : { actors: { sample: track } } }),
         ...(fall && playing && { particles: stops && there ? { entering: false, out: fall } : { entering: !reduced || !stops } }),
         ...(glow && playing && { light: stops && there ? { entering: false, out: glow } : { entering: !reduced || !stops } }),
         ...(mask && playing && { mask: masked ? { entering: true } : { entering: false, out: mask } }),

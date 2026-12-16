@@ -32,7 +32,7 @@ export interface ScriptLine {
   open?: string;
 }
 
-const ACTION_TYPES = new Set(['background', 'showCharacter', 'hideCharacter', 'moveCharacter', 'camera', 'particles', 'light', 'sceneMask', 'characterAction', 'expression', 'screenEffect', 'colorLook', 'setVariable', 'remember', 'forget', 'wait', 'passage', 'credits', 'playAudio', 'stopAudio', 'textStyle', 'showText', 'hideText']);
+const ACTION_TYPES = new Set(['background', 'showCharacter', 'hideCharacter', 'moveCharacter', 'animate', 'camera', 'particles', 'light', 'sceneMask', 'characterAction', 'expression', 'screenEffect', 'colorLook', 'setVariable', 'remember', 'forget', 'wait', 'passage', 'credits', 'playAudio', 'stopAudio', 'textStyle', 'showText', 'hideText']);
 
 /** roteiro de um grafo, na ordem dos fios; nodes soltos no fim. `open`: tambem as saidas sem fio, para escrever nelas */
 export function buildScript(project: Project, graph: Graph, open = false): ScriptLine[] {
@@ -106,9 +106,8 @@ export function buildScript(project: Project, graph: Graph, open = false): Scrip
   const roots = [...graph.nodes.filter((n) => n.type === 'start' || n.type === 'gameBoot'), ...graph.nodes.filter((n) => n.type === 'scene' && !hasIn.has(n.id))];
   for (const r of roots) walk(r.id, 0);
   // fora do caminho: primeiro onde cada trecho comeca, depois o que sobrou (trecho que da a volta nao tem comeco)
-  const told = (n: GNode) => n.type === 'dialogue' || n.type === 'scene' || n.type === 'choice';
   const loose: ScriptLine[] = [];
-  for (const n of [...graph.nodes.filter((n) => !hasIn.has(n.id)), ...graph.nodes.filter(told)]) {
+  for (const n of [...graph.nodes.filter((n) => !hasIn.has(n.id)), ...graph.nodes]) {
     if (seen.has(n.id)) continue;
     const at = out.length;
     walk(n.id, 0);
@@ -169,7 +168,7 @@ export function ScriptPanel() {
           <button className={write ? 'on' : ''} aria-pressed={write} title="Escrever direto na lista. Enter: fala nova. Shift+Enter: quebra de linha. Backspace numa fala vazia: apaga. Digitar “Nome: ” troca quem fala"
             onClick={() => { setEditing(null); useMode.setState({ write: !write }); }}><PencilSimpleIcon /> <span className="lbl">Escrever</span></button>
         )}
-        <input className="search" placeholder="Buscar no roteiro…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="search" placeholder="Buscar no roteiro…" value={q} onFocus={act.close} onChange={(e) => setQ(e.target.value)} />
         <label className="inline" title="Buscar em todos os textos do jogo: falas, opções, cartões e textos na tela de todos os capítulos">
           <input type="checkbox" checked={everywhere} onChange={(e) => setEverywhere(e.target.checked)} /> <span className="lbl">tudo</span>
         </label>

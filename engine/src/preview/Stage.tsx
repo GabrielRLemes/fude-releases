@@ -6,7 +6,7 @@ import type { Blocker, CardValue, EffectValue, Frame, GraphRef, LookTarget, Look
 import type { StageMotion } from '../core/interpreter';
 import { configOf } from '../core/graph';
 import { actKeyframes, type StageAct } from '../core/fx/acts';
-import { CAMERA_LIMITS, clampCamera, EASE_CSS } from '../core/fx/camera';
+import { CAMERA_LIMITS, clampCamera } from '../core/fx/camera';
 import { FULL_COMFORT, fxDef, type Comfort } from '../core/fx/registry';
 import { DEFAULT_HUD_CONFIG } from '../core/systems/api';
 import { dialogBoxClass, dialogBoxStyle, dialogTextStyle, hudBarStyle, hudButtonVars, HudMock } from './dialogBox';
@@ -15,6 +15,7 @@ import { CardLayer, cardCovers, cardMoves, cardOfBlocker, type CardClock } from 
 import { MaskLayer } from './MaskLayer';
 import { RuleLayer, rulePlan } from './RuleLayer';
 import { StageTextBox, useReadingFit } from './TextLayer';
+import { bodyTransform, cameraTransform, useTracks } from './tracks';
 import { TypingText } from './TypingText';
 import { firstTurn, LightLayer, nextTurn, ParticleLayer, particlesKey, PointHandle, type LayerPhase, type Turn } from './WeatherLayer';
 import './stage.css';
@@ -211,7 +212,7 @@ export function Stage(props: StageProps) {
   const motion = still ? undefined : frame.motion;
   const current = useRef<StageMotion | undefined>(undefined);
   const [screen, setScreen] = useState({ effects: props.screenEffects, key: props.effectsKey });
-  const [exits, setExits] = useState<StageMotion['exiting']>([]);
+  const [exits, setExits] = useState<(StageMotion['exiting'][number] & { side?: number })[]>([]);
   const [entries, setEntries] = useState(new Map<string, number>());
   /** textos na tela: os que sairam (some a copia) e em que trecho cada um entrou */
   const [textExits, setTextExits] = useState<{ key: string; text: StageText; only?: number }[]>([]);
@@ -256,12 +257,6 @@ export function Stage(props: StageProps) {
         return old.key === props.effectsKey && old.effects === effects ? old : { effects, key: props.effectsKey };
       });
     }
-    // Mostrar poe o ator no lugar na hora: corta um Mover que ainda corria. O elemento fica, para um efeito em laco nao recomecar.
-    for (const id of motion?.entering ?? []) {
-      for (const a of actors.current.get(id)?.closest('.char')?.getAnimations({ subtree: true }) ?? []) {
-        if ('transitionProperty' in a && ['left', 'top', 'transform'].includes(String(a.transitionProperty))) a.cancel();
-      }
-    }
     const out = motion?.card?.out;
     const covered = cardCovers(out);
     // nova partida: nada do que ainda saia da anterior continua em cena
@@ -284,11 +279,13 @@ export function Stage(props: StageProps) {
       for (const e of motion?.exiting ?? []) next.delete(e.character.characterId);
       return next;
     });
+    // quem sai no meio de um movimento sai de onde estava (lido antes de a trilha ser largada)
+    const leavers = motion?.exiting.filter(e => animated(e.transition)).map(e => ({ ...e, ...tracks.live(e.character) })) ?? [];
     // Saida sem animacao (nenhuma transicao ou movimento reduzido) some na hora: nao ha animationend para esperar.
     setExits(old => !drop && !covered ? [
       ...(reset ? [] : old).filter(e => !motion.entering.includes(e.character.characterId)
         && !motion.exiting.some(n => n.character.characterId === e.character.characterId)),
-      ...motion.exiting.filter(e => animated(e.transition)),
+      ...leavers,
     ] : []);
     const turn = <T extends { duration: number }>(old: Turn<T>, change: { entering: boolean; out?: T } | undefined, now: T | undefined) =>
       nextTurn(reset && old.from !== motion ? { ...old, entering: false, outs: [] } : old, motion, change, props.animKey, drop || covered, now?.duration);
@@ -413,6 +410,7 @@ export function Stage(props: StageProps) {
     if ((e.target as Element).closest('button, .choices, .hud, .dialogue-hud')) return;
     panned.current = false;
     e.currentTarget.setPointerCapture(e.pointerId);
+    tracks.stopCamera();
     setPan({ camera: pan?.camera ?? lens, at: toPct(e.clientX, e.clientY), moved: false });
   };
   const onPanMove = (e: React.PointerEvent) => {
@@ -441,6 +439,7 @@ export function Stage(props: StageProps) {
   commitRef.current = commitPan;
   onWheel.current = (e) => {
     e.preventDefault();
+    tracks.stopCamera();
     const now = pan?.camera ?? lens;
     const zoom = Math.min(CAMERA_LIMITS.zoom[1], Math.max(CAMERA_LIMITS.zoom[0], now.zoom * Math.exp(-e.deltaY / 800)));
     setPan({ camera: panTo(now.x, now.y, zoom), at: pan?.at ?? null, moved: true });
@@ -474,6 +473,7 @@ export function Stage(props: StageProps) {
     e.stopPropagation();
     if (!editable) return;
     (e.target as Element).setPointerCapture(e.pointerId);
+    tracks.stopActor(c.characterId);
     const p = toWorld(toPct(e.clientX, e.clientY));
     const grab = Math.max(1, c.y - p.y);
     setDrag({ source: c.source, characterId: c.characterId, dx: c.x - p.x, dy: c.y - p.y, x: c.x, y: c.y, from: { x: e.clientX, y: e.clientY }, moved: false, snap: {},
@@ -545,16 +545,12 @@ export function Stage(props: StageProps) {
   const fresh = !!motion && (current.current === motion || !seen.has(motion));
   const lookTime = (target: LookTarget) => calm || !fresh || cardCovers(motion?.card?.out) ? 0 : motion?.look?.[target] ?? 0;
   const { world: worldLook, background: backLook } = frame.look ?? {};
-  // Movimento de camera e de ator: so no trecho que o pediu. Fora dele o tempo e 0, o que nao interrompe um que ja corre;
-  // tirar a propriedade da lista (undefined) interrompe, e e o que voltar, carregar e reduzir movimento precisam.
+  // Movimento de camera e de ator: so no trecho que o pediu. Um que ja corre atravessa os trechos seguintes;
+  // voltar, carregar e reduzir movimento cortam.
   const cut = calm || !fresh || cardCovers(motion?.card?.out);
-  const glide = (m: { duration: number; ease: keyof typeof EASE_CSS } | undefined) => cut ? undefined : `${m?.duration ?? 0}s ${EASE_CSS[m?.ease ?? 'smooth']}`;
-  const cameraGlide = pan ? undefined : glide(motion?.camera);
+  const tracks = useTracks({ frame, motion, host: world, actors, cut });
   // Fundo e atores levam a mesma transformacao em camadas separadas: a vinheta do fundo fica entre eles, presa a tela.
-  const cameraStyle: React.CSSProperties = {
-    transform: camera && `translate(${50 - camera.x * camera.zoom}%, ${50 - camera.y * camera.zoom}%) scale(${camera.zoom})`,
-    transition: cameraGlide && `transform ${cameraGlide}`,
-  };
+  const cameraStyle: React.CSSProperties = { transform: cameraTransform(camera) };
   // O desfoque e sempre so do fundo. Cada vaga tem a sua camada e o seu tempo: trocar uma nao arrasta a outra.
   const backStyle = (target: LookTarget, filter: string | undefined, blur = 0): React.CSSProperties => ({
     filter: filter || blur ? `${filter ?? ''} blur(${blur}px)`.trim() : undefined,
@@ -659,7 +655,6 @@ export function Stage(props: StageProps) {
             const x = isDrag ? drag!.x : c.x;
             const y = isDrag ? drag!.y : c.y;
             const size = isDrag && drag!.scale ? drag!.scale.now : c.scale;
-            const walk = isDrag ? undefined : glide(motion?.moving?.[c.characterId]);
             const exit = still ? undefined : exits.find(e => e.character === c);
             const transition = calm ? null : exit?.transition ?? (entries.has(c.characterId) ? c.enter : null);
             const animation = transition && animated(transition)
@@ -675,7 +670,7 @@ export function Stage(props: StageProps) {
                   if (e.target === e.currentTarget) setExits(old => old.filter(item => item !== exit));
                 } : undefined}
                 className={`char ${editable ? 'char-editable' : ''} ${!still && sameRef(props.highlight, c.source) ? 'char-hl' : ''}`}
-                style={{ ...(animation && sideVars(transition!, c)), left: `${x}%`, top: `${y}%`, animation, transition: walk && `left ${walk}, top ${walk}`, pointerEvents: exit || panning ? 'none' : undefined }}
+                style={{ ...(animation && sideVars(transition!, c)), left: `${x}%`, top: `${y}%`, animation, pointerEvents: exit || panning ? 'none' : undefined }}
                 onPointerDown={still ? undefined : (e) => onCharDown(e, c)}
                 onPointerMove={still ? undefined : onCharMove}
                 onPointerUp={still ? undefined : () => onCharUp(c)}
@@ -686,9 +681,9 @@ export function Stage(props: StageProps) {
                 <div
                   className="char-body"
                   style={{
-                    transform: `scale(${size}) scaleX(${c.flip ? -1 : 1})`, transformOrigin: '50% 100%',
+                    transform: bodyTransform(size, c.angle ?? 0, exit?.side ?? (c.flip ? -1 : 1)), transformOrigin: '50% 100%', opacity: c.opacity,
                     scale: speaking ? String(1 + Math.min(0.3, hud.speakerGrow)) : undefined,
-                    transition: calm ? undefined : `filter .25s ease, scale .35s ease${walk ? `, transform ${walk}` : ''}`,
+                    transition: calm ? undefined : 'filter .25s ease, scale .35s ease',
                     filter: !exit && dimmed(c.characterId) ? dimFilter : undefined,
                   }}
                 >

@@ -42,6 +42,7 @@ import { askConfirm } from './dialogs';
 import { canInsert } from './edit/compat';
 import { GestureLayer, onEmpty } from './graph/Gestures';
 import { centerWant } from './graph/place';
+import { keysOf } from './keys/keys';
 import { reuse } from './graph/reuse';
 import { VNEdge, type EdgeKind, type VNEdgeType } from './graph/VNEdge';
 import { FRAME_PREFIX, VNFrameView, type VNFrameData } from './graph/VNFrame';
@@ -84,6 +85,10 @@ export function summarize(project: Project, node: GNode): string {
       return `${charName(d.characterId)} → ${d.x}%, ${d.y}%${d.changeScale === true ? ` ×${d.scale}` : ''} · ${d.duration}s`;
     case 'camera':
       return d.mode === 'reset' ? 'voltar ao normal' : `${d.mode === 'point' ? `${d.x}%, ${d.y}%` : charName(d.characterId)} · zoom ${d.zoom}`;
+    case 'animate': {
+      const keys = keysOf(d);
+      return `${d.target === 'camera' ? 'Câmera' : charName(d.characterId)} · ${keys.length} ${keys.length === 1 ? 'chave' : 'chaves'} · ${keys.at(-1)?.t ?? 0}s`;
+    }
     case 'particles':
       return d.kind === 'stop' ? 'parar' : `${PARTICLE_PRESETS[d.kind as ParticleKind]?.label ?? '—'} · ${Math.round(Number(d.density) * 100)}%`;
     case 'sceneMask':

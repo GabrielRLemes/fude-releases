@@ -5,6 +5,7 @@ import { CARD_TYPES, validCard } from './cards';
 import { transitionOf } from './interpreter';
 import { stageMask } from './fx/rules';
 import { stageLight, stageParticles } from './fx/particles';
+import { KEY_LIMITS } from './fx/keys';
 import { clampCamera } from './fx/camera';
 import { validStageLook } from './fx/look';
 import { isHexColor } from './fx/transitions';
@@ -21,7 +22,7 @@ const SCREEN_NODE_TYPES: Record<ScreenName, string> = {
 const BLOCKER_NODE_TYPES: Record<string, string[]> = {
   dialogue: ['dialogue'],
   choice: ['choice'],
-  wait: [...CARD_TYPES.filter(t => t !== 'end'), 'wait', 'scene', 'dialogue', 'background', 'camera', 'moveCharacter'], // scene: espera de inicio; dialogue: atraso antes da fala
+  wait: [...CARD_TYPES.filter(t => t !== 'end'), 'wait', 'scene', 'dialogue', 'background', 'camera', 'moveCharacter', 'animate'], // scene: espera de inicio; dialogue: atraso antes da fala
   end: ['end'],
   error: [],
 };
@@ -57,6 +58,12 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
   if (!Array.isArray(state.characters)) return 'Atores do save inválidos.';
   for (const actor of state.characters) {
     if (!actor || !Array.isArray(actor.effects)) return 'Ator do save inválido.';
+    for (const field of ['opacity', 'angle'] as const) {
+      const value = actor[field];
+      const [min, max] = KEY_LIMITS[field];
+      if (value !== undefined && (!Number.isFinite(value) || value < min || value > max))
+        return 'Pose do ator do save inválida.';
+    }
     if (actor.enter?.kind === 'rule') return 'Transição de ator do save inválida.';
     for (const fx of actor.effects) {
       if (fx?.kind === 'outline' && (!isHexColor(fx.color) || fx.speed !== 1
