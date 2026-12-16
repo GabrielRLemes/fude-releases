@@ -1,7 +1,7 @@
 // Estilo da caixa de dialogo e da barra de botoes a partir do Config: HUD (fonte unica para Stage, preview e painel Interface).
 
 import type { CSSProperties } from 'react';
-import type { HudConfig } from '../core/systems/api';
+import { DEFAULT_HUD_CONFIG, type HudConfig } from '../core/systems/api';
 
 const clamp = (v: unknown, a: number, b: number, d: number) => {
   const n = Number(v);
@@ -72,6 +72,19 @@ export function hudButtonVars(hud: HudConfig): CSSProperties {
     '--hb-r': hud.hudShape === 'rect' ? '0px' : hud.hudShape === 'pill' ? '999px' : '4px',
   } as CSSProperties;
 }
+
+/** cores e cantos das escolhas, do menu e dos saves. Originais: nao poe nada e cada tela fica com o visual de sempre */
+export function uiVars(hud: HudConfig): CSSProperties {
+  if (hud.uiStyle !== 'custom') return {};
+  return {
+    '--ui-bg': rgba(hud.uiBg, clamp(hud.uiOpacity, 0, 1, 0.9), DEFAULT_HUD_CONFIG.uiBg),
+    '--ui-hover': 'color-mix(in srgb, var(--ui-bg), #808080 25%)',
+    '--ui-fg': HEX.test(String(hud.uiText)) ? hud.uiText : '#ffffff',
+    '--ui-bd': HEX.test(String(hud.uiBorder)) ? hud.uiBorder : '#ffffff',
+    '--ui-r': `${clamp(hud.uiRadius, 0, 60, 8)}px`,
+  } as CSSProperties;
+}
+export const choiceStyle = (hud: HudConfig) => ({ '--choice-w': `${clamp(hud.choiceWidth, 160, 1180, 520)}px` }) as CSSProperties;
 
 /** --ts = tamanho de leitura escolhido pelo jogador (posto pelo Stage) */
 export const dialogTextStyle = (hud: HudConfig): CSSProperties => ({ fontSize: `calc(${clamp(hud.textSize, 12, 72, 30)}px * var(--ts, 1))` });

@@ -200,7 +200,7 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void useEditor.getState().saveNow();
+        if (!useEditor.getState().playerOpen) void useEditor.getState().saveNow();
       }
     };
     window.addEventListener('keydown', onKey);

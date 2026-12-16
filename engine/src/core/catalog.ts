@@ -99,6 +99,8 @@ const flowOut = (): SocketDef[] => [FLOW_OUT];
 
 const textReveals = { type: 'Letra por letra', fade: 'Letras surgindo', rise: 'Letras subindo', word: 'Palavra por palavra' };
 
+const uiLayouts = { center: 'Centro', left: 'Esquerda', right: 'Direita', bottom: 'Embaixo' };
+
 function cardSelect(key: string, label: string, choices: Record<string, string>): FieldDef {
   return { key, label, type: 'select', options: Object.entries(choices).map(([value, label]) => ({ value, label })) };
 }
@@ -988,6 +990,16 @@ const DEFS: NodeDef[] = [
           { value: 'custom', label: 'Livre (aba Interface)' },
         ],
       },
+      cardSelect('choiceLayout', 'Escolhas: posição', uiLayouts),
+      { key: 'choiceWidth', label: 'Escolhas: largura mínima (px)', type: 'number', min: 160, max: 1180, step: 10 },
+      cardSelect('menuLayout', 'Menu: posição', uiLayouts),
+      cardSelect('slotLayout', 'Partidas salvas', { cards: 'Cartões', list: 'Lista' }),
+      cardSelect('uiStyle', 'Botões: cores', { classic: 'Originais', custom: 'Próprias' }),
+      { key: 'uiBg', label: 'Botões: fundo', type: 'color', showIf: { key: 'uiStyle', in: ['custom'] } },
+      { key: 'uiText', label: 'Botões: texto', type: 'color', showIf: { key: 'uiStyle', in: ['custom'] } },
+      { key: 'uiBorder', label: 'Botões: borda', type: 'color', showIf: { key: 'uiStyle', in: ['custom'] } },
+      { key: 'uiRadius', label: 'Botões: arredondamento', type: 'number', min: 0, max: 60, step: 1, showIf: { key: 'uiStyle', in: ['custom'] } },
+      { key: 'uiOpacity', label: 'Botões: opacidade do fundo', type: 'number', min: 0, max: 1, step: 0.05, showIf: { key: 'uiStyle', in: ['custom'] } },
       { key: 'dialogWidth', label: 'Caixa de diálogo: largura (%)', type: 'number', min: 30, max: 100, step: 1 },
       { key: 'dialogOpacity', label: 'Caixa de diálogo: opacidade do fundo', type: 'number', min: 0, max: 1, step: 0.05 },
       { key: 'dialogHeight', label: 'Caixa de diálogo: altura mínima', type: 'number', min: 60, max: 600, step: 5 },

@@ -45,6 +45,7 @@ export interface StageTextBoxProps {
   progress?: { current?: number };
   only?: number;
   scale: number;
+  reading?: string;
   highlight?: boolean;
   editable?: boolean;
   onMove?: (source: GraphRef, x: number, y: number) => void;
@@ -54,12 +55,12 @@ export interface StageTextBoxProps {
 
 const round = (n: number) => Math.round(Math.min(100, Math.max(0, n)) * 10) / 10;
 
-export function StageTextBox({ text: t, phase, plain, progress, only, scale, highlight, editable, onMove, onPick, onOut }: StageTextBoxProps) {
+export function StageTextBox({ text: t, phase, plain, progress, only, scale, reading, highlight, editable, onMove, onPick, onOut }: StageTextBoxProps) {
   const [drag, setDrag] = useState<{ px: number; py: number; x: number; y: number; moved: boolean; held?: boolean } | null>(null);
   useEffect(() => setDrag(null), [t]); // quadro novo: vale a posicao gravada
   const x = drag?.x ?? t.x;
   const y = drag?.y ?? t.y;
-  const ref = useReadingFit(scale, true, [t, y]);
+  const ref = useReadingFit(scale, true, [t, y, reading]);
   const typing = phase === 'in' && t.enter === 'type';
   const animation = phase === 'out' ? `stage-fade ${t.duration}s ease reverse both`
     : phase === 'in' && t.duration > 0 && (t.enter === 'fade' || t.enter === 'rise') ? `${t.enter === 'fade' ? 'stage-fade' : 'card-rise'} ${t.duration}s ease both` : undefined;

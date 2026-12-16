@@ -2,6 +2,7 @@
 // Graph, preview e gerador ficam montados quando a aba nao esta ativa (estado do canvas, jogo e formulario preservados).
 
 import { useEffect } from 'react';
+import { useEditor } from '../store';
 import { usePrefs } from '../prefs';
 import { Menu, type MenuEntry } from './Menu';
 import { areaOf, closePanel, isPoppable, openPanel, PANEL_IDS, panelLabel, type AreaId, type PanelId } from './model';
@@ -183,6 +184,7 @@ export function Area({
 export function useMaximizeKeys() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (useEditor.getState().playerOpen) return; // o jogo cobre o editor
       const st = usePrefs.getState();
       if (e.ctrlKey && e.code === 'Space') {
         const target = st.layout.maximized ?? hovered;

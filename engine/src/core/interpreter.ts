@@ -286,7 +286,7 @@ export function interpolate(project: Project, vars: Record<string, VarValue>, te
 }
 
 type Items = { id: string; [k: string]: unknown }[];
-const itemsOf = (node: GNode, key: string): Items =>
+export const itemsOf = (node: GNode, key: string): Items =>
   Array.isArray(node.data[key]) ? (node.data[key] as Items).filter((i) => i && typeof i.id === 'string') : [];
 
 function traceCondition(project: Project, vars: RunState['vars'], cond: unknown): NonNullable<TrailStep['cond']> {

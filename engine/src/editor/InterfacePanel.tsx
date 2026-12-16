@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as R
 import { configOf, nodesOfType } from '../core/graph';
 import { newId } from '../core/ids';
 import { DEFAULT_HUD_CONFIG, type HudConfig } from '../core/systems/api';
-import { dialogBoxClass, dialogBoxStyle, dialogTextStyle, HUD_BUTTON_LABELS, hudBarStyle, hudButtonVars, HudMock } from '../preview/dialogBox';
+import { MainMenu } from '../player/screens';
+import { choiceStyle, dialogBoxClass, dialogBoxStyle, dialogTextStyle, HUD_BUTTON_LABELS, hudBarStyle, hudButtonVars, HudMock, uiVars } from '../preview/dialogBox';
 import { useEditor } from './store';
 
 const VW = 1280;
@@ -27,6 +28,37 @@ const HUD_SLIDERS: Slider<'hudScale' | 'hudGap' | 'hudOpacity'>[] = [
   ['hudGap', 'Espaço entre botões', 0, 40, 1],
   ['hudOpacity', 'Opacidade do fundo', 0, 1, 0.05],
 ];
+
+const SIDES: [HudConfig['choiceLayout'], string][] = [['center', 'No centro'], ['left', 'À esquerda'], ['right', 'À direita'], ['bottom', 'Embaixo']];
+const VIEWS = { talk: 'Fala', choice: 'Escolha', menu: 'Menu', slots: 'Saves' };
+type View = keyof typeof VIEWS;
+
+/** amostra parada das outras telas do jogo, com o mesmo CSS delas */
+function ScreenMock({ hud, scale, view }: { hud: HudConfig; scale: number; view: Exclude<View, 'talk'> }) {
+  return (
+    <div className="mini-stage" inert style={{ width: VW * scale, height: VH * scale }}>
+      <div className="stage" style={{ width: VW, height: VH, transform: `scale(${scale})`, background: 'linear-gradient(#3b3f6b,#a9746e)', ...uiVars(hud) }}>
+        {view === 'choice' ? (
+          <div className={`choices choices-${hud.choiceLayout}`} style={choiceStyle(hud)}>
+            {['Ir com ela', 'Ficar aqui', 'Não dizer nada'].map((t) => <button key={t} className="choice-btn">{t}</button>)}
+          </div>
+        ) : view === 'menu' ? (
+          <MainMenu title="Nome do jogo" hud={hud} buttons={['Novo jogo', 'Continuar', 'Carregar', 'Configurações', 'Sair'].map((label) => ({ id: label, label }))} />
+        ) : (
+          <div className="player-screen">
+            <h2>Carregar</h2>
+            <div className={`slot-grid slots-${hud.slotLayout}`}>
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <button key={n} className="slot"><strong>Espaço {n}</strong><span>Capítulo {n} · {n * 10}%</span><small>15/12/2026 20:0{n}</small><em>A última fala lida aparece aqui.</em></button>
+              ))}
+            </div>
+            <button className="menu-btn">Voltar</button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 // ------------------------------------------------------------ tela de mentira (miniatura e editor)
 
@@ -174,6 +206,7 @@ export function InterfacePanel() {
   const mutate = useEditor((s) => s.mutate);
   const updateNodeData = useEditor((s) => s.updateNodeData);
   const [editing, setEditing] = useState(false);
+  const [view, setView] = useState<View>('talk');
   if (!project) return null;
 
   const found = nodesOfType(project, 'hudConfig')[0];
@@ -210,7 +243,7 @@ export function InterfacePanel() {
       <input type="range" min={min} max={max} step={step} value={Number(hud[k])} onChange={(e) => set({ [k]: Number(e.target.value) } as Partial<HudConfig>)} />
     </label>
   );
-  const color = (k: 'dialogBg' | 'dialogBorderColor' | 'textColor' | 'hudBg' | 'hudTextColor', label: string) => (
+  const color = (k: 'dialogBg' | 'dialogBorderColor' | 'textColor' | 'hudBg' | 'hudTextColor' | 'uiBg' | 'uiText' | 'uiBorder', label: string) => (
     <label key={k} className="inline">
       <input type="color" value={hud[k]} onChange={(e) => set({ [k]: e.target.value })} /> {label}
     </label>
@@ -218,7 +251,12 @@ export function InterfacePanel() {
 
   return (
     <div className="panel interface-panel">
-      <LayoutMock hud={hud} scale={236 / VW} />
+      <div className="ui-sample">
+      <div className="row" role="group" aria-label="Tela da amostra">
+        {(Object.keys(VIEWS) as View[]).map((v) => <button key={v} className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => setView(v)}>{VIEWS[v]}</button>)}
+      </div>
+      {view === 'talk' ? <LayoutMock hud={hud} scale={236 / VW} /> : <ScreenMock hud={hud} scale={236 / VW} view={view} />}
+      </div>
       <button className="primary wide" onClick={() => setEditing(true)}>
         ✥ Editar layout na tela (arrastar)
       </button>
@@ -273,6 +311,46 @@ export function InterfacePanel() {
         {color('dialogBorderColor', 'Borda')}
         {color('textColor', 'Texto')}
       </div>
+
+      <div className="section-title">Escolhas, menu e saves</div>
+      <label className="field">
+        <span>Escolhas</span>
+        <select value={hud.choiceLayout} onChange={(e) => { set({ choiceLayout: e.target.value as HudConfig['choiceLayout'] }); setView('choice'); }}>
+          {SIDES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </label>
+      {slider(['choiceWidth', 'Largura mínima da escolha', 160, 1180, 10] as Slider<'choiceWidth'>)}
+      <label className="field">
+        <span>Menu principal</span>
+        <select value={hud.menuLayout} onChange={(e) => { set({ menuLayout: e.target.value as HudConfig['menuLayout'] }); setView('menu'); }}>
+          {SIDES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      </label>
+      <label className="field">
+        <span>Salvar e carregar</span>
+        <select value={hud.slotLayout} onChange={(e) => { set({ slotLayout: e.target.value as HudConfig['slotLayout'] }); setView('slots'); }}>
+          <option value="cards">Cartões</option>
+          <option value="list">Lista</option>
+        </select>
+      </label>
+      <label className="field">
+        <span>Cores dos botões destas telas</span>
+        <select value={hud.uiStyle} onChange={(e) => set({ uiStyle: e.target.value as HudConfig['uiStyle'] })}>
+          <option value="classic">Originais</option>
+          <option value="custom">Próprias</option>
+        </select>
+      </label>
+      {hud.uiStyle === 'custom' && (
+        <>
+          <div className="row">
+            {color('uiBg', 'Fundo')}
+            {color('uiBorder', 'Borda')}
+            {color('uiText', 'Texto')}
+          </div>
+          {slider(['uiOpacity', 'Opacidade do fundo', 0, 1, 0.05] as Slider<'uiOpacity'>)}
+          {slider(['uiRadius', 'Arredondamento', 0, 60, 1] as Slider<'uiRadius'>)}
+        </>
+      )}
 
       <div className="section-title">Personagens em cena</div>
       <label className="field" title="Durante uma fala, os personagens que não estão falando ficam mais escuros">

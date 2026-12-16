@@ -8,7 +8,7 @@ import type { GNode, Graph, TextStyleValue } from './types';
 const num = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d);
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined);
 
-function computeNode(node: GNode): unknown {
+export function computeNode(node: GNode): unknown {
   const def = getDef(node.type);
   if (!def?.pure) return undefined;
   if (def.category === 'Efeitos') return normalizeEffect(node.data) ?? undefined;

@@ -172,16 +172,19 @@
 
 /* escolhas, fim, espera, erro */
 .choices { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; overflow-y: auto; padding: 56px 0; box-sizing: border-box; gap: 16px; z-index: 6; background: rgba(0,0,0,.25); }
-.choice-btn { min-width: 520px; max-width: 1180px; flex: none; padding: 18px 28px; font-size: calc(26px * var(--ts, 1)); background: rgba(20,20,40,.9); color: #fff; border: 2px solid rgba(255,255,255,.4); border-radius: 8px; cursor: pointer; }
-.choice-btn:hover { background: rgba(60,60,110,.95); }
+.choice-btn { min-width: var(--choice-w, 520px); max-width: 1180px; flex: none; padding: 18px 28px; font-size: calc(26px * var(--ts, 1)); background: var(--ui-bg, rgba(20,20,40,.9)); color: var(--ui-fg, #fff); border: 2px solid var(--ui-bd, rgba(255,255,255,.4)); border-radius: var(--ui-r, 8px); cursor: pointer; overflow-wrap: anywhere; }
+.choice-btn:hover { background: var(--ui-hover, rgba(60,60,110,.95)); }
+.choices-left { align-items: flex-start; padding-inline: 50px; }
+.choices-right { align-items: flex-end; padding-inline: 50px; }
+.choices-bottom { justify-content: safe flex-end; }
 .wait-indicator { position: absolute; right: 20px; top: 16px; font-size: 22px; background: rgba(0,0,0,.5); padding: 4px 10px; border-radius: 6px; z-index: 7; }
 .error-card { position: absolute; left: 50%; top: 40%; transform: translate(-50%,-50%); max-width: 900px; background: #5a1010; border: 2px solid #ff6b6b; padding: 22px 28px;
   border-radius: 8px; font-size: 26px; z-index: 9; }
 .screen-layer { position: absolute; inset: 0; z-index: 8; }
 .screen-default { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(10,10,25,.85); }
 .screen-default h2 { font-size: 54px; margin: 0 0 20px; }
-.menu-btn { min-width: 360px; padding: 14px 24px; font-size: 26px; background: #22223a; color: #fff; border: 2px solid #555a8a; border-radius: 8px; cursor: pointer; }
-.menu-btn:hover:not(:disabled) { background: #33335a; }
+.menu-btn { min-width: 360px; padding: 14px 24px; font-size: 26px; background: var(--ui-bg, #22223a); color: var(--ui-fg, #fff); border: 2px solid var(--ui-bd, #555a8a); border-radius: var(--ui-r, 8px); cursor: pointer; }
+.menu-btn:hover:not(:disabled) { background: var(--ui-hover, #33335a); }
 .menu-btn:disabled { opacity: .45; cursor: default; }
 .stage .muted, .player-screen .muted { opacity: .7; font-size: 22px; }
 
@@ -279,3 +282,13 @@
 .char-body { transition: filter .25s ease; }
 .stage-calm .char-body { transition: none; }
 .stage-calm .typing .g, .stage-calm .next-arrow { animation: none !important; }
+
+/* conforto de leitura (etapa 20): vence o estilo do autor, inclusive cor e contorno por letra */
+.read-solid :is(.dialogue-box, .dialogue-free, .stage-text-back, .vcard-l-corner .vcard-body) { background: #000 !important; color: #fff !important; text-shadow: none !important; }
+.read-solid :is(.dialogue-box, .dialogue-free) { border: 3px solid #fff !important; border-radius: 8px !important; }
+.read-solid .dialogue-free { padding: 14px 24px; }
+.read-solid :is(.typing, .typing .g) { color: #fff !important; text-shadow: none !important; }
+.read-solid :is(.choice-btn, .menu-btn, .slot) { background: #000; color: #fff; border: 3px solid #fff; }
+.read-solid :is(.choice-btn, .menu-btn, .slot):hover:not(:disabled) { background: #333; border-color: #fff; }
+.read-plain .stage, .read-plain .stage * { font-family: Verdana, 'Segoe UI', system-ui, sans-serif !important; font-style: normal !important; }
+.ui-hidden :is(.dialogue-box, .dialogue-free, .choices, .hud) { visibility: hidden; }

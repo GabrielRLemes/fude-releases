@@ -9,7 +9,8 @@ import { actKeyframes, type StageAct } from '../core/fx/acts';
 import { CAMERA_LIMITS, clampCamera } from '../core/fx/camera';
 import { FULL_COMFORT, fxDef, type Comfort } from '../core/fx/registry';
 import { DEFAULT_HUD_CONFIG } from '../core/systems/api';
-import { dialogBoxClass, dialogBoxStyle, dialogTextStyle, hudBarStyle, hudButtonVars, HudMock } from './dialogBox';
+import { altOf } from '../core/a11y';
+import { choiceStyle, dialogBoxClass, dialogBoxStyle, dialogTextStyle, hudBarStyle, hudButtonVars, HudMock, uiVars } from './dialogBox';
 import { stripMarkup } from '../core/text/markup';
 import { CardLayer, cardCovers, cardMoves, cardOfBlocker, type CardClock } from './CardLayer';
 import { MaskLayer } from './MaskLayer';
@@ -45,6 +46,8 @@ export interface StageProps {
   comfort?: Comfort;
   /** tamanho de leitura do jogador (etapa 11). Ausente = 1, o tamanho do autor */
   textScale?: number;
+  /** caixa solida e fonte simples: so o nome do ajuste, para medir de novo quando ele troca */
+  reading?: string;
   /** relogio do cartao em cena; parado (padrao) espera o clique */
   cardClock?: CardClock;
   /** id do node selecionado no editor (destaca o personagem de origem) */
@@ -72,6 +75,10 @@ export interface StageProps {
   /** desenho customizado de telas de sistema (modo jogador) */
   renderScreen?: (b: Extract<Blocker, { kind: 'screen' }>) => ReactNode;
   overlay?: ReactNode;
+  /** ha uma tela por cima: o que esta embaixo sai do teclado e da leitura */
+  modal?: boolean;
+  /** o host ja entrega a fala inteira ao leitor de tela; a versao letra por letra fica fora da leitura */
+  spokenAside?: boolean;
   /** botoes do HUD (modo jogador); o Stage decide onde ficam conforme o Config: HUD */
   hud?: ReactNode;
   /** editor: mostra botoes de mentira para ver o layout */
@@ -525,7 +532,7 @@ export function Stage(props: StageProps) {
   const textScale = props.textScale ?? 1;
   /** fala fora da caixa: legenda embaixo, no centro ou em cima */
   const place = b?.kind === 'dialogue' ? b.place : undefined;
-  const boxRef = useReadingFit(textScale, place ? place === 'center' : hud.dialogPosition === 'middle', [b, hud, place, hudButtons !== null]);
+  const boxRef = useReadingFit(textScale, place ? place === 'center' : hud.dialogPosition === 'middle', [b, hud, place, hudButtons !== null, props.reading]);
   const hudInBox = hud.hudPosition === 'box' && !place;
   const background = frame.background;
   // sem clarões, passar por uma cor vira uma fusão simples
@@ -608,7 +615,7 @@ export function Stage(props: StageProps) {
           if (e.target === e.currentTarget) setBackdrop(old => old && { ...old, under: null, done: true });
         }}
       >
-        {url ? <img src={url} alt="" draggable={false} decoding="sync" /> : <div className="bg-placeholder">{under ? '' : bg.name || 'Fundo'}</div>}
+        {url ? <img src={url} alt={under ? '' : project.assets.find(a => a.id === bg.assetId)?.alt ?? ''} draggable={false} decoding="sync" /> : <div className="bg-placeholder">{under ? '' : bg.name || 'Fundo'}</div>}
       </div>
     );
   };
@@ -618,11 +625,11 @@ export function Stage(props: StageProps) {
       <div
         className="stage"
         ref={inner}
-        style={{ width: VW, height: VH, transform: `scale(${scale})`, ...(textScale !== 1 && { '--ts': textScale }) } as React.CSSProperties}
+        style={{ width: VW, height: VH, transform: `scale(${scale})`, ...(textScale !== 1 && { '--ts': textScale }), ...uiVars(hud) } as React.CSSProperties}
         onClick={still ? undefined : clickAdvance}
         {...(panning && { onPointerDown: onPanDown, onPointerMove: onPanMove, onPointerUp: commitPan, onPointerCancel: () => setPan(null) })}
       >
-        <div ref={content} className="stage-content">
+        <div ref={content} className="stage-content" inert={props.modal}>
           {screenLayers(undefined)}
           <div ref={world} className="stage-world">
           {screenLayers('world')}
@@ -669,6 +676,7 @@ export function Stage(props: StageProps) {
                 onAnimationEnd={exit ? e => {
                   if (e.target === e.currentTarget) setExits(old => old.filter(item => item !== exit));
                 } : undefined}
+                aria-hidden={!!exit || c.opacity === 0 || undefined}
                 className={`char ${editable ? 'char-editable' : ''} ${!still && sameRef(props.highlight, c.source) ? 'char-hl' : ''}`}
                 style={{ ...(animation && sideVars(transition!, c)), left: `${x}%`, top: `${y}%`, animation, pointerEvents: exit || panning ? 'none' : undefined }}
                 onPointerDown={still ? undefined : (e) => onCharDown(e, c)}
@@ -694,7 +702,7 @@ export function Stage(props: StageProps) {
                   <EffectStack effects={c.effects} still={calm}>
                     {url ? (
                       <div className="char-img" style={{ '--mask': `url("${url}")` } as React.CSSProperties}>
-                        <img src={url} alt={hidden ? 'Silhueta' : ch?.name ?? ''} draggable={false} decoding="sync" style={hidden ? { filter: 'brightness(0)' } : undefined} />
+                        <img src={url} alt={exit ? '' : hidden ? 'Silhueta' : altOf(project, c.characterId, c.expressionId)} draggable={false} decoding="sync" style={hidden ? { filter: 'brightness(0)' } : undefined} />
                         {tintLayers(c.effects)}
                       </div>
                     ) : (
@@ -748,6 +756,7 @@ export function Stage(props: StageProps) {
                 progress={exit ? undefined : progressOf(text.name)}
                 only={exit?.only}
                 scale={textScale}
+                reading={props.reading}
                 highlight={!still && !exit && sameRef(props.highlight, text.source)}
                 editable={editable}
                 onMove={props.onTextMove}
@@ -760,11 +769,11 @@ export function Stage(props: StageProps) {
           {b?.kind === 'dialogue' && (
             <div ref={boxRef} className={place ? `dialogue-free free-${place} speaker-${hud.speakerStyle === 'hidden' ? 'hidden' : 'inside'}` : dialogBoxClass(hud)} style={place ? undefined : boxStyle}>
               {b.speakerName && (
-                <div className="speaker" style={{ background: project.characters.find((c) => c.id === b.speakerId)?.color ?? '#555' }}>
+                <div className="speaker" aria-hidden={props.spokenAside} style={{ background: project.characters.find((c) => c.id === b.speakerId)?.color ?? '#555' }}>
                   {b.speakerName}
                 </div>
               )}
-              <div className="dialogue-text" style={dialogTextStyle(hud)}>
+              <div className="dialogue-text" aria-hidden={props.spokenAside} style={dialogTextStyle(hud)}>
                 {still ? <span style={{ whiteSpace: 'pre-wrap' }}>{stripMarkup(b.text)}</span> : <TypingText
                   key={`${props.animKey}:${skipKey}`}
                   text={b.text}
@@ -790,7 +799,7 @@ export function Stage(props: StageProps) {
           )}
 
           {b?.kind === 'choice' && (
-            <div className="choices" inert={covering} onClick={still ? undefined : e => e.stopPropagation()}>
+            <div className={`choices choices-${hud.choiceLayout}`} role="group" aria-label="Escolha" style={choiceStyle(hud)} inert={covering} onClick={still ? undefined : e => e.stopPropagation()}>
               {b.options.map((o) => (
                 <button key={o.id} className="choice-btn" onClick={still ? undefined : () => props.onChoose?.(o.id)}>
                   {o.text}
@@ -844,7 +853,7 @@ export function Stage(props: StageProps) {
             ))}
         </div>
         {hudButtons && (!hudInBox || b?.kind !== 'dialogue') && (
-          <div className={`hud hud-${hud.hudPosition === 'box' ? 'bottom-right' : hud.hudPosition} ${card?.layout === 'full' ? 'hud-quiet' : ''} ${place && hud.hudPosition === 'box' ? 'hud-dark' : ''}`} style={hudBarStyle(hud.hudPosition === 'box' ? { ...hud, hudPosition: 'bottom-right' } : hud)} inert={covering} onClick={still ? undefined : e => e.stopPropagation()}>
+          <div className={`hud hud-${hud.hudPosition === 'box' ? 'bottom-right' : hud.hudPosition} ${card?.layout === 'full' ? 'hud-quiet' : ''} ${place && hud.hudPosition === 'box' ? 'hud-dark' : ''}`} style={hudBarStyle(hud.hudPosition === 'box' ? { ...hud, hudPosition: 'bottom-right' } : hud)} inert={covering || props.modal} onClick={still ? undefined : e => e.stopPropagation()}>
             {hudButtons}
           </div>
         )}

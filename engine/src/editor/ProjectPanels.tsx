@@ -1,12 +1,16 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { newId } from '../core/ids';
+import { stripMarkup } from '../core/text/markup';
+import { refKey } from '../core/types';
 import type { Asset, Character, ValidationIssue, VariableDef, VarType } from '../core/types';
 import { brokenImages } from '../preview/imageGate';
 import { useAssetDisk } from './assetDisk';
 import { FudeEmpty } from './fude';
 import { reveal } from './layout/reveal';
+import { isOk, okPatch } from '../core/textAudit';
 import { useEditor } from './store';
+import { checkTexts, useTextAudit, useTextAuditFollow, type TextCut } from './textAudit/store';
 import { confirmRemove, expressionEffect, UsedIn } from './uses';
 
 /** cartao que Problemas pediu para mostrar; o proprio cartao rola ate ele, em qualquer janela */
@@ -295,6 +299,24 @@ function AssetCard({ asset: a }: { asset: Asset }) {
       <button className="icon danger" title="Remover do projeto (o arquivo fica na pasta)" onClick={() => void confirmRemove('asset', a.id, a.name).then((ok) => ok && removeAsset(a.id))}>
         ✕
       </button>
+      {a.kind === 'image' && (
+        <input
+          type="text"
+          className="asset-alt"
+          aria-label={`Descrição de ${a.name}`}
+          placeholder="Descrição da imagem"
+          title="Para quem não vê a imagem: lida pelo leitor de tela e pela leitura em voz alta do jogo. Vazia: personagem usa o nome e a expressão; fundo fica calado"
+          value={a.alt ?? ''}
+          onChange={(e) =>
+            mutate((p) => {
+              const x = p.assets.find((y) => y.id === a.id);
+              if (!x) return;
+              if (e.target.value) x.alt = e.target.value;
+              else delete x.alt;
+            })
+          }
+        />
+      )}
       {bad && (
         <div className="asset-lost">
           <span>{lost ? 'Não está mais na pasta.' : 'Não abriu.'}</span>
@@ -308,17 +330,75 @@ function AssetCard({ asset: a }: { asset: Asset }) {
   );
 }
 
+const CUT_NAME: Record<TextCut['kind'], string> = { dialogue: 'Fala', choice: 'Escolha', text: 'Texto na tela', card: 'Cartão', menu: 'Menu principal' };
+const short = (s: string) => {
+  const plain = stripMarkup(s).replace(/\s+/g, ' ').trim();
+  return plain.length > 60 ? `${plain.slice(0, 60)}…` : plain;
+};
+
+/** textos que nao cabem na tela, medidos com o palco de verdade (etapa 20) */
+function TextAudit({ cuts }: { cuts: TextCut[] }) {
+  const project = useEditor((s) => s.project);
+  const name = useEditor((s) => s.projectName);
+  const { select, updateNodeData } = useEditor.getState();
+  const { busy, total, failed, project: checked } = useTextAudit();
+  const ran = checked === name;
+  useTextAuditFollow();
+  if (!project || !name) return null;
+  return (
+    <>
+      <div className="text-audit">
+        <button disabled={!!busy} onClick={() => void checkTexts(name, project)} title="Mede cada fala, escolha, texto, cartão e menu no tamanho normal e no maior tamanho de leitura (160%)">
+          Conferir textos
+        </button>
+        <small className="hint" role="status">
+          {busy ? `Medindo ${busy.done} de ${busy.total}…` : failed ? 'A medida parou no meio. Tente de novo.' : !ran ? 'Acha textos cortados na tela.' : cuts.length ? `${cuts.length} de ${total} não cabem.` : `${total} textos conferidos: todos cabem.`}
+        </small>
+      </div>
+      {cuts.map((c) => (
+        <div key={c.key} className="issue warning clickable" title="Clique para ir ao node" onClick={() => select(c.ref, true)}>
+          ⚠ {CUT_NAME[c.kind]}{c.page !== undefined ? `, página ${c.page + 1}` : ''}: {c.how === 'scroll' ? 'só cabe rolando' : `passa ${c.px} px do espaço`}
+          {c.scale > 1 ? ` com a letra em ${Math.round(c.scale * 100)}%` : ''}. <q>{short(c.text)}</q>
+          <button className="issue-file" title="Some da lista até este texto ou o estilo mudar"
+            onClick={(e) => {
+              e.stopPropagation();
+              const node = project.graphs.find((g) => g.id === c.ref.graphId)?.nodes.find((n) => n.id === c.ref.nodeId);
+              if (node) updateNodeData(c.ref, okPatch(node, c.hash));
+            }}>
+            Está bom assim
+          </button>
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function ProblemsPanel({ issues }: { issues: ValidationIssue[] }) {
   const select = useEditor((s) => s.select);
-  if (issues.length === 0)
+  const project = useEditor((s) => s.project);
+  const name = useEditor((s) => s.projectName);
+  const audit = useTextAudit();
+  const cuts = useMemo(() => {
+    if (!project || audit.project !== name || !audit.cuts.length) return [];
+    const nodes = new Map(project.graphs.flatMap((g) => g.nodes.map((n) => [refKey({ graphId: g.id, nodeId: n.id }), n] as const)));
+    return audit.cuts.filter((c) => {
+      const node = nodes.get(refKey(c.ref));
+      return node && !isOk(node, c.hash);
+    });
+  }, [project, name, audit]);
+  if (issues.length === 0 && !cuts.length)
     return (
-      <FudeEmpty kind="ok-problemas">
-        <b>Nenhum problema encontrado</b>
-        <span>O projeto está pronto para jogar.</span>
-      </FudeEmpty>
+      <div className="panel">
+        <FudeEmpty kind="ok-problemas">
+          <b>Nenhum problema encontrado</b>
+          <span>O projeto está pronto para jogar.</span>
+        </FudeEmpty>
+        <TextAudit cuts={cuts} />
+      </div>
     );
   return (
     <div className="panel">
+      <TextAudit cuts={cuts} />
       {issues.map((i, k) => {
         const { ref, characterId, assetId } = i;
         const go = ref ? () => select(ref, true)

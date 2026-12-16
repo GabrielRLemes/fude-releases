@@ -29,6 +29,7 @@ export interface VariableDef {
 export type AssetKind = 'image' | 'audio' | 'video';
 
 export interface Asset {
+  alt?: string;
   id: ID;
   kind: AssetKind;
   name: string;

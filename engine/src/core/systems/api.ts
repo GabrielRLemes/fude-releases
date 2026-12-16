@@ -32,6 +32,17 @@ export interface ProgressConfig {
 }
 
 export interface HudConfig {
+  choiceLayout: 'center' | 'left' | 'right' | 'bottom';
+  choiceWidth: number;
+  menuLayout: 'center' | 'left' | 'right' | 'bottom';
+  slotLayout: 'cards' | 'list';
+  /** classic = cada tela com as cores de sempre; custom = as cores abaixo */
+  uiStyle: 'classic' | 'custom';
+  uiBg: string;
+  uiText: string;
+  uiBorder: string;
+  uiRadius: number;
+  uiOpacity: number;
   save: boolean;
   load: boolean;
   quicksave: boolean;
@@ -92,6 +103,16 @@ export const DEFAULT_SAVE_CONFIG: SaveConfig = {
 export const DEFAULT_REWIND_CONFIG: RewindConfig = { enabled: true, maxSteps: 50, choiceBarrier: false };
 export const DEFAULT_PROGRESS_CONFIG: ProgressConfig = { basis: 'dialogues', showInMenu: true };
 export const DEFAULT_HUD_CONFIG: HudConfig = {
+  choiceLayout: 'center',
+  choiceWidth: 520,
+  menuLayout: 'center',
+  slotLayout: 'cards',
+  uiStyle: 'classic',
+  uiBg: '#141428',
+  uiText: '#ffffff',
+  uiBorder: '#ffffff',
+  uiRadius: 8,
+  uiOpacity: 0.9,
   save: true,
   load: true,
   quicksave: true,
@@ -249,6 +270,10 @@ export type CreateRewindSystem = (config: RewindConfig) => RewindSystem;
 // ---------------------------------------------------------------- perfil, progresso e configuracoes
 
 export interface PlayerSettings {
+  readAloud: number;
+  solidBox: number;
+  plainFont: number;
+  voiceRate: number;
   /** caracteres por segundo; 0 = instantaneo */
   textSpeed: number;
   textScale: number;
@@ -265,6 +290,10 @@ export interface PlayerSettings {
 }
 
 export const DEFAULT_SETTINGS: PlayerSettings = {
+  readAloud: 0,
+  solidBox: 0,
+  plainFont: 0,
+  voiceRate: 1,
   textSpeed: 40,
   textScale: 1,
   autoDelay: 1.5,
