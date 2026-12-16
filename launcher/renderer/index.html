@@ -2,49 +2,45 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <title>Fude Launcher</title>
   <link rel="stylesheet" href="launcher.css" />
 </head>
 <body>
-  <main class="launcher">
-    <header class="brand">
-      <img src="icone.png" alt="" width="56" height="56" draggable="false" />
-      <div>
-        <h1>Fude VN Engine</h1>
-        <p class="sub">Launcher <span id="lver"></span></p>
-      </div>
-    </header>
+  <main class="scene">
+    <img class="actor" id="actor" src="fude/procurando.webp" alt="" draggable="false" />
 
-    <section class="banner" id="selfUpdate" hidden>
-      <span id="selfUpdateText"></span>
-      <button id="selfUpdateBtn" type="button">Atualizar launcher</button>
-    </section>
+    <div class="choices" id="choices" role="group" aria-label="Opções"></div>
 
-    <section class="card">
-      <dl class="facts">
-        <div><dt>Instalado</dt><dd id="installed">…</dd></div>
-        <div><dt>Mais recente</dt><dd id="latest">…</dd></div>
-      </dl>
-      <p class="status" id="status" role="status" aria-live="polite">Procurando atualizações…</p>
-      <div class="progress" id="progress" hidden><div class="bar" id="bar"></div></div>
-      <p class="note" id="note" hidden></p>
-      <div class="actions">
-        <button id="primary" class="primary" type="button" disabled>…</button>
-        <button id="secondary" type="button" hidden></button>
-        <button id="recheck" class="ghost" type="button" title="Procurar de novo">Verificar de novo</button>
-      </div>
-      <details class="detail" id="detailBox" hidden>
-        <summary>Detalhes técnicos</summary>
-        <pre id="detail"></pre>
-      </details>
-    </section>
-
-    <section class="notes" id="notesBox" hidden>
-      <h2>Novidades da versão <span id="notesVer"></span></h2>
-      <pre id="notes"></pre>
+    <section class="speech">
+      <h1 class="name">Fude</h1>
+      <p class="line" id="line" aria-hidden="true"></p>
+      <p class="sr" id="lineFull" role="status" aria-live="polite"></p>
+      <p class="more" id="more"></p>
+      <svg class="stroke" id="stroke" viewBox="0 0 800 44" preserveAspectRatio="none" aria-hidden="true" hidden>
+        <defs>
+          <filter id="bristle" x="-5%" y="-60%" width="110%" height="220%">
+            <feTurbulence type="fractalNoise" baseFrequency="0.018 0.42" numOctaves="2" seed="7" />
+            <feDisplacementMap in="SourceGraphic" scale="13" xChannelSelector="R" yChannelSelector="G" />
+          </filter>
+        </defs>
+        <path class="guide" d="M14 26 C 160 10 260 36 400 22 S 640 12 786 24" />
+        <path class="paint" id="paint" pathLength="100" filter="url(#bristle)" d="M14 26 C 160 10 260 36 400 22 S 640 12 786 24" />
+      </svg>
+      <footer class="foot">
+        <span id="installed"></span>
+        <button type="button" id="recheck">Procurar atualizações</button>
+        <button type="button" id="openNotes" hidden></button>
+        <span class="lver" id="lver"></span>
+      </footer>
     </section>
   </main>
+
+  <dialog class="notes" id="notesBox" aria-labelledby="notesTitle">
+    <h2 id="notesTitle"></h2>
+    <div id="notes" tabindex="0"></div>
+    <button type="button" id="closeNotes">Fechar</button>
+  </dialog>
   <script src="launcher.js"></script>
 </body>
 </html>

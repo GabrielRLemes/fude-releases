@@ -2,7 +2,7 @@
 function bundle(outdir, origin = '') {
   require('esbuild').buildSync({
     entryPoints: ['main.cjs', 'preload.cjs'], outdir,
-    bundle: true, platform: 'node', target: 'node22', external: ['electron'],
+    bundle: true, platform: 'node', target: 'node22', external: ['electron', 'original-fs'],
     outExtension: { '.js': '.cjs' }, minifySyntax: true,
     define: { __TEST_ORIGIN__: JSON.stringify(origin) },
   });

@@ -1,5 +1,5 @@
 # 1. ./scripts/publicar.ps1 [-Notas "Texto"] gera e assina tudo localmente.
-# 2. ./scripts/publicar.ps1 -Rascunho envia os cinco arquivos ja conferidos.
+# 2. ./scripts/publicar.ps1 -Rascunho envia os sete arquivos ja conferidos.
 # 3. ./scripts/publicar.ps1 -Publicar confere novamente e publica o mesmo rascunho.
 [CmdletBinding(DefaultParameterSetName = 'Local')]
 param(
@@ -47,7 +47,7 @@ try {
     $verified = Invoke-SigningStep check | ConvertFrom-Json
     $tag = $verified.tag
     $files = $verified.files
-    if ($files.Count -ne 5) { throw 'Conjunto de arquivos incompleto.' }
+    if ($files.Count -ne 7) { throw 'Conjunto de arquivos incompleto.' }
     if ($Publicar) {
         Write-Warning "A FULL e a lite serao publicas em $repo. Qualquer pessoa podera extrair o JavaScript do ASAR."
         if ((Read-Host "Digite PUBLICAR $tag para confirmar") -cne "PUBLICAR $tag") { throw 'Cancelado.' }

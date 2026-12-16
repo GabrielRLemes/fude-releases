@@ -24,15 +24,14 @@ const manifest = {
 };
 const json = value => Buffer.from(JSON.stringify(value));
 const signature = body => sign(null, body, privateKey);
-const api = 'https://api.github.com/repos/GabrielRLemes/fude-releases/releases/latest';
+const api = 'https://github.com/GabrielRLemes/fude-releases/releases/latest/download/manifest.json';
 const base = 'https://github.com/GabrielRLemes/fude-releases/releases/download/v0.6.0/';
 const redirect = url => new Response(null, { status: 302, headers: { location: url } });
 
 function fixture(overrides = {}) {
   const requests = [];
   const files = {
-    [api]: json({ tag_name: manifest.tag }),
-    [base + 'manifest.json']: json(manifest),
+    [api]: json(manifest),
     [base + 'manifest.sig']: signature(json(manifest)),
     [base + manifest.assets['app-lite'].name]: binary,
     ...overrides,
@@ -81,24 +80,24 @@ test('valida todos os destinos antes de enviar requisição', async () => {
 test('aceita cinco saltos e recusa o sexto', async () => {
   const hop = n => 'https://release-assets.githubusercontent.com/' + n;
   const chain = n => Object.fromEntries(Array.from({ length: n }, (_, i) => [i ? hop(i) : api, redirect(hop(i + 1))]));
-  await fixture({ ...chain(5), [hop(5)]: json({ tag_name: manifest.tag }) }).latest();
+  await fixture({ ...chain(5), [hop(5)]: json(manifest) }).latest();
   await assert.rejects(fixture(chain(6)).latest(), /cinco/);
 });
 
-test('limites de API, manifesto e assinatura independem do Content-Length', async () => {
-  for (const [url, limit] of [[api, 1048576], [base + 'manifest.json', 65536], [base + 'manifest.sig', 64]]) {
+test('limites de manifesto e assinatura independem do Content-Length', async () => {
+  for (const [url, limit] of [[api, 65536], [base + 'manifest.sig', 64]]) {
     await assert.rejects(fixture({ [url]: Buffer.alloc(limit + 1) }).latest(), /limite/);
   }
-  await assert.rejects(fixture({ [api]: new Response('x', { headers: { 'Content-Length': '1048577' } }) }).latest(), /declarado/);
+  await assert.rejects(fixture({ [api]: new Response('x', { headers: { 'Content-Length': '65537' } }) }).latest(), /declarado/);
 });
 
 test('manifesto com hash trocado junto com o binário falha antes do download', async () => {
   const bad = structuredClone(manifest);
   const replacement = Buffer.from('malicious');
   bad.assets['app-lite'].sha512 = createHash('sha512').update(replacement).digest('base64');
-  const f = fixture({ [base + 'manifest.json']: json(bad), [base + bad.assets['app-lite'].name]: replacement });
+  const f = fixture({ [api]: json(bad), [base + bad.assets['app-lite'].name]: replacement });
   await assert.rejects(f.latest(), /Assinatura/);
-  assert.equal(f.requests.length, 3);
+  assert.equal(f.requests.length, 2);
 });
 
 test('recusa produto, nome, tamanho, versão e tag inválidos mesmo assinados', async () => {
@@ -106,9 +105,9 @@ test('recusa produto, nome, tamanho, versão e tag inválidos mesmo assinados', 
     { version: '0.6.1', name: 'Fude-VN-Engine-Lite-Setup-0.6.1.exe' }]) {
     const bad = structuredClone(manifest);
     Object.assign(bad.assets['app-lite'], change);
-    await assert.rejects(fixture({ [base + 'manifest.json']: json(bad), [base + 'manifest.sig']: signature(json(bad)) }).latest(), /inválidos|divergente/);
+    await assert.rejects(fixture({ [api]: json(bad), [base + 'manifest.sig']: signature(json(bad)) }).latest(), /inválidos|divergente/);
   }
-  await assert.rejects(fixture({ [api]: json({ tag_name: '../v0.6.0' }) }).latest(), /Tag/);
+  await assert.rejects(fixture({ [api]: json({ ...manifest, tag: '../v0.6.0' }) }).latest(), /Tag/);
 });
 
 test('download exclusivo, progresso, recusa objeto sem validação', async t => {
@@ -152,4 +151,27 @@ test('offline verifica assinatura separada, exige lite e confere bytes locais', 
   fs.writeFileSync(sig, signature(fs.readFileSync(body)));
   assert.throws(() => f.verifyEmbedded(dir), /inválidos/);
   assert.deepEqual(f.requests, []);
+});
+
+test('pacote de blocos: trecho exato, índice assinado e nome fixo', async () => {
+  const data = structuredClone(manifest);
+  const body = Buffer.from('{}blocos');
+  const name = 'Fude-VN-Engine-Lite-0.6.0.pack';
+  data.assets['app-lite'].pack = { name, size: body.length, indexSize: 2, indexSha512: createHash('sha512').update('{}').digest('base64') };
+  const files = extra => ({ [api]: json(data), [base + 'manifest.sig']: signature(json(data)), ...extra });
+  const part = (text, range) => new Response(text, { status: 206, headers: { 'Content-Range': range } });
+  let f = fixture(files({ [base + name]: part('locos', 'bytes 3-7/8') }));
+  let lite = (await f.latest()).assets['app-lite'];
+  assert.equal(String(await f.packRange(lite)(1, 5)), 'locos');
+  f = fixture(files({ [base + name]: part('xx', 'bytes 0-1/8') }));
+  await assert.rejects(f.packIndex((await f.latest()).assets['app-lite']), /SHA512 do índice/);
+  f = fixture(files({ [base + name]: part('{}', 'bytes 4-5/8') }));
+  await assert.rejects(f.packIndex((await f.latest()).assets['app-lite']), /Trecho/);
+  f = fixture(files({ [base + name]: '{}' }));
+  await assert.rejects(f.packIndex((await f.latest()).assets['app-lite']), /HTTP 200/);
+  for (const change of [{ name: '../x.pack' }, { indexSize: 99 }, { indexSha512: 'x' }]) {
+    const bad = structuredClone(data);
+    Object.assign(bad.assets['app-lite'].pack, change);
+    await assert.rejects(fixture({ [api]: json(bad), [base + 'manifest.sig']: signature(json(bad)) }).latest(), /inválidos do pacote/);
+  }
 });

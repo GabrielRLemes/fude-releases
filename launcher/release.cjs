@@ -4,13 +4,14 @@ const { createHash, verify } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
+const { checkIndex } = require('./patch.cjs');
 const publicKey = require('./public-key.json');
 
 const repo = 'GabrielRLemes/fude-releases';
-const hosts = new Set(['api.github.com', 'github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
-const api = (typeof __TEST_ORIGIN__ !== 'undefined' && __TEST_ORIGIN__) || 'https://api.github.com';
+const hosts = new Set(['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
 const web = (typeof __TEST_ORIGIN__ !== 'undefined' && __TEST_ORIGIN__) || 'https://github.com';
 const metadataLimit = 64 * 1024;
+const indexLimit = 4 * 1024 ** 2;
 const versionPattern = /^(?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2}$/;
 const prefixes = {
   'app-full': 'Fude-VN-Engine-Setup-',
@@ -35,17 +36,21 @@ function checkUrl(url) {
   }
 }
 
-async function* receive(address, limit, signal, exact = false, progress) {
-  const timeout = AbortSignal.timeout(exact ? 15 * 60 * 1000 : 15000);
+async function* receive(address, limit, signal, exact = false, progress, range) {
+  // Conexões lentas precisam de horas para o instalador; resposta parada cai antes, no limite do próprio fetch.
+  const timeout = AbortSignal.timeout(exact ? 3 * 60 * 60 * 1000 : 15000);
   const stop = signal ? AbortSignal.any([timeout, signal]) : timeout;
   let url = new URL(address);
   for (let redirects = 0; ; redirects++) {
     checkUrl(url);
     const response = await fetch(url, {
       redirect: 'manual', signal: stop, credentials: 'omit',
-      headers: { 'User-Agent': 'Fude-Launcher', 'Accept-Encoding': 'identity' },
+      headers: {
+        'User-Agent': 'Fude-Launcher', 'Accept-Encoding': 'identity',
+        ...(range !== undefined && { Range: `bytes=${range}-${range + limit - 1}` }),
+      },
     });
-    if (response.status !== 200) {
+    if (response.status !== (range === undefined ? 200 : 206)) {
       await response.body?.cancel();
       const next = response.headers.get('location');
       if (!next || ![301, 302, 303, 307, 308].includes(response.status)) {
@@ -57,6 +62,10 @@ async function* receive(address, limit, signal, exact = false, progress) {
       if (redirects >= 5) throw new Error('Mais de cinco redirecionamentos.');
       url = new URL(next, url);
       continue;
+    }
+    if (range !== undefined && !response.headers.get('content-range')?.startsWith(`bytes ${range}-${range + limit - 1}/`)) {
+      await response.body?.cancel();
+      throw new Error('Trecho recebido diferente do pedido.');
     }
     const length = response.headers.get('content-length');
     if (length !== null && (Number(length) > limit || (exact && Number(length) !== limit))) {
@@ -95,17 +104,28 @@ function checkAsset(asset, product) {
       || typeof asset.sha512 !== 'string' || !/^[a-zA-Z0-9+/]{86}==$/.test(asset.sha512)) {
     throw new Error('Dados inválidos do instalador ' + product + '.');
   }
+  if (asset.pack !== undefined) {
+    const { name, size, indexSize, indexSha512 } = asset.pack ?? {};
+    if (product === 'launcher' || name !== prefixes[product].replace('Setup-', '') + asset.version + '.pack'
+        || !Number.isSafeInteger(size) || size > 1024 ** 3 || !Number.isSafeInteger(indexSize)
+        || indexSize < 1 || indexSize > indexLimit || indexSize >= size
+        || typeof indexSha512 !== 'string' || !/^[a-zA-Z0-9+/]{86}==$/.test(indexSha512)) {
+      throw new Error('Dados inválidos do pacote ' + product + '.');
+    }
+    Object.freeze(asset.pack);
+  }
   return Object.freeze(asset);
 }
 
 async function latest(signal) {
-  const data = await bytes(api + '/repos/' + repo + '/releases/latest', 1024 ** 2, signal);
-  const tag = JSON.parse(data.toString('utf8')).tag_name;
+  // Link direto do release: a API do GitHub aceita só 60 consultas por hora por rede.
+  const body = await bytes(web + '/' + repo + '/releases/latest/download/manifest.json', metadataLimit, signal);
+  // A tag ainda não é confiável aqui; ela só escolhe de onde vem a assinatura que valida o resto.
+  const tag = JSON.parse(body.toString('utf8'))?.tag;
   if (typeof tag !== 'string' || !tag.startsWith('v') || !versionPattern.test(tag.slice(1))) {
     throw new Error('Tag de publicação inválida.');
   }
   const base = web + '/' + repo + '/releases/download/' + tag + '/';
-  const body = await bytes(base + 'manifest.json', metadataLimit, signal);
   const manifest = signedJson(body, await bytes(base + 'manifest.sig', 64, signal));
   if (manifest?.tag !== tag || typeof manifest.notes !== 'string'
       || typeof manifest.publishedAt !== 'string' || !Number.isFinite(Date.parse(manifest.publishedAt))) {
@@ -115,6 +135,7 @@ async function latest(signal) {
     const asset = checkAsset(manifest.assets?.[product], product);
     if (product !== 'launcher' && tag !== 'v' + asset.version) throw new Error('Versão divergente da tag.');
     urls.set(asset, base + asset.name);
+    if (asset.pack) urls.set(asset.pack, base + asset.pack.name);
   }
   Object.freeze(manifest.assets);
   return Object.freeze(manifest);
@@ -160,6 +181,30 @@ async function download(asset, dir, signal, onProgress) {
   }
 }
 
+async function range(pack, offset, length, signal, progress) {
+  const address = urls.get(pack);
+  if (!address) throw new Error('Pacote sem manifesto assinado.');
+  const chunks = [];
+  for await (const chunk of receive(address, length, signal, true, progress, offset)) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+async function packIndex(asset, cancel) {
+  // Sem o índice, o instalador completo resolve; não vale prender a verificação por ele.
+  const limit = AbortSignal.timeout(20000);
+  const signal = cancel ? AbortSignal.any([cancel, limit]) : limit;
+  const body = await range(asset.pack, 0, asset.pack.indexSize, signal);
+  if (createHash('sha512').update(body).digest('base64') !== asset.pack.indexSha512) {
+    throw new Error('SHA512 do índice incorreto.');
+  }
+  return checkIndex(JSON.parse(body.toString('utf8')), asset);
+}
+
+// Os blocos ficam logo depois do índice, dentro do mesmo arquivo.
+function packRange(asset, signal) {
+  return (offset, length, progress) => range(asset.pack, asset.pack.indexSize + offset, length, signal, progress);
+}
+
 function offer(manifest, detect) {
   if (!manifest) return null;
   if (detect.kind === 'none') return manifest.assets['app-lite'];
@@ -168,4 +213,4 @@ function offer(manifest, detect) {
   return asset && compareVersions(asset.version, detect.version) > 0 ? asset : null;
 }
 
-module.exports = { latest, download, verifyEmbedded, verifyFile, offer, compareVersions };
+module.exports = { latest, download, packIndex, packRange, verifyEmbedded, verifyFile, offer, compareVersions };

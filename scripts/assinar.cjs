@@ -3,6 +3,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
+const pack = require('./pacote.cjs')
 
 const root = path.resolve(__dirname, '..')
 const privatePath = path.join(process.env.USERPROFILE, '.fude', 'release-key')
@@ -46,6 +47,11 @@ const files = {
   'app-full': `engine/release/full/Fude-VN-Engine-Setup-${version}.exe`,
   'app-lite': `engine/release/lite/Fude-VN-Engine-Lite-Setup-${version}.exe`,
   launcher: `launcher/release/Fude-Launcher-Setup-${launcher}.exe`
+}
+
+const packs = {
+  'app-full': { dir: 'engine/release/full/win-unpacked', file: `release/Fude-VN-Engine-${version}.pack` },
+  'app-lite': { dir: 'engine/release/lite/win-unpacked', file: `release/Fude-VN-Engine-Lite-${version}.pack` }
 }
 
 async function asset(product, file = path.join(root, files[product])) {
@@ -98,10 +104,18 @@ async function run() {
   }
   const assets = {}
   for (const product of Object.keys(files)) assets[product] = await asset(product)
+  fs.mkdirSync(output, { recursive: true })
+  for (const [product, { dir, file }] of Object.entries(packs)) {
+    const target = path.join(root, file)
+    assets[product].pack = action === 'manifest'
+      ? await pack.write(path.join(root, dir), target, product, version)
+      : pack.read(target, readSigned(manifest).assets[product].pack.indexSize)
+  }
   const tag = 'v' + version
   const { deepStrictEqual } = require('node:assert')
   if (action === 'manifest') {
-    deepStrictEqual(readSigned(offline), assets['app-lite'], 'A lite mudou desde o preparo offline.')
+    const { pack: _, ...lite } = assets['app-lite']
+    deepStrictEqual(readSigned(offline), lite, 'A lite mudou desde o preparo offline.')
     const notes = process.env.FUDE_NOTES || `Fude VN Engine ${version} e Fude Launcher ${launcher}.`
     writeSigned(manifest, { tag, notes, publishedAt: new Date().toISOString(), assets })
   } else if (action !== 'check') throw Error('Use init, embedded, manifest ou check.')
@@ -109,7 +123,7 @@ async function run() {
   deepStrictEqual(saved.tag, tag)
   deepStrictEqual(saved.assets, assets, 'Instaladores alterados após assinatura. Refaça a distribuição.')
   if (action === 'check') {
-    console.log(JSON.stringify({ tag, files: [...Object.values(files), 'release/manifest.json', 'release/manifest.sig'] }))
+    console.log(JSON.stringify({ tag, files: [...Object.values(files), ...Object.values(packs).map(item => item.file), 'release/manifest.json', 'release/manifest.sig'] }))
   }
 }
 

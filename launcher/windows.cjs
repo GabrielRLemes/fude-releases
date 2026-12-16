@@ -4,6 +4,7 @@ const { promisify } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 const { randomBytes } = require('node:crypto');
 const net = require('node:net');
+const fs = require('node:fs/promises');
 const path = require('node:path');
 const { compareVersions } = require('./release.cjs');
 const run = promisify(execFile);
@@ -88,16 +89,74 @@ function launch(file, args = []) {
     child.once('spawn', () => { child.unref(); resolve(); });
   });
 }
-async function install(file, asset, before, system = { detect, running, run }) {
+
+const FOLDER = 'Fude VN Engine';
+const NEEDED = 600 * 1024 ** 2;
+const defaultFolder = () => path.join(process.env.LOCALAPPDATA, 'Programs', FOLDER);
+
+// O desinstalador apaga a pasta inteira, então a engine sempre ganha uma subpasta só dela.
+function targetFolder(chosen) {
+  const dir = path.win32.resolve(chosen);
+  return path.win32.basename(dir).toLowerCase() === FOLDER.toLowerCase() ? dir : path.win32.join(dir, FOLDER);
+}
+
+async function checkFolder(dir, launcherDir = path.dirname(process.execPath)) {
+  const problem = text => { throw Object.assign(new Error(text), { folder: true }); };
+  if (!/^[a-z]:\\[^"<>|?*\0]+$/i.test(dir) || dir.slice(2).includes(':') || dir.length > 150) problem('Escolha uma pasta de um disco deste computador.');
+  const inside = path.win32.relative(launcherDir, dir);
+  if (!inside.startsWith('..') && !path.win32.isAbsolute(inside)) problem('Escolha uma pasta fora da pasta do launcher.');
+  let content = [];
+  try { content = await fs.readdir(dir); } catch (error) {
+    if (error.code !== 'ENOENT') problem('Não consigo usar ' + dir + '.');
+  }
+  if (content.length) problem('A pasta ' + dir + ' já tem arquivos. Escolha outro lugar.');
+  let parent = path.dirname(dir);
+  while (!(await fs.access(parent).then(() => true, () => false))) {
+    if (parent === path.dirname(parent)) problem('Esse disco não está disponível.');
+    parent = path.dirname(parent);
+  }
+  try { await fs.rmdir(await fs.mkdtemp(path.join(parent, '.fude-'))); } catch {
+    problem('O Windows não deixa gravar nessa pasta. Escolha outra, como Documentos ou um disco de jogos.');
+  }
+  const { bavail, bsize } = await fs.statfs(parent);
+  if (bavail * bsize < NEEDED) problem('Falta espaço: a instalação precisa de 600 MB livres.');
+  return dir;
+}
+
+// Só aparência em "Aplicativos instalados"; a versão de verdade vem do executável.
+async function register(before, after) {
+  for (const version of [before, after]) if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Versão inválida.');
+  await query("$key='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\497dfd45-3e32-5860-86b5-b2ba88c0685e'; " +
+    `Set-ItemProperty $key DisplayVersion '${after}'; $name=(Get-ItemProperty $key).DisplayName; ` +
+    `if ($name) { Set-ItemProperty $key DisplayName $name.Replace('${before}','${after}') }; 'true'`);
+}
+
+async function unchanged(asset, before, system) {
   const current = await system.detect();
   if (current.kind === 'ambiguous' || JSON.stringify(current) !== JSON.stringify(before)
       || asset.product !== 'app-' + (current.edition || 'lite')
       || (current.version && compareVersions(asset.version, current.version) <= 0)
       || await system.running()) throw new Error('A instalação mudou ou o Fude continua aberto. Verifique de novo.');
-  await system.run(file, ['/S'], { windowsHide: true });
+}
+
+async function confirm(asset, system = { detect }) {
   const after = await system.detect();
   if (after.kind !== 'ok' || asset.product !== 'app-' + after.edition || after.version !== asset.version) {
     throw new Error('Não consegui confirmar a versão e a edição depois da instalação.');
   }
+  return after;
 }
-module.exports = { identify, detect, closeEditor, install, launch };
+
+async function install(file, asset, before, folder, system = { detect, running, run }) {
+  await unchanged(asset, before, system);
+  // O NSIS exige /D por último e sem aspas, mesmo com espaços no caminho.
+  await system.run(file, folder ? ['/S', '/D=' + folder] : ['/S'], { windowsHide: true, windowsVerbatimArguments: true });
+  const after = await confirm(asset, system);
+  if (folder && path.win32.dirname(after.exe).toLowerCase() !== folder.toLowerCase()) {
+    throw new Error('O instalador usou outra pasta: ' + path.win32.dirname(after.exe));
+  }
+}
+module.exports = {
+  identify, detect, closeEditor, install, launch, defaultFolder, targetFolder, checkFolder, register, confirm,
+  unchanged: (asset, before, system = { detect, running }) => unchanged(asset, before, system),
+};
