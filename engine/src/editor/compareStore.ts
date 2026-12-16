@@ -70,7 +70,7 @@ export function compareWith(source: Source) {
   if (a?.key === source.key && !b) return setSides(null, null);
   if (!a || b) return setSides(source, null);
   setSides(a, source);
-  reveal('compare', 'bottomB');
+  reveal('compare');
 }
 
 /** fechar a trilha tambem a tira da comparacao */

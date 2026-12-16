@@ -4,7 +4,7 @@
 import { create } from 'zustand';
 import { CATALOG } from '../core/catalog';
 import { BRAND } from '../brand';
-import { AREAS, closePanel, defaultLayout, isPoppable, openPanel, validateLayout, WORKSPACES, type AreaId, type CorePanelId, type LayoutRules, type LayoutState, type PanelId } from './layout/model';
+import { areaOf, closePanel, DEFAULT_WORKSPACE, defaultLayout, homeOf, isPoppable, openPanel, validateLayout, WORKSPACES, type CorePanelId, type LayoutRules, type LayoutState, type PanelId } from './layout/model';
 import { isLabId, labById } from '../labs/registry';
 
 export type NodeShape = 'square' | 'soft' | 'round';
@@ -35,10 +35,12 @@ export interface Prefs {
   /** espaco de trabalho ativo (pronto ou salvo) */
   workspace: string;
   custom: Record<string, LayoutState>;
+  /** arranjo em que cada espaco ficou, quando o usuario mexeu e foi para outro; "Restaurar layout" volta ao do espaco */
+  edited: Record<string, LayoutState>;
   /** labs ligados em Exibir › Recursos em teste (ids `lab:*` registrados) */
   labs: string[];
-  /** paineis em outra janela -> area de onde sairam (para devolver) */
-  popouts: Partial<Record<CorePanelId, AreaId>>;
+  /** paineis em outra janela -> id do lugar de onde sairam (para devolver; se sumiu, vale a casa do painel) */
+  popouts: Partial<Record<CorePanelId, string>>;
   /** largura do cartao do storyboard (px) */
   storyboardSize: number;
   /** linhas de composicao e encaixe ao arrastar na previa */
@@ -66,6 +68,7 @@ export const defaultPrefs = (): Prefs => ({
   layout: defaultLayout(),
   workspace: 'escrita',
   custom: {},
+  edited: {},
   labs: [],
   popouts: {},
   storyboardSize: 220,
@@ -111,18 +114,23 @@ export function validatePrefs(raw: unknown): { prefs: Prefs; repaired: boolean }
   const labs = Array.isArray(r.labs) ? [...new Set(r.labs.filter((x): x is string => isLabId(x) && !!labById(x)))] : [];
   const popouts: Prefs['popouts'] = {};
   if (r.popouts && typeof r.popouts === 'object')
-    for (const [k, v] of Object.entries(r.popouts)) if (isPoppable(k) && AREAS.includes(v as AreaId)) popouts[k] = v as AreaId;
+    for (const [k, v] of Object.entries(r.popouts)) if (isPoppable(k) && typeof v === 'string' && v) popouts[k] = v;
   const rules = layoutRules(labs, popouts);
   const sbOk = typeof r.storyboardSize === 'number' && r.storyboardSize >= STORYBOARD_SIZE.min && r.storyboardSize <= STORYBOARD_SIZE.max;
   const layout = validateLayout(r.layout, rules);
   if (!layout) repaired = true;
-  const custom: Record<string, LayoutState> = {};
-  for (const [k, v] of Object.entries(r.custom ?? {})) {
-    // destaque so vale para o layout ativo (useWorkspace limpa ao ativar); os salvos guardam o painel
-    const ok = validateLayout(v, layoutRules(labs, {}));
-    if (ok && k.trim()) custom[k] = ok;
-    else repaired = true;
-  }
+  const saved = (from: unknown) => {
+    const out: Record<string, LayoutState> = {};
+    for (const [k, v] of Object.entries(from ?? {})) {
+      // destaque so vale para o layout ativo (useWorkspace limpa ao ativar); os salvos guardam o painel
+      const ok = validateLayout(v, layoutRules(labs, {}));
+      if (ok && k.trim()) out[k] = ok;
+      else repaired = true;
+    }
+    return out;
+  };
+  const custom = saved(r.custom);
+  const edited = saved(r.edited);
   const scaleOk = typeof r.uiScale === 'number' && Number.isFinite(r.uiScale);
   const scale = scaleOk ? Math.min(UI_SCALE.max, Math.max(UI_SCALE.min, r.uiScale as number)) : d.uiScale;
   if (!scaleOk || scale !== r.uiScale) repaired = true;
@@ -146,6 +154,7 @@ export function validatePrefs(raw: unknown): { prefs: Prefs; repaired: boolean }
     layout: layout ?? validateLayout(d.layout, rules) ?? d.layout,
     workspace: typeof r.workspace === 'string' && (r.workspace in WORKSPACES || r.workspace in custom) ? r.workspace : d.workspace,
     custom,
+    edited,
     labs,
     popouts,
     storyboardSize: sbOk ? (r.storyboardSize as number) : d.storyboardSize,
@@ -185,34 +194,59 @@ interface PrefsStore extends Prefs {
   dockBack(p: CorePanelId): void;
 }
 
+/** o arranjo do espaco, como veio ou como foi salvo */
+const original = (s: Pick<Prefs, 'custom'>, id: string): LayoutState | undefined => s.custom[id] ?? WORKSPACES[id]?.layout;
+/** o layout ativo com os paineis destacados de volta: e assim que ele fica guardado */
+const whole = (s: Pick<Prefs, 'layout' | 'popouts'>): LayoutState =>
+  Object.entries(s.popouts).reduce<LayoutState>((l, [p, at]) => openPanel(l, p as PanelId, at), { ...s.layout, maximized: null });
+
 /** layout sem paineis destacados nem labs desligados (nada aparece em dois lugares) */
 const clean = (l: LayoutState, s: Pick<Prefs, 'labs' | 'popouts'>): LayoutState => validateLayout(l, layoutRules(s.labs, s.popouts)) ?? l;
+
+/** `edited` com o arranjo do espaco ativo, se a pessoa mexeu nele */
+function remember(s: Prefs): Prefs['edited'] {
+  const { [s.workspace]: _old, ...edited } = s.edited;
+  const left = whole(s);
+  const was = original(s, s.workspace);
+  const plain = (l: LayoutState) => JSON.stringify(clean(l, { labs: s.labs, popouts: {} }));
+  return was && plain(left) === plain(was) ? edited : { ...edited, [s.workspace]: left };
+}
+/** entra num espaco: o arranjo lembrado vira o ativo, ou vale o original */
+function enter(s: Prefs, id: string): Pick<Prefs, 'workspace' | 'edited' | 'layout'> | null {
+  const { [id]: mine, ...edited } = s.edited;
+  const l = mine ?? original(s, id);
+  return l ? { workspace: id, edited, layout: clean(structuredClone(l), s) } : null;
+}
 
 export const usePrefs = create<PrefsStore>((set, get) => ({
   ...boot.prefs,
   repaired: boot.repaired,
   set: (p) => set(p),
-  setLayout: (fn) => set((s) => ({ layout: clean(fn(s.layout), s) })),
+  setLayout: (fn) => set((s) => {
+    const l = fn(s.layout);
+    return l === s.layout ? s : { layout: clean(l, s) };
+  }),
   useWorkspace(id) {
     const s = get();
-    const l = s.custom[id] ?? WORKSPACES[id]?.layout;
-    if (l) set({ workspace: id, layout: clean(structuredClone(l), s) });
+    if (id === s.workspace) return; // o arranjo original volta por "Restaurar layout"
+    const to = enter({ ...s, edited: remember(s) }, id);
+    if (to) set(to);
   },
   saveWorkspace(name) {
     const n = name.trim();
     if (!n) return;
     set((s) => {
-      // paineis destacados voltam a area de origem no layout salvo
-      let l = structuredClone(s.layout);
-      for (const [p, a] of Object.entries(s.popouts)) l = openPanel(l, p as PanelId, a);
-      return { custom: { ...s.custom, [n]: l }, workspace: n };
+      const { [n]: _old, ...edited } = remember(s); // o espaco de origem tambem fica como esta
+      return { custom: { ...s.custom, [n]: whole(s) }, edited, workspace: n };
     });
   },
   deleteWorkspace(name) {
     set((s) => {
       const custom = { ...s.custom };
       delete custom[name];
-      return { custom, workspace: s.workspace === name ? 'escrita' : s.workspace };
+      const { [name]: _old, ...edited } = s.edited;
+      // apagar o espaco ativo leva para Escrita, com o arranjo dela
+      return { custom, edited, ...(s.workspace === name && enter({ ...s, custom, edited }, DEFAULT_WORKSPACE)) };
     });
   },
   toggleFav(type) {
@@ -229,7 +263,7 @@ export const usePrefs = create<PrefsStore>((set, get) => ({
   },
   resetLayout() {
     const s = get();
-    const l = s.custom[s.workspace] ?? WORKSPACES[s.workspace]?.layout ?? defaultLayout();
+    const l = original(s, s.workspace) ?? defaultLayout();
     set({ layout: clean(structuredClone(l), s) });
   },
   resetAll: () => set({ ...defaultPrefs(), repaired: false }),
@@ -238,17 +272,17 @@ export const usePrefs = create<PrefsStore>((set, get) => ({
     const s = get();
     if (s.labs.includes(id)) {
       const labs = s.labs.filter((x) => x !== id);
-      const custom = Object.fromEntries(Object.entries(s.custom).map(([k, l]) => [k, closePanel(l, id as PanelId)]));
-      set({ labs, custom, layout: clean(closePanel(s.layout, id as PanelId), { labs, popouts: s.popouts }) });
+      const without = (all: Record<string, LayoutState>) => Object.fromEntries(Object.entries(all).map(([k, l]) => [k, closePanel(l, id as PanelId)]));
+      set({ labs, custom: without(s.custom), edited: without(s.edited), layout: clean(closePanel(s.layout, id as PanelId), { labs, popouts: s.popouts }) });
     } else {
       const labs = [...s.labs, id];
-      set({ labs, layout: openPanel(s.layout, id as PanelId, 'bottomB') });
+      set({ labs, layout: openPanel(s.layout, id as PanelId) });
     }
   },
   popOut(p) {
     const s = get();
     if (!isPoppable(p) || s.popouts[p]) return;
-    const from = AREAS.find((a) => s.layout.areas[a].tabs.includes(p)) ?? 'rightTop';
+    const from = areaOf(s.layout, p) ?? homeOf(p);
     const popouts = { ...s.popouts, [p]: from };
     set({ popouts, layout: clean(s.layout, { labs: s.labs, popouts }) });
   },

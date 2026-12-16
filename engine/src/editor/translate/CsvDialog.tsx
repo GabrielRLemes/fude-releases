@@ -1,6 +1,7 @@
 // Conferência antes de importar uma tabela CSV: nada entra no projeto sem passar por aqui.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { importEntries, planImport, type ImportRow } from '../../core/i18n/csv';
 import type { Language } from '../../core/types';
 import { useModal } from '../layout/uiStore';
@@ -50,7 +51,8 @@ export function CsvDialog({ lang, name, text, onClose }: { lang: Language; name:
     onClose();
   };
 
-  return (
+  // no body: dentro do painel, uma janela flutuante ficaria por cima
+  return createPortal(
     <div className="dialog-backdrop">
       <div className="dialog csv-dialog" role="dialog" aria-modal="true" aria-label="Importar tradução">
         <p><b>Importar em {lang.name}</b>{'\n'}{name}</p>
@@ -97,6 +99,7 @@ export function CsvDialog({ lang, name, text, onClose }: { lang: Language; name:
           <button ref={ok} className="primary" disabled={!chosen.size} onClick={confirm}>{chosen.size ? `Importar ${plural(chosen.size, 'tradução', 'traduções')}` : 'Nada a importar'}</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

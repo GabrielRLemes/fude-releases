@@ -546,7 +546,7 @@ export function PreviewPanel() {
   const languages = project.languages;
   return (
     <div className="preview-panel" ref={root}>
-      <div className="preview-toolbar">
+      <div className="preview-toolbar" onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY || e.deltaX; }}>
         <button title="Tocar a cena do node selecionado desde o começo" onClick={() => playScene()}>
           <PlayIcon weight="fill" /> Play cena
         </button>

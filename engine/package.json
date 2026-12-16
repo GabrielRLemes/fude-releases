@@ -1,7 +1,7 @@
 {
   "name": "vn-node-engine",
   "private": true,
-  "version": "0.24.0",
+  "version": "0.25.0",
   "productName": "Fude VN Engine",
   "main": "dist-electron/main.cjs",
   "type": "module",
@@ -92,8 +92,5 @@
     "vite": "7.3.8",
     "vitest": "3.2.7",
     "zustand": "5.0.16"
-  },
-  "dependencies": {
-    "react-resizable-panels": "^4.27.3"
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { newId } from '../core/ids';
 import { stripMarkup } from '../core/text/markup';
@@ -17,7 +17,7 @@ import { confirmRemove, expressionEffect, UsedIn } from './uses';
 const useFound = create<{ id: string | null }>(() => ({ id: null }));
 
 function showCard(panel: 'characters' | 'assets', id: string) {
-  reveal(panel, 'left');
+  reveal(panel);
   useFound.setState({ id });
 }
 
@@ -127,6 +127,40 @@ function CharacterCard({ id, children }: { id: string; children: ReactNode }) {
 
 const NAME_RE = /^[A-Za-z_][\w]*$/;
 
+/** nome da variavel: enquanto nao serve, fica so no campo (o projeto guarda o ultimo que serviu) */
+function VariableName({ v, put }: { v: VariableDef; put(name: string): void }) {
+  const variables = useEditor((s) => s.project!.variables);
+  const [draft, setDraft] = useState<string | null>(null);
+  const help = useId();
+  const why = (name: string) =>
+    !name ? 'Dê um nome à variável.'
+    : !NAME_RE.test(name) ? 'Use letras sem acento, números e _ (sem começar por número).'
+    : variables.some((x) => x.id !== v.id && x.name === name) ? `Já existe outra variável “${name}”.`
+    : null;
+  const name = draft ?? v.name;
+  const bad = why(name);
+  return (
+    <>
+      <input
+        type="text"
+        className={bad ? 'bad' : ''}
+        aria-label="Nome da variável"
+        aria-invalid={!!bad}
+        aria-describedby={bad ? help : undefined}
+        value={name}
+        onChange={(e) => {
+          const next = e.target.value.replace(/\s/g, '_');
+          if (why(next)) return setDraft(next);
+          setDraft(null);
+          if (next !== v.name) put(next);
+        }}
+        onBlur={() => setDraft(null)}
+      />
+      {bad && <small id={help} className="field-why" role="alert">{bad}{draft !== null && v.name ? ` Continua “${v.name}” até lá.` : ''}</small>}
+    </>
+  );
+}
+
 export function VariablesPanel() {
   const project = useEditor((s) => s.project)!;
   const { upsertVariable, removeVariable } = useEditor.getState();
@@ -144,7 +178,7 @@ export function VariablesPanel() {
         <button onClick={() => add(false)}>+ Variável</button>
         <button onClick={() => add(true)}>+ Memória 🧠</button>
       </div>
-      <small className="hint">Use no texto como {'{nome}'}. Memórias são bool que o node "Lembrar" liga.</small>
+      <small className="hint">Use no texto como {'{nome}'}. Memória 🧠 guarda um fato da história: começa falsa, e o node "Lembrar" a torna verdadeira.</small>
       {project.variables.length === 0 && (
         <FudeEmpty kind="vazio-variaveis">
           <b>Nenhuma variável ainda</b>
@@ -155,13 +189,8 @@ export function VariablesPanel() {
         const put = (patch: Partial<VariableDef>) => upsertVariable({ ...v, ...patch });
         return (
           <div key={v.id} className="card">
-            <div className="row">
-              <input
-                type="text"
-                className={NAME_RE.test(v.name) ? '' : 'bad'}
-                value={v.name}
-                onChange={(e) => put({ name: e.target.value.replace(/\s/g, '_') })}
-              />
+            <div className="row var-name">
+              <VariableName v={v} put={(name) => put({ name })} />
               <button className="icon danger" onClick={() => void confirmRemove('variable', v.id, v.name).then((ok) => ok && removeVariable(v.id))}>
                 ✕
               </button>
@@ -175,7 +204,7 @@ export function VariablesPanel() {
                   put({ type, default: type === 'bool' ? false : type === 'number' ? 0 : '' });
                 }}
               >
-                <option value="bool">bool</option>
+                <option value="bool">verdadeiro/falso</option>
                 <option value="number">número</option>
                 <option value="string">texto</option>
               </select>
@@ -249,6 +278,7 @@ export function AssetsPanel() {
   );
 }
 
+const KIND_LABEL: Record<Asset['kind'], string> = { image: 'Imagem', audio: 'Áudio', video: 'Vídeo' };
 const KIND_NAME: Record<Asset['kind'], string> = { image: 'uma imagem', audio: 'um áudio', video: 'um vídeo' };
 const KIND_ACCEPT: Record<Asset['kind'], string> = { image: 'image/*', audio: 'audio/*', video: 'video/mp4,video/webm' };
 
@@ -285,9 +315,10 @@ function AssetCard({ asset: a }: { asset: Asset }) {
 
   return (
     <div ref={ref} className={'card asset' + (bad ? ' missing' : '') + found}>
-      {a.kind === 'image' && !bad ? <img src={url} alt="" onError={() => setFailed(url)} /> : <span className="asset-kind">{a.kind}</span>}
+      {a.kind === 'image' && !bad ? <img src={url} alt="" onError={() => setFailed(url)} /> : <span className="asset-kind">{KIND_LABEL[a.kind]}</span>}
       <input
         type="text"
+        aria-label={`Nome do arquivo ${a.name}`}
         value={a.name}
         onChange={(e) =>
           mutate((p) => {

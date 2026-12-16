@@ -166,7 +166,7 @@ export function ComparePanel() {
         <FudeEmpty kind="vazio-previa" compact>
           <b>{a || b ? 'Falta a outra rota' : 'Compare duas rotas'}</b>
           <span>Mostro onde elas se separam, onde voltam a se juntar e o que fica diferente. Vale um final, uma trilha aberta ou o caminho que está na prévia.</span>
-          <button onClick={() => reveal('endings', 'bottomA')}>Abrir Finais</button>
+          <button onClick={() => reveal('endings')}>Abrir Finais</button>
         </FudeEmpty>
       )}
     </div>

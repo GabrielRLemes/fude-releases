@@ -37,8 +37,8 @@ function GraphPane() {
       <div className="graph-bar">
         <ChapterSelect />
         <span className="grow" />
-        <button className="ghost" title="Buscar e adicionar node (Espaço, Tab ou Ctrl+K com o mouse no grafo)" onClick={() => openQuickAdd(null)}>
-          <PlusIcon size={14} weight="bold" /> Adicionar node
+        <button className="ghost" aria-label="Adicionar node" title="Buscar e adicionar node (Espaço, Tab ou Ctrl+K com o mouse no grafo)" onClick={() => openQuickAdd(null)}>
+          <PlusIcon size={14} weight="bold" /> <span className="lbl">Adicionar node</span>
         </button>
       </div>
       <Canvas issuesByNode={issuesByNode} />

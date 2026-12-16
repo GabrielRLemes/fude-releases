@@ -1,6 +1,7 @@
 // Colar roteiro (etapa 17): confere as falas antes de criar os nodes. Confirmar e um passo de desfazer so.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { newId } from '../../core/ids';
 import { MAX_DRAFT, parseScript } from '../../core/script';
 import type { Character, GraphRef } from '../../core/types';
@@ -66,7 +67,8 @@ export function PasteDialog({ at, onClose }: { at: PasteAt; onClose: (last?: Gra
     onClose(made.at(-1));
   };
 
-  return (
+  // no body: dentro do painel, uma janela flutuante ficaria por cima
+  return createPortal(
     <div className="dialog-backdrop">
       <div className="dialog paste-script" role="dialog" aria-modal="true" aria-label="Colar roteiro">
         <p><b>Colar roteiro</b>{'\n'}Uma fala por linha, no formato <code>Nome: texto</code>. Linha sem nome é narração. Linha recuada continua a fala de cima.</p>
@@ -98,6 +100,7 @@ export function PasteDialog({ at, onClose }: { at: PasteAt; onClose: (last?: Gra
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

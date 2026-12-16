@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { NODE_DEFS } from '../../core/catalog';
 import { defaultPrefs, usePrefs, validatePrefs } from '../prefs';
-import { closePanel, defaultLayout, openPanel, PANEL_IDS, validateLayout, WORKSPACES } from './model';
+import { closePanel, defaultLayout, leavesOf, openPanel, PANEL_IDS, setCollapsed, validateLayout, WORKSPACES, type LayoutState } from './model';
+
+const leaf = (l: LayoutState, id: string) => leavesOf(l.root).find((f) => f.id === id)!;
 
 describe('layout model', () => {
   it('aplica a edição aos painéis, ao espaço Arte e ao layout salvo na full', () => {
@@ -10,30 +12,23 @@ describe('layout model', () => {
     const saved = validateLayout(layout)!;
     expect(PANEL_IDS.includes('generator')).toBe(full);
     expect(Object.hasOwn(WORKSPACES, 'arte')).toBe(full);
-    expect(saved.areas.rightTop.active).toBe(full ? 'generator' : 'preview');
-    expect(saved.areas.rightTop.tabs.includes('generator')).toBe(full);
+    expect(leaf(saved, 'rightTop').active).toBe(full ? 'generator' : 'preview');
+    expect(leaf(saved, 'rightTop').tabs.includes('generator')).toBe(full);
   });
   it('remove abas duplicadas, inclusive na mesma area', () => {
     const l = defaultLayout();
-    l.areas.left.tabs = ['palette', 'palette', 'chapters'];
-    l.areas.main.tabs = ['graph', 'chapters'];
+    leaf(l, 'left').tabs = ['palette', 'palette', 'chapters'];
+    leaf(l, 'main').tabs = ['graph', 'chapters'];
     const v = validateLayout(l)!;
-    expect(v.areas.left.tabs).toEqual(['palette', 'chapters']);
-    expect(v.areas.main.tabs).toEqual(['graph']);
+    expect(leaf(v, 'left').tabs).toEqual(['palette', 'chapters']);
+    expect(leaf(v, 'main').tabs).toEqual(['graph']);
   });
-  it('rejeita tamanhos que nao somam 100', () => {
-    const l = defaultLayout();
-    l.sizes.cols = [50, 50, 50];
-    expect(validateLayout(l)).toBeNull();
-  });
-  it('abrir move o painel e expande a area; fechar tira a aba', () => {
-    let l = defaultLayout();
-    l.areas.bottomA.collapsed = true;
-    l = openPanel(l, 'inspector', 'bottomA');
-    expect(l.areas.rightBottom.tabs).not.toContain('inspector');
-    expect(l.areas.bottomA).toMatchObject({ active: 'inspector', collapsed: false });
+  it('abrir com destino move o painel; fechar tira a aba', () => {
+    let l = openPanel(setCollapsed(defaultLayout(), 'bottomA', true), 'inspector', 'bottomA');
+    expect(leaf(l, 'rightBottom')).toBeUndefined();
+    expect(leaf(l, 'bottomA')).toMatchObject({ active: 'inspector', collapsed: false });
     l = closePanel(l, 'inspector');
-    expect(l.areas.bottomA.tabs).not.toContain('inspector');
+    expect(leaf(l, 'bottomA').tabs).not.toContain('inspector');
   });
 });
 

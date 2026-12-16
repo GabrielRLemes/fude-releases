@@ -1,6 +1,7 @@
 // Idiomas do jogo: em qual o autor escreve, quais existem e quais o jogador já pode escolher.
 
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { TrashIcon } from '@phosphor-icons/react';
 import { useModal } from '../layout/uiStore';
 import { plural } from '../panels/PathPanel';
@@ -26,7 +27,8 @@ export function LanguagesDialog({ onClose }: { onClose: () => void }) {
     setOther(false);
   };
 
-  return (
+  // no body: dentro do painel, uma janela flutuante ficaria por cima
+  return createPortal(
     <div className="dialog-backdrop">
       <div className="dialog languages-dialog" role="dialog" aria-modal="true" aria-label="Idiomas do jogo">
         <p><b>Idiomas do jogo</b>{'\n'}O jogador escolhe o idioma no menu e nas Configurações. Texto sem tradução aparece no original.</p>
@@ -66,6 +68,7 @@ export function LanguagesDialog({ onClose }: { onClose: () => void }) {
         </div>
         <div className="dialog-actions"><button className="primary" onClick={onClose}>Pronto</button></div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

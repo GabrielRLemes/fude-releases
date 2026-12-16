@@ -203,6 +203,21 @@ async function confirmReplace(project: Project, g: Graph, e: Omit<GEdge, 'id'>, 
   return askConfirm(`${what} Trocar pela ligação nova?`, 'Trocar');
 }
 
+/** o React Flow vem em inglês */
+const FLOW_LABELS = {
+  'node.a11yDescription.default': 'Enter ou espaço seleciona o node. Delete apaga, Esc cancela.',
+  'node.a11yDescription.keyboardDisabled': 'Enter ou espaço seleciona o node.',
+  'node.a11yDescription.ariaLiveMessage': ({ x, y }: { direction: string; x: number; y: number }) => `Node movido para x ${x}, y ${y}`,
+  'edge.a11yDescription.default': 'Enter ou espaço seleciona o fio. Delete apaga, Esc cancela.',
+  'controls.ariaLabel': 'Vista do grafo',
+  'controls.zoomIn.ariaLabel': 'Aproximar',
+  'controls.zoomOut.ariaLabel': 'Afastar',
+  'controls.fitView.ariaLabel': 'Ver o grafo inteiro',
+  'controls.interactive.ariaLabel': 'Travar ou destravar a edição do grafo',
+  'minimap.ariaLabel': 'Minimapa',
+  'handle.ariaLabel': 'Ponto de ligação',
+};
+
 export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) {
   const project = useStory(useEditor((s) => s.project));
   const graph = useEditor(activeGraph);
@@ -669,6 +684,7 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
     >
       <ReactFlow<AnyNode, VNEdgeType>
         key={graph.id}
+        ariaLabelConfig={FLOW_LABELS}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}

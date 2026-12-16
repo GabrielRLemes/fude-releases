@@ -12,7 +12,7 @@ import { ArrowSquareOutIcon, ArrowUUpLeftIcon, ArrowUUpRightIcon, CheckCircleIco
 import { useEditor } from '../store';
 import { Menu, type MenuEntry } from './Menu';
 import { openPanel, closePanel, areaOf, isPoppable, PANEL_IDS, panelLabel, POPPABLE, WORKSPACES, type PanelId } from './model';
-import { allLabs, isLabId, labById } from '../../labs/registry';
+import { allLabs, labById } from '../../labs/registry';
 import { focusPopout } from './PopoutHost';
 import { commandList } from '../commands';
 import { EDITION, HAS_GENERATOR } from '../../edition';
@@ -124,7 +124,7 @@ export function TopBar({ file, errorCount, warnCount }: {
         checked: !!at || away,
         title: away ? 'Clique para trazer de volta à janela principal' : undefined,
         onClick: () =>
-          away ? prefs.dockBack(p) : prefs.setLayout((l) => (at ? closePanel(l, p) : openPanel(l, p, isLabId(p) ? 'bottomB' : DEFAULT_AREA[p]))),
+          away ? prefs.dockBack(p) : prefs.setLayout((l) => (at ? closePanel(l, p) : openPanel(l, p))),
       };
     }),
     ...(POPPABLE.length
@@ -255,9 +255,14 @@ export function TopBar({ file, errorCount, warnCount }: {
         <ArrowUUpRightIcon size={16} />
       </button>
       <span className="grow" />
-      <div className="ws-tabs" role="tablist" title="Espaços de trabalho">
+      {/* tela estreita: as abas viram uma lista */}
+      <select className="ws-pick" aria-label="Espaço de trabalho" title="Espaço de trabalho" value={prefs.workspace} onChange={(e) => prefs.useWorkspace(e.target.value)}>
+        {Object.entries(WORKSPACES).map(([id, w]) => <option key={id} value={id}>{w.label}</option>)}
+        {custom.map((c) => <option key={c} value={c}>★ {c}</option>)}
+      </select>
+      <div className="ws-tabs" role="group" aria-label="Espaços de trabalho" title="Espaços de trabalho">
         {Object.entries(WORKSPACES).map(([id, w]) => (
-          <button key={id} className={`ws-tab ${prefs.workspace === id ? 'on' : ''}`} title={w.hint} onClick={() => prefs.useWorkspace(id)}>
+          <button key={id} aria-pressed={prefs.workspace === id} className={`ws-tab ${prefs.workspace === id ? 'on' : ''}`} title={w.hint} onClick={() => prefs.useWorkspace(id)}>
             {w.label}
           </button>
         ))}
@@ -276,7 +281,7 @@ export function TopBar({ file, errorCount, warnCount }: {
       <button
         className={`problems-badge ${total ? 'bad' : 'ok'}`}
         title="Abrir o painel Problemas"
-        onClick={() => prefs.setLayout((l) => openPanel(l, 'problems', areaOf(l, 'problems') ?? 'bottomA'))}
+        onClick={() => prefs.setLayout((l) => openPanel(l, 'problems'))}
       >
         {errorCount ? (
           <span className="pb err">
@@ -297,7 +302,7 @@ export function TopBar({ file, errorCount, warnCount }: {
       {HAS_GENERATOR && (
         <button
           title="Gerar personagens, expressões, variações, cenários e itens com o ComfyUI"
-          onClick={() => (prefs.popouts.generator ? focusPopout('generator') : prefs.setLayout((l) => openPanel(l, 'generator', areaOf(l, 'generator') ?? 'rightTop')))}
+          onClick={() => (prefs.popouts.generator ? focusPopout('generator') : prefs.setLayout((l) => openPanel(l, 'generator')))}
         >
           <SparkleIcon size={15} weight="fill" /> <span className="lbl">Gerar</span>
         </button>
@@ -327,23 +332,6 @@ export function TopBar({ file, errorCount, warnCount }: {
   );
 }
 
-/** onde cada painel abre quando ligado pelo menu Exibir */
-export const DEFAULT_AREA = {
-  graph: 'main',
-  inspector: 'rightBottom',
-  preview: 'rightTop',
-  palette: 'left',
-  chapters: 'left',
-  characters: 'left',
-  variables: 'left',
-  assets: 'left',
-  gameUi: 'left',
-  problems: 'bottomA', path: 'bottomA', endings: 'bottomA', compare: 'bottomB',
-  script: 'bottomB', translate: 'bottomB',
-  storyboard: 'bottomB',
-  generator: 'rightTop',
-} as const;
-
 const SHORTCUTS = `Atalhos
 Espaço / Tab — adicionar node (no grafo)
 Ctrl+K — buscar tudo: adicionar node, ir para um node, comandos
@@ -359,6 +347,8 @@ Alt+clique no fio, ou arrastar a ponta para o vazio — desligar
 Node sem fios solto sobre um fio — insere no meio
 Arrastar imagem ou som do computador para o grafo — cria o node
 Ctrl+Espaço — maximizar / restaurar o painel sob o mouse
+Arrastar uma aba — juntar a outras abas, dividir um painel ou soltar no meio para flutuar · Esc cancela
+Clique direito na aba — as mesmas ações sem arrastar
 Ctrl+S — salvar
 Ctrl+= / Ctrl+- / Ctrl+0 — escala da interface
 Duplo-clique no fio — criar ponto de dobra (arraste para mover; duplo-clique ou botão direito remove)

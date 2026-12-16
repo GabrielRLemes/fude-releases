@@ -28,7 +28,7 @@ export function showRoute(project: Project, route: Route, result: FollowResult, 
   // previa que nunca abriu ainda nao tem sessao deste projeto, e comecar uma apagaria o pedido
   const session = usePreviewSession.getState();
   if (session.projectId !== project.meta.projectId) session.reset(project.meta.projectId);
-  reveal('preview', 'rightTop');
+  reveal('preview');
   if (result.at && findNode(project, result.at)) select(result.at, true);
   session.set({ travel: { result, start: route.start, message, playing: false, projectId: project.meta.projectId, editVersion } });
 }

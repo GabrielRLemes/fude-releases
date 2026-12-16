@@ -925,7 +925,7 @@ const DEFS: NodeDef[] = [
       { key: 'autosaveOnSceneStart', label: 'Autosave ao entrar em cena', type: 'bool' },
       { key: 'autosaveOnChoice', label: 'Autosave ao escolher', type: 'bool' },
       { key: 'autosaveEveryNDialogues', label: 'Autosave a cada N falas (0 = não)', type: 'number', min: 0, max: 500, step: 1 },
-      { key: 'quicksave', label: 'Quicksave', type: 'bool' },
+      { key: 'quicksave', label: 'Salvar rápido', type: 'bool' },
     ],
     defaults: () => ({ ...DEFAULT_SAVE_CONFIG }),
   },
@@ -971,10 +971,10 @@ const DEFS: NodeDef[] = [
         [
           ['save', 'Salvar'],
           ['load', 'Carregar'],
-          ['quicksave', 'Quicksave/Quickload'],
+          ['quicksave', 'Salvar/Carregar rápido'],
           ['rewind', 'Voltar (rewind)'],
           ['auto', 'Auto'],
-          ['skip', 'Skip'],
+          ['skip', 'Pular'],
           ['log', 'Histórico'],
           ['settings', 'Configurações'],
         ] as const

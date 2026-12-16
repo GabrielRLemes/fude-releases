@@ -2,6 +2,7 @@
 // Miniatura ao vivo + "Editor de layout" em tela grande: arrastar a caixa e os botoes, redimensionar a caixa.
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { configOf, nodesOfType } from '../core/graph';
 import { uiBuiltin, uiText } from '../core/i18n/ui';
 import { newId } from '../core/ids';
@@ -263,7 +264,7 @@ export function InterfacePanel() {
       <button className="primary wide" onClick={() => setEditing(true)}>
         ✥ Editar layout na tela (arrastar)
       </button>
-      {editing && <LayoutEditor hud={hud} onCommit={set} onClose={() => setEditing(false)} />}
+      {editing && createPortal(<LayoutEditor hud={hud} onCommit={set} onClose={() => setEditing(false)} />, document.body)}
 
       <div className="section-title">Caixa de diálogo</div>
       <label className="field">
@@ -408,7 +409,7 @@ export function InterfacePanel() {
       {HUD_BUTTON_LABELS.filter(([, l]) => l !== 'hudQuickLoad').map(([k, label]) => (
         <label key={k} className="inline toggle">
           <input type="checkbox" checked={Boolean(hud[k])} onChange={(e) => set({ [k]: e.target.checked })} />
-          {label === 'hudQuickSave' ? 'Quicksave / Quickload' : uiBuiltin('pt', label)}
+          {label === 'hudQuickSave' ? 'Salvar rápido / Carregar rápido' : uiBuiltin('pt', label)}
         </label>
       ))}
       <button className="link" onClick={() => set({ ...DEFAULT_HUD_CONFIG })}>
