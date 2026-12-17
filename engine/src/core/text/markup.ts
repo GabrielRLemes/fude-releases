@@ -9,6 +9,7 @@
 export type AnimFx = 'wave' | 'shake' | 'bounce' | 'rainbow';
 
 export interface GlyphStyle {
+  censor?: boolean;
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -53,6 +54,8 @@ function nums(value: string | undefined, lims: (readonly [number, number])[]): (
 
 export interface Glyph {
   ch: string;
+  /** Só no primeiro símbolo do trecho. */
+  censorLength?: number;
   style: GlyphStyle;
   /** multiplicador de velocidade da digitacao neste caractere */
   speed: number;
@@ -66,16 +69,18 @@ export interface ParsedText {
   trailingPause: number;
 }
 
-const SPAN_TAGS = new Set(['b', 'i', 'u', 's', 'color', 'size', 'font', 'neon', 'glow', 'wave', 'shake', 'bounce', 'rainbow', 'speed']);
+const SPAN_TAGS = new Set(['b', 'i', 'u', 's', 'color', 'size', 'font', 'neon', 'glow', 'wave', 'shake', 'bounce', 'rainbow', 'speed', 'censor']);
 const NEEDS_VALUE = new Set(['color', 'size', 'font', 'speed']);
 const COLOR_RE = /^(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20})$/;
 
-type Frame = { name: string; apply: (s: GlyphStyle, sp: { speed: number }) => void };
+const GRAWLIX = '#@$%&!*';
+type Frame = { name: string; censor?: { bar: boolean; first?: Glyph }; apply: (s: GlyphStyle, sp: { speed: number }) => void };
 
 function validValue(name: string, value: string | undefined): boolean {
   if (NEEDS_VALUE.has(name) && (value === undefined || value === '')) return false;
   if (value === undefined) return true;
   switch (name) {
+    case 'censor': return value === 'barra';
     case 'color':
       return COLOR_RE.test(value);
     case 'neon': {
@@ -114,8 +119,10 @@ function validValue(name: string, value: string | undefined): boolean {
 function makeFrame(name: string, value: string | undefined): Frame {
   return {
     name,
+    censor: name === 'censor' ? { bar: value === 'barra' } : undefined,
     apply: (s, sp) => {
       switch (name) {
+        case 'censor': s.censor = true; break;
         case 'b': s.bold = true; break;
         case 'i': s.italic = true; break;
         case 'u': s.underline = true; break;
@@ -253,18 +260,29 @@ export function parseMarkup(input: string): ParsedText {
   let pendingPause = 0;
   let i = 0;
 
-  const current = (): { style: GlyphStyle; speed: number } => {
+  const current = () => {
     const style = baseStyle();
     const sp = { speed: 1 };
-    for (const f of stack) f.apply(style, sp);
-    return { style, speed: sp.speed };
+    let censor: Frame['censor'];
+    for (const f of stack) {
+      f.apply(style, sp);
+      if (f.censor) censor = f.censor;
+    }
+    return { style, speed: sp.speed, censor };
   };
   const pushText = (text: string) => {
     if (!text) return;
-    const { style, speed } = current();
+    const { style, speed, censor } = current();
     const chars = segmenter ? Array.from(segmenter.segment(text), part => part.segment) : Array.from(text);
     for (const ch of chars) {
-      glyphs.push({ ch, style: { ...style, anim: [...style.anim], fx: { ...style.fx } }, speed, pauseBefore: pendingPause });
+      const glyph: Glyph = { ch, style: { ...style, anim: [...style.anim], fx: { ...style.fx } }, speed, pauseBefore: pendingPause };
+      if (censor && !/\s/u.test(ch)) {
+        censor.first ??= glyph;
+        const index = censor.first.censorLength ?? 0;
+        glyph.ch = censor.bar ? '█' : GRAWLIX[index % GRAWLIX.length]!;
+        censor.first.censorLength = index + 1;
+      }
+      glyphs.push(glyph);
       pendingPause = 0;
     }
   };

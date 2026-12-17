@@ -122,6 +122,7 @@ const RICH_BUTTONS: { tag: string; label: string; value?: string; title: string 
   { tag: 'wave', label: '〰', title: 'Onda' },
   { tag: 'shake', label: '≋', title: 'Tremer' },
   { tag: 'bounce', label: '⤒', title: 'Pular' },
+  { tag: 'censor', label: 'Censurar', title: 'Censurar com símbolos (no jogo, toca um BIP)' },
   { tag: 'rainbow', label: '🌈', title: 'Arco-íris' },
   { tag: 'glow', label: '✦', title: 'Brilho' },
   { tag: 'size', label: 'A+', value: '1.5', title: 'Maior' },
@@ -309,7 +310,7 @@ function RichTextEditor({ project, value, onChange }: { project: Project; value:
       <div className="rich-preview" onClick={() => setK((x) => x + 1)} title="Clique para digitar de novo">
         <TypingText text={text} cps={45} nodeSpeed={1} style={null} playKey={k} complete={false} />
       </div>
-      <small className="hint">Selecione um trecho e clique num botão. Cursor dentro de um efeito mostra os ajustes dele. Tags: [b] [color=#hex] [neon=#hex,intens.] [wave=altura,veloc.] [shake=intens.] [bounce=altura,veloc.] [rainbow=veloc.] [glow=intens.] [size=1.5] [speed=2] [pause=0.5]</small>
+      <small className="hint">Selecione um trecho e clique num botão. Cursor dentro de um efeito mostra os ajustes dele. Tags: [b] [color=#hex] [neon=#hex,intens.] [wave=altura,veloc.] [shake=intens.] [bounce=altura,veloc.] [rainbow=veloc.] [glow=intens.] [size=1.5] [speed=2] [pause=0.5] [censor] (símbolos) [censor=barra] (tarja)</small>
     </div>
   );
 }

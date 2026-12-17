@@ -75,6 +75,7 @@ export interface StageProps {
   onMenu?: () => void;
   onChoose?: (optionId: string) => void;
   onScreen?: (result: string) => void;
+  onCensor?: (len: number) => void;
   onTypingDone?: () => void;
   /** desenho customizado de telas de sistema (modo jogador) */
   renderScreen?: (b: Extract<Blocker, { kind: 'screen' }>) => ReactNode;
@@ -805,6 +806,7 @@ export function Stage(props: StageProps) {
                 plain={!!still}
                 progress={exit ? undefined : progressOf(text.name)}
                 only={exit?.only}
+                onCensor={entry === undefined ? undefined : props.onCensor}
                 scale={textScale}
                 reading={props.reading}
                 highlight={!still && !exit && sameRef(props.highlight, text.source)}
@@ -832,6 +834,7 @@ export function Stage(props: StageProps) {
                   style={b.style}
                   playKey={props.animKey}
                   complete={typingDone}
+                  onCensor={typingDone ? undefined : props.onCensor}
                   reveal={b.reveal ?? hud.textReveal}
                   onDone={() => {
                     setCompletedKey(props.animKey);

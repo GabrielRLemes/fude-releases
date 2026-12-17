@@ -12,6 +12,7 @@ interface Props {
   playKey: number;
   /** mostrar tudo imediatamente */
   complete: boolean;
+  onCensor?: (len: number) => void;
   onDone?: () => void;
   /** como cada letra aparece; a duracao total e a mesma em todos */
   reveal?: TextReveal;
@@ -33,6 +34,7 @@ function glyphClass(g: Glyph): string {
 
 function glyphStyle(g: Glyph, n: number): React.CSSProperties {
   const s: React.CSSProperties & Record<string, string | number> = { '--n': n };
+  if (g.style.censor && g.ch === '█') s.letterSpacing = 0;
   if (g.style.bold) s.fontWeight = 700;
   if (g.style.italic) s.fontStyle = 'italic';
   const deco = [g.style.underline ? 'underline' : '', g.style.strike ? 'line-through' : ''].filter(Boolean).join(' ');
@@ -79,7 +81,7 @@ const Glyphs = memo(function Glyphs({ parsed, words, only = 0 }: { parsed: Parse
 /** Uma letra = um elemento. Acima disto (texto colado por engano, arquivo enorme) o editor travava: mostra inteiro, sem animar. */
 export const MAX_ANIMATED = 5000;
 
-export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onDone, reveal = 'type', seconds, progress, only }: Props) {
+export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onCensor, onDone, reveal = 'type', seconds, progress, only }: Props) {
   const root = useRef<HTMLSpanElement>(null);
   const parsed = useMemo(() => parseMarkup(text), [text]);
   const huge = parsed.glyphs.length > MAX_ANIMATED;
@@ -87,6 +89,9 @@ export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onD
   const atOnce = only === undefined && (huge || complete || (seconds === undefined ? cps <= 0 : seconds <= 0));
   /** tudo de uma vez, sem a animacao das letras. Terminar sozinho nao liga isto: cortaria as ultimas letras no meio */
   const [whole, setWhole] = useState(atOnce);
+  const censorRef = useRef(onCensor);
+  censorRef.current = onCensor;
+  const started = useRef<{ parsed: ParsedText; playKey: number } | null>(null);
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
   const fired = useRef<number | null>(null);
@@ -100,7 +105,13 @@ export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onD
 
   useEffect(() => {
     if (only !== undefined) return;
+    const fresh = started.current?.parsed !== parsed || started.current.playKey !== playKey;
+    started.current = { parsed, playKey };
     if (atOnce) {
+      if (fresh && censorRef.current) {
+        const len = parsed.glyphs.find(g => g.censorLength)?.censorLength;
+        if (len) censorRef.current(len);
+      }
       if (progress) progress.current = undefined;
       if (typed.current !== parsed) setWhole(true); // inclui trocar o texto com a mesma chave (voltar na previa)
       fire();
@@ -125,7 +136,11 @@ export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onD
     const tick = () => {
       const elapsed = (view.performance.now() - t0) / 1000;
       const over = elapsed >= total;
-      while (n < times.length && (over || times[n]! <= elapsed)) letters[n++]?.classList.add('on');
+      while (n < times.length && (over || times[n]! <= elapsed)) {
+        const len = parsed.glyphs[n]!.censorLength;
+        letters[n++]?.classList.add('on');
+        if (len) censorRef.current?.(len);
+      }
       if (progress) progress.current = over ? undefined : n;
       if (over) {
         typed.current = parsed;

@@ -1,6 +1,19 @@
 import { expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../core/systems/api';
 import { AudioManager } from './audio';
+import { censorBeep } from './censorBeep';
+
+vi.mock('./censorBeep', () => ({ censorBeep: vi.fn() }));
+
+it('aplica os volumes atuais de efeitos e geral ao BIP', () => {
+  const settings = { ...DEFAULT_SETTINGS, masterVolume: 0.5, sfxVolume: 0.25 };
+  const audio = new AudioManager(() => null, () => settings);
+  audio.censor(4);
+  expect(censorBeep).toHaveBeenCalledWith(4, 0.125);
+  settings.masterVolume = 0;
+  audio.censor(4);
+  expect(censorBeep).toHaveBeenLastCalledWith(4, 0);
+});
 
 it('atualiza volumes ativos, respeita loop e interrompe cada canal sem afetar os outros', () => {
   const clips: Clip[] = [];

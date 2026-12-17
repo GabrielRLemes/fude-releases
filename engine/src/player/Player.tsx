@@ -758,6 +758,7 @@ export function Player(props: Props) {
             screenEffects={effects}
             effectsKey={effectsKey}
             skip={skip}
+            onCensor={skip ? undefined : len => audio.censor(len)}
             cps={skip ? 0 : settings.textSpeed}
             comfort={comfort}
             textScale={settings.textScale}
