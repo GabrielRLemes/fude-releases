@@ -182,9 +182,12 @@ export function validateProject(project: Project): ValidationIssue[] {
               err('Novo jogo precisa de um capítulo com Início.', ref);
             if (action.kind !== 'wire') continue;
           }
-          const only = def.outputs(d).filter(o => o.kind === 'flow').length === 1;
+          const flows = def.outputs(d).filter(o => o.kind === 'flow');
+          const only = flows.length === 1;
           if (only && (quiet ??= sideBranches(graph)).has(node.id)) continue;
-          warn(only && !s.label ? `"${def.label}": a saída não está ligada.` : `"${def.label}": saída ${s.label || s.id} não está ligada.`, ref);
+          // Sem nome, o id interno (out:btn_…) não diz nada: conta a posição.
+          const which = s.label.trim() ? s.label : `${flows.findIndex(o => o.id === s.id) + 1} (sem nome)`;
+          warn(only && !s.label.trim() ? `"${def.label}": a saída não está ligada.` : `"${def.label}": saída ${which} não está ligada.`, ref);
         }
         if (n > 1) {
           const targets = targetsOf(graph, node.id, s.id);

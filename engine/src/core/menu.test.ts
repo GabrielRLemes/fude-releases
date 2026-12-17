@@ -48,6 +48,15 @@ it('um fio manda mesmo com ação definida; botão antigo solto avisa e mantém 
   expect(click(p, load, 'back')).toEqual(menu);
 });
 
+it('botão sem nome solto avisa pela posição, não pelo id interno', () => {
+  const p = createEmptyProject();
+  const { node } = nodesOfType(p, 'mainMenu')[0]!;
+  node.data.buttons = [{ id: 'btn_x1', label: ' ' }];
+  expect(validateProject(p)).toMatchObject([{ message: '"Menu principal": a saída não está ligada.' }]);
+  node.data.buttons = [{ id: 'btn_x1', label: '' }, { id: 'btn_x2', label: '' }];
+  expect(validateProject(p).map(i => i.message)).toEqual(['"Menu principal": saída 1 (sem nome) não está ligada.', '"Menu principal": saída 2 (sem nome) não está ligada.']);
+});
+
 it('respeita o capítulo escolhido e acusa destino inválido sem trocar de capítulo por conta própria', () => {
   const p = createEmptyProject();
   const second = new GraphBuilder('other', 'Segundo', 'story');
