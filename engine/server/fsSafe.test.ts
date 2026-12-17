@@ -3,6 +3,7 @@ import { vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { unzipSync, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createSafeProjects, isTrustedWrite } from './fsSafe';
 import { openPackage } from './projectPackage';
@@ -200,6 +201,124 @@ describe('fsSafe (R1.10/R2.3)', () => {
       s.writeProject(ref, JSON.stringify(p));
       return { ref, p, asset, file: path.join(s.location(ref), name + '.feng') };
     }
+
+    it('ZIP organizado e texto extraído importam por cópia, com nomes, bytes e pastas vazias', async () => {
+      const s = createSafeProjects(root, path.join(tmp, 'profile'));
+      const { ref, p, asset } = await withArt(s);
+      const audio = s.writeAsset(ref, 'voz.wav', Buffer.from([0, 128, 255]));
+      p.folders = ['Ação/Vazia', 'Sons'];
+      p.assets[0]!.folder = 'Ação';
+      p.assets.push({ id: 'y', name: 'voz', folder: 'Sons', ...audio }, { id: 'z', name: 'outra', ...asset });
+      s.writeProject(ref, JSON.stringify(p));
+      const zip = path.join(tmp, 'Jogo.zip');
+      expect(await s.exportPackage(ref, zip)).toMatchObject({ missing: 0 });
+      const entries = unzipSync(fs.readFileSync(zip));
+      expect(Object.keys(entries)).toEqual(['Jogo.feng', 'assets/', 'assets/Ação/', 'assets/Ação/Vazia/',
+        'assets/Sons/', 'assets/Ação/arte.png', 'assets/Sons/voz.wav']);
+      expect(JSON.parse(Buffer.from(entries['Jogo.feng']!).toString())).toEqual(p);
+      const extracted = path.join(root, 'Extraído');
+      fs.mkdirSync(extracted);
+      for (const [name, bytes] of Object.entries(entries)) {
+        if (name.endsWith('/')) fs.mkdirSync(path.join(extracted, name));
+        else fs.writeFileSync(path.join(extracted, name), bytes);
+      }
+      const text = path.join(extracted, 'Jogo.feng');
+      expect(s.openFile(text)).toBeNull();
+      expect(s.list().some(e => e.location === extracted)).toBe(false);
+      for (const from of [zip, text]) {
+        const copy = s.importFile(from);
+        expect(s.load(copy)).toEqual({ project: p });
+        expect(s.listAssets(copy).sort()).toEqual([asset.file, audio.file].sort());
+        expect(fs.readFileSync(s.assetPath(copy, asset.file).path, 'utf8')).toBe('png');
+        expect(fs.readFileSync(s.assetPath(copy, audio.file).path)).toEqual(Buffer.from([0, 128, 255]));
+        expect(() => s.assetPath(copy, 'Sons/voz.wav')).toThrow();
+      }
+      expect(fs.readdirSync(extracted).sort()).toEqual(['Jogo.feng', 'assets']);
+      fs.unlinkSync(path.join(extracted, 'assets', 'Sons', 'voz.wav'));
+      expect(() => s.importFile(text)).toThrow(/ausente/);
+      fs.rmdirSync(path.join(extracted, 'assets', 'Sons'));
+      fs.symlinkSync(tmp, path.join(extracted, 'assets', 'Sons'), 'junction');
+      expect(() => s.importFile(text)).toThrow(/Links/);
+      expect(fs.readdirSync(root).some(n => n.startsWith('.vn-stage-'))).toBe(false);
+    });
+
+    it('projeto antigo fora da pasta padrão abre no lugar, sem virar cópia', () => {
+      const s = createSafeProjects(root, path.join(tmp, 'profile'));
+      const extracted = path.join(tmp, 'Antigo');
+      fs.mkdirSync(path.join(extracted, 'assets'), { recursive: true });
+      const file = path.join(extracted, 'Projeto.feng');
+      fs.writeFileSync(file, PROJECT);
+      const ref = s.openFile(file)!;
+      expect(s.load(ref)).toEqual({ project });
+      expect(s.location(ref)).toBe(extracted);
+      expect(fs.readdirSync(root)).toEqual([]);
+    });
+
+    it('importa também o ZIP antigo com nomes sorteados e o texto ao lado dos mesmos arquivos', async () => {
+      const s = createSafeProjects(root);
+      const { p, asset, file } = await withArt(s);
+      const zip = path.join(tmp, 'Antigo.zip');
+      const json = Buffer.from(JSON.stringify(p));
+      fs.writeFileSync(zip, zipSync({ 'Antigo.feng': json, ['assets/' + asset.file]: Buffer.from('png') }));
+      fs.writeFileSync(file, json);
+      for (const from of [zip, file]) {
+        const ref = s.importFile(from);
+        expect(s.load(ref)).toEqual({ project: p });
+        expect(fs.readFileSync(s.assetPath(ref, asset.file).path, 'utf8')).toBe('png');
+      }
+    });
+
+    it('salvar como usa o rascunho e outro ID, sem alterar nenhum byte do original', async () => {
+      const s = createSafeProjects(root, path.join(tmp, 'profile'));
+      const { ref, p, asset } = await withArt(s);
+      await s.pack(ref);
+      const dir = s.location(ref);
+      const snapshot = () => fs.readdirSync(dir, { recursive: true, encoding: 'utf8' })
+        .map(n => path.join(dir, n)).filter(n => fs.statSync(n).isFile()).map(n => [n, fs.readFileSync(n)]);
+      const fresh = s.writeAsset(ref, 'nova.png', Buffer.from('outra'));
+      fs.unlinkSync(s.assetPath(ref, asset.file).path); // a cópia recupera do .feng, sem restaurar na origem
+      const before = snapshot();
+      const draft = structuredClone(p);
+      draft.folders = ['Nova'];
+      draft.assets.push({ id: 'nova', name: 'Imagem', folder: 'Nova', ...fresh });
+      const target = path.join(tmp, 'Cópia.feng');
+      const next = await s.saveAs(ref, draft, '{}', target);
+      expect(next).not.toBe(ref);
+      expect(s.location(next)).toBe(path.join(tmp, 'Cópia'));
+      const file = path.join(s.location(next), 'Cópia.feng');
+      expect(s.openFile(file)).toBe(next);
+      const pkg = openPackage(file);
+      try {
+        expect(pkg.editor).toBe('{}');
+        expect(pkg.project.meta.projectId).not.toEqual(draft.meta.projectId);
+        expect(pkg.project).toEqual({ ...draft, meta: { ...draft.meta, title: 'Cópia', projectId: pkg.project.meta.projectId } });
+        expect(s.load(next)).toEqual({ project: pkg.project });
+        expect(pkg.readAsset(asset.file).toString()).toBe('png');
+        expect(pkg.readAsset(fresh.file).toString()).toBe('outra');
+      } finally {
+        pkg.close();
+      }
+      expect(snapshot()).toEqual(before);
+      expect(s.load(ref)).toEqual({ project: p });
+      expect(draft.meta).toEqual(p.meta);
+      await expect(s.saveAs(ref, draft, undefined, target)).rejects.toThrow(/já existe/);
+      await expect(s.saveAs(ref, draft, undefined, path.join(dir, 'assets', 'x.feng'))).rejects.toThrow(/fora/);
+      await expect(s.saveAs(ref, draft, undefined, path.join(tmp, 'a'.repeat(150) + '.feng'))).rejects.toThrow(/longo/);
+    });
+
+    it('arquivo perdido não impede Salvar como, mas o ZIP organizado avisa e não substitui o anterior', async () => {
+      const s = createSafeProjects(root);
+      const { ref, p, asset } = await withArt(s);
+      fs.unlinkSync(s.assetPath(ref, asset.file).path);
+      const zip = path.join(tmp, 'Projeto.zip');
+      fs.writeFileSync(zip, 'anterior');
+      const other = (await s.saveAs(ref, p, undefined, path.join(root, 'Outra.feng')))!;
+      expect(s.load(other)).toMatchObject({ project: { assets: p.assets } });
+      await expect(s.exportPackage(ref, zip)).rejects.toThrow(/ausentes/);
+      expect(fs.readFileSync(zip, 'utf8')).toBe('anterior');
+      expect(fs.readdirSync(root).filter(n => n.startsWith('.vn-stage-'))).toEqual([]);
+      expect(s.load(ref)).toEqual({ project: p });
+    });
 
     it('refaz só quando algo mudou: projeto, arrumação ou arquivo que voltou', async () => {
       const s = createSafeProjects(root);

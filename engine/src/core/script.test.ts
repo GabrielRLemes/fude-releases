@@ -26,6 +26,9 @@ it('corte conta falas e não anexa continuação de fala descartada', () => {
 it('copia na ordem do fluxo, com homônimos, nome reservado, recuos e falas vazias', () => {
   const p = createEmptyProject();
   const g = p.graphs[0]!;
+  g.nodes = g.nodes.filter(n => n.type === 'start');
+  g.edges = [];
+  p.graphs = [g];
   p.characters.push(character('João', 'a'), character('Joao', 'b'), character('Narrador', 'c'));
   const expected = ['João: opa\n  recuo\n\n\tfim\n', '', '  oi', 'fim'].map((text, i) => ({
     text, speaker: i ? { kind: 'known', id: p.characters[i - 1]!.id } : { kind: 'narrator' },
@@ -56,6 +59,9 @@ it('equilibra spans válidos e preserva escapes, variáveis, pausa e grafemas', 
 it('IDs usam campo e item estáveis, sem campos de controle ou texto vazio', () => {
   const p = createEmptyProject();
   const g = p.graphs[0]!;
+  g.nodes = g.nodes.filter(n => n.type === 'start');
+  g.edges = [];
+  p.graphs = [g];
   const position = { x: 0, y: 0 };
   g.nodes.push(
     { id: 't', type: 'showText', position, data: { name: 'controle', text: 'olá' } },

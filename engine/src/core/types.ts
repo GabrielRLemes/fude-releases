@@ -35,6 +35,8 @@ export interface Asset {
   name: string;
   /** Nome do arquivo gerado pelo servidor dentro de projects/<nome>/assets. */
   file: string;
+  /** Pasta no painel Arquivos e no .zip organizado ("Personagens/Fude"); ausente = raiz. */
+  folder?: string;
   /** Origem opcional (ex.: ComfyUI no M3). */
   source?: { tool: string; meta: Record<string, unknown> };
 }
@@ -134,6 +136,8 @@ export interface Project {
   formatVersion: 1;
   meta: ProjectMeta;
   assets: Asset[];
+  /** Pastas do painel Arquivos, inclusive as vazias. */
+  folders?: string[];
   characters: Character[];
   variables: VariableDef[];
   graphs: Graph[];
@@ -378,6 +382,8 @@ export type Blocker =
       kind: 'screen';
       ref: GraphRef;
       screen: ScreenName;
+      /** Botão do menu que abriu esta tela sem fio. */
+      buttonId?: ID;
       /** opcoes que o host pode devolver como `result` (ex.: ids dos botoes do menu, 'back', 'none') */
       results: { id: string; label: string }[];
       data: Record<string, unknown>;
@@ -406,6 +412,8 @@ export interface RunState {
   v: 1;
   /** proximo node a executar quando o bloqueante for resolvido */
   cursor: GraphRef | null;
+  /** Outros caminhos aguardando a retomada, na ordem dos fios. */
+  fronts?: GraphRef[];
   blocker: Blocker | null;
   vars: Record<ID, VarValue>;
   background: StageBackground | null;

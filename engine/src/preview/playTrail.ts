@@ -1,7 +1,7 @@
 // Trilha do play da previa (etapa 15): junta o que cada avanco executou numa lista so, com visitas numeradas.
 
 import type { RoutePick } from '../core/routes';
-import { pickAt, type ChoicePicks, type TrailStep } from '../core/trail';
+import { optionExit, pickAt, type ChoicePicks, type TrailStep } from '../core/trail';
 import { refKey, type AdvanceInput, type Blocker, type GraphRef } from '../core/types';
 
 /** o jogador escolheu (ou vai escolher) aqui; sem opcao visivel a historia passa direto e nao conta como visita */
@@ -30,9 +30,11 @@ export function joinTrail(old: TrailStep[], next: TrailStep[], input: AdvanceInp
     const leave = (patch: Partial<TrailStep>) => { out[out.length - 1] = { ...last, ...patch }; };
     const onward = next[0]?.ref;
     if (from?.kind === 'wait' && from.resume === 'self') out.pop(); // atraso antes da fala: o mesmo node executa de novo, e e um passo so
+    else if (from?.kind === 'screen' && from.screen === 'mainMenu' && to?.kind === 'screen' && to.buttonId !== undefined)
+      leave({ exit: optionExit(from, to.buttonId) });
     else if (!onward && from?.ref && to?.ref && refKey(from.ref) === refKey(to.ref)) return out; // creditos: so virou a pagina
     else if (input.kind === 'choose') leave({ exit: `out:${input.optionId}`, ...(last.choice && { choice: { ...last.choice, chosen: input.optionId } }) });
-    else if (input.kind === 'screen') leave({ exit: from?.kind === 'screen' && from.screen === 'mainMenu' ? `out:${input.result}` : input.result });
+    else if (input.kind === 'screen') leave({ exit: from?.kind === 'screen' ? optionExit(from, input.result) : input.result });
     else if (onward && ['end', 'jump', 'newGame'].includes(last.type)) leave({ jumpTo: onward });
     else if (onward) leave({ exit: last.cond ? String(last.cond.ok) : last.cases ? (last.cases.hit === null ? 'default' : `out:${last.cases.hit}`) : 'out' });
   }

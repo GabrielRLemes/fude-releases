@@ -269,10 +269,8 @@ export function PreviewPanel() {
         remember(r.state, trail);
         put({ trail });
         show(r.state, r.events, true);
-        // o node que estava bloqueando (fala, escolha...) e a origem do primeiro fio percorrido
-        const from = run.blocker?.ref;
-        const first = r.path[0];
-        setLivePath(from && !(first && first.graphId === from.graphId && first.nodeId === from.nodeId) ? [from, ...r.path] : r.path);
+        // Inclui o bloqueante que acabou de escolher a saída. Na retomada da própria fala ele já está em r.trail.
+        setLivePath(trail.steps.slice(Math.max(0, old.steps.length - (run.blocker ? 1 : 0))));
         setPlaying(true);
       });
     },
@@ -304,7 +302,7 @@ export function PreviewPanel() {
         put({ trail });
         setRun(res.before);
         applyNext(() => show(r.state, r.events, true));
-        setLivePath(r.path);
+        setLivePath(r.trail ?? []);
         setPlaying(true);
         setMessage(`Tocando desde "${String(findNode(project, sceneRef)?.node.data.name ?? 'Início')}".`);
       });
@@ -488,7 +486,7 @@ export function PreviewPanel() {
       remember(r.state, next);
       put({ prefs: picks, trail: next });
       show(r.state, r.events, true);
-      setLivePath(r.path);
+      setLivePath(next.steps.slice(redo.step));
       setPlaying(true);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -515,6 +513,7 @@ export function PreviewPanel() {
       put({ trail });
       setRun(r.before);
       applyNext(() => show(r.after, r.events, true, travel.playing ? null : r.at));
+      setLivePath(travel.playing ? trail.steps : null);
       setPlaying(travel.playing);
       setMessage(travel.message);
     });

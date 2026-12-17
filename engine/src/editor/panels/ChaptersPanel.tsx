@@ -7,6 +7,7 @@ import { askConfirm, askText } from '../dialogs';
 import { useEditor } from '../store';
 import { CopyIcon, GearIcon, PencilSimpleIcon, TrashIcon } from '@phosphor-icons/react';
 
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 const countOf = (g: Graph, type: string) => g.nodes.filter((n) => n.type === type).length;
 
 export function ChaptersPanel() {
@@ -57,7 +58,7 @@ export function ChaptersPanel() {
         {g.name}
       </span>
       <span className="meta">
-        {countOf(g, 'dialogue')} falas · {countOf(g, 'choice')} escolhas
+        {many(countOf(g, 'dialogue'), 'fala')} · {many(countOf(g, 'choice'), 'escolha')}
       </span>
       <span className="acts" onClick={(e) => e.stopPropagation()}>
         <button title="Renomear" onClick={() => void rename(g)}>

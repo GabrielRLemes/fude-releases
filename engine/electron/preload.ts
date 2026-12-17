@@ -53,7 +53,8 @@ const api: DesktopApi = {
   openProjectsFolder: () => ipcRenderer.invoke('ui:open-projects'),
   openFile: () => ipcRenderer.invoke('projects:open'),
   createProject: (name, project) => ipcRenderer.invoke('projects:create', { name, project }),
-  exportPackage: (ref, editor) => ipcRenderer.invoke('projects:export', { ref, editor }),
+  saveAs: (ref, project, editor) => ipcRenderer.invoke('projects:save-as', { ref, project, editor }),
+  exportPackage: (ref, editor, format) => ipcRenderer.invoke('projects:export', { ref, editor, format }),
   reveal: (ref) => ipcRenderer.invoke('projects:reveal', ref),
   onOpenRequest(cb) {
     subscriber = cb;

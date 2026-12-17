@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { frameImages, upcomingImages } from '../core/assets';
-import { allDialogueKeys, configOf } from '../core/graph';
+import { allDialogueKeys, bootRef, configOf } from '../core/graph';
 import { advance, frameOf, startGame, type AdvanceOutcome } from '../core/interpreter';
 import { localize, pickLanguage, relocalize } from '../core/i18n/localize';
 import { uiText } from '../core/i18n/ui';
@@ -74,8 +74,9 @@ export function Player(props: Props) {
     const progressCfg = configOf(source, 'progressConfig', DEFAULT_PROGRESS_CONFIG);
     const progress = createProgressSystem({ storage, projectId, config: progressCfg });
     const keys = allDialogueKeys(source);
+    const config = configOf(source, 'saveConfig', DEFAULT_SAVE_CONFIG);
     const saves = createSaveSystem({
-      config: configOf(source, 'saveConfig', DEFAULT_SAVE_CONFIG),
+      config,
       storage,
       projectId,
       revision: source.meta.revision,
@@ -91,6 +92,7 @@ export function Player(props: Props) {
       settings: createSettingsSystem({ storage, projectId }),
       language: createLanguageChoice({ storage, projectId }),
       hud: configOf<HudConfig>(source, 'hudConfig', DEFAULT_HUD_CONFIG),
+      quicksave: config.quicksave,
     };
   }, [source]);
 
@@ -287,16 +289,25 @@ export function Player(props: Props) {
   );
 
   // tela "continuar" e "sair" resolvidas automaticamente
+  const triedContinue = useRef(new Set<string>());
+  const [continuePrompt, setContinuePrompt] = useState<'back' | 'close' | null>(null);
   useEffect(() => {
     const b = run?.blocker;
-    if (b?.kind !== 'screen') return;
-    if (b.screen === 'continue') {
-      const latest = sys.saves.latest();
-      if (!(latest && latest.status === 'ok' && loadSlot(latest.slotId))) {
-        say(t('nothingToContinue'));
-        step({ kind: 'screen', result: 'none' });
-      }
-    } else if (b.screen === 'quit') onClose();
+    if (b?.kind !== 'screen' || b.screen !== 'continue') {
+      if (b?.kind !== 'wait' || b.card?.manual) triedContinue.current.clear();
+      setContinuePrompt(null);
+      if (b?.kind === 'screen' && b.screen === 'quit') onClose();
+      return;
+    }
+    // Mais de um Continuar ligado em círculo também precisa parar quando não há save.
+    const key = refKey(b.ref);
+    if (triedContinue.current.has(key)) return setContinuePrompt('close');
+    triedContinue.current.add(key);
+    const latest = sys.saves.latest();
+    if (latest && latest.status === 'ok' && loadSlot(latest.slotId)) return;
+    if (b.buttonId !== undefined) return setContinuePrompt('back');
+    say(t('nothingToContinue'));
+    step({ kind: 'screen', result: 'none' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run]);
 
@@ -419,6 +430,7 @@ export function Player(props: Props) {
       if (overlay) closeTop();
       else if (control?.closest('.hud, .dialogue-hud, .player-bar')) control.blur();
       else if (playing) open('pause');
+      else if (screen?.screen === 'continue' && continuePrompt === 'back') step({ kind: 'screen', result: 'none' });
       else if (screen && screen.results.some((r) => r.id === 'back')) step({ kind: 'screen', result: 'back' });
       else onClose();
     } else if (key === 'help') {
@@ -593,6 +605,16 @@ export function Player(props: Props) {
         return renderSlots('save', back);
       case 'settings':
         return renderSettings(back, b.data);
+      case 'continue':
+        if (!continuePrompt) return <div className="player-screen">…</div>;
+        return (
+          <GameScreen label={t('continue')}>
+            <h2>{t('nothingToContinue')}</h2>
+            {continuePrompt === 'back'
+              ? <button className="menu-btn" onClick={() => step({ kind: 'screen', result: 'none' })}>{t('back')}</button>
+              : <button className="menu-btn" onClick={onClose}>{t('closeGame')}</button>}
+          </GameScreen>
+        );
       default:
         return <div className="player-screen">…</div>;
     }
@@ -669,7 +691,7 @@ export function Player(props: Props) {
       {sys.hud.log && <button aria-label={t('history')} onClick={() => open('log')}>{t('hudLog')}</button>}
       {sys.hud.save && <button onClick={() => open('save')}>{t('save')}</button>}
       {sys.hud.load && <button onClick={() => open('load')}>{t('load')}</button>}
-      {sys.hud.quicksave && (
+      {sys.hud.quicksave && sys.quicksave && (
         <>
           <button
             aria-label={t('quickSaveLabel')}
@@ -742,6 +764,7 @@ export function Player(props: Props) {
             assetUrl={shownUrl}
             cardClock={overlay ? 'pause' : ticking ? 'run' : 'hold'}
             onAdvance={() => tooSoon() || step({ kind: 'continue' })}
+            onMenu={bootRef(project) ? toMenu : undefined}
             onChoose={(optionId) => tooSoon() || step({ kind: 'choose', optionId })}
             onScreen={(result) => step({ kind: 'screen', result })}
             onTypingDone={() => setTypingDone(true)}

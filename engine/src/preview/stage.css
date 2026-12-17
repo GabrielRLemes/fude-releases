@@ -128,8 +128,9 @@
 /* caixa de fala */
 .dialogue-box { position: absolute; left: 40px; right: 40px; bottom: 28px; min-height: 170px; background: rgba(10,10,20,.82); border: 2px solid rgba(255,255,255,.25);
   border-radius: 10px; padding: 26px 32px 22px; box-sizing: border-box; z-index: 5; cursor: pointer; }
-.speaker { position: absolute; top: calc(-22px * var(--ts, 1)); left: 24px; padding: 6px 18px; border-radius: 6px; font-weight: 700; font-size: calc(24px * var(--ts, 1)); color: #111; }
-.dialogue-text { font-size: 30px; line-height: 1.45; }
+.speaker { position: absolute; bottom: calc(100% - 22px - 10px * (var(--ts, 1) - 1)); left: 24px; max-width: calc(100% - 48px); box-sizing: border-box; overflow-wrap: anywhere; padding: 6px 18px; border-radius: 6px; font-weight: 700; font-size: calc(24px * var(--ts, 1)); color: #111; }
+.dialogue-text { font-size: 30px; line-height: 1.45; overflow-wrap: anywhere; }
+.dialogue-text.long { max-height: var(--fit, 540px); overflow-y: auto; overscroll-behavior: contain; }
 .next-arrow { display: inline-block; margin-left: 10px; font-size: 18px; animation: gBounce .6s ease-in-out infinite alternate; }
 
 /* fala fora da caixa (etapa 11): contorno escuro para ler sobre qualquer fundo */
@@ -178,6 +179,7 @@
 .choices-right { align-items: flex-end; padding-inline: 50px; }
 .choices-bottom { justify-content: safe flex-end; }
 .wait-indicator { position: absolute; right: 20px; top: 16px; font-size: 22px; background: rgba(0,0,0,.5); padding: 4px 10px; border-radius: 6px; z-index: 7; }
+.error-card .menu-btn { display: block; margin: 18px auto 0; }
 .error-card { position: absolute; left: 50%; top: 40%; transform: translate(-50%,-50%); max-width: 900px; background: #5a1010; border: 2px solid #ff6b6b; padding: 22px 28px;
   border-radius: 8px; font-size: 26px; z-index: 9; }
 .screen-layer { position: absolute; inset: 0; z-index: 8; }

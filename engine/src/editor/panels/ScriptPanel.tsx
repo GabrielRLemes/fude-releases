@@ -177,7 +177,7 @@ export function ScriptPanel() {
         </label>
         {writing && <button className="icon" title="Colar roteiro: várias falas de uma vez, com conferência antes" aria-label="Colar roteiro" onClick={() => act.paste(selected?.graphId === graph.id ? selected.nodeId : undefined)}><ClipboardTextIcon /></button>}
         {story && <button className="icon" title="Copiar o roteiro deste capítulo como texto" aria-label="Copiar roteiro" disabled={!says} onClick={() => useEditor.getState().setStatus(writeClipboard(scriptText(project, graph.id)) ? 'Roteiro copiado.' : 'Não deu para copiar o roteiro.')}><CopyIcon /></button>}
-        <span className="muted count">{says} falas</span>
+        <span className="muted count">{says} {says === 1 ? 'fala' : 'falas'}</span>
       </div>
       {found ? (
         <>

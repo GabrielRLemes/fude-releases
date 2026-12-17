@@ -11,7 +11,7 @@ import { fold, helpOf } from '../nodeHelp';
 import { useUi } from '../layout/uiStore';
 import { useEditor } from '../store';
 
-export type VNData = { node: GNode; def: NodeDef; graphId: string; summary: string; issues: number };
+export type VNData = { node: GNode; def: NodeDef; graphId: string; summary: string; issues: number; linkedReturn: boolean };
 
 const socketClass = (s: SocketDef) => (s.kind === 'flow' ? 'sock-flow' : `sock-data sock-${s.dataType}`);
 export const catClass = (c: string) => `cat-${fold(c).replace(/[^a-z]/g, '')}`;
@@ -94,7 +94,7 @@ export const VNNodeView = memo(function VNNodeView({ id, data, selected }: NodeP
             <div className="vn-col vn-col-out">
               {outs.map((s) => (
                 <div key={s.id} className="vn-sock vn-out">
-                  <span>{s.label || '\u00a0'}</span>
+                  <span>{s.label || '\u00a0'}{(s.id === 'back' || s.id === 'none') && !data.linkedReturn && ' → menu'}</span>
                   <Handle type="source" position={Position.Right} id={s.id} className={socketClass(s) + hl(s, 'out')} />
                 </div>
               ))}

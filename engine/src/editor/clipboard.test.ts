@@ -2,9 +2,10 @@ import { expect, it } from 'vitest';
 import { NODE_DEFS } from '../core/catalog';
 import { createDemoProject, createEmptyProject } from '../core/demo';
 import { makeFragment, parseFragment, placeFragment, serializeFragment } from './clipboard';
+import { bareProject } from './edit/testProject';
 
 function fixture() {
-  const p = createEmptyProject();
+  const p = bareProject();
   const g = p.graphs[0]!;
   const ref = { graphId: g.id, nodeId: 'scene' };
   const external = { graphId: 'outside', nodeId: 'scene' };
@@ -65,6 +66,18 @@ it('aceita o catálogo inteiro, ambas as partes da demo e uma moldura isolada', 
   expect(parseFragment(serializeFragment(f))).toEqual(f);
   f.nodes = NODE_DEFS.map(def => ({ id: def.type, type: def.type, position: { x: 0, y: 0 }, data: def.defaults() }));
   expect(parseFragment(serializeFragment(f))).toEqual(f);
+});
+
+it('cola todos os ramos na mesma ordem e recusa fio repetido', () => {
+  const { p, g, f } = fixture();
+  f.nodes.push({ ...f.nodes[1]!, id: 'other' });
+  f.edges.unshift({ ...f.edges[0]!, id: 'first', target: 'other' });
+  const parsed = parseFragment(serializeFragment(f))!;
+  expect(parsed).toEqual(f);
+  const copy = placeFragment(p, g.id, parsed);
+  expect(copy.edges.map(e => e.target)).toEqual([copy.nodes[2]!.id, copy.nodes[1]!.id]);
+  f.edges.push({ ...f.edges[0]!, id: 'duplicate' });
+  expect(parseFragment(serializeFragment(f))).toBeNull();
 });
 
 it('recusa JSON truncado, excessivo, incoerente ou com dados inválidos', () => {

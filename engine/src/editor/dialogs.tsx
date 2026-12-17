@@ -49,7 +49,12 @@ export function DialogHost() {
     if (!boxRef.current?.contains(document.activeElement)) before.current ??= document.activeElement as HTMLElement | null;
     if (req.kind === 'text') {
       setText(req.initial);
-      requestAnimationFrame(() => inputRef.current?.select());
+      requestAnimationFrame(() => {
+        const el = inputRef.current;
+        if (!el) return;
+        el.value = req.initial; // o React pode ainda nao ter posto o texto: selecionar o campo vazio colaria o digitado no nome sugerido
+        el.select();
+      });
     } else (req.kind === 'confirm' && req.careful ? cancelRef : okRef).current?.focus(); // ja: a tecla segurada abriria outra pergunta igual
   }, [req]);
 

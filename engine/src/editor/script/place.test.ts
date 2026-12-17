@@ -19,4 +19,6 @@ it('acha o fim do trecho: para na escolha, no fim e no ciclo', () => {
   expect(before(g.graph, b)).toEqual(at(a));
   expect(before(g.graph, a)).toBeNull(); // duas entradas
   expect(before(g.graph, start)).toBeNull();
+  g.link(a, menu);
+  expect(tailOf(g.graph)).toEqual(at(a));
 });

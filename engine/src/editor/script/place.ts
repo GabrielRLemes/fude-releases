@@ -1,6 +1,7 @@
 // Onde uma fala nova entra quando o autor nao apontou nenhuma: o fim do trecho que comeca num node.
 
 import { getDef } from '../../core/catalog';
+import { targetsOf } from '../../core/graph';
 import type { Graph, GraphRef } from '../../core/types';
 
 export interface Spot { after: GraphRef; handle: string }
@@ -16,8 +17,9 @@ export function tailOf(graph: Graph, from?: string): Spot | null {
     if (outs.length !== 1) break;
     const handle = outs[0]!.id;
     spot = { after: { graphId: graph.id, nodeId: node.id }, handle };
-    const next = graph.edges.find((e) => e.source === node!.id && e.sourceHandle === handle)?.target;
-    node = graph.nodes.find((n) => n.id === next);
+    const next = targetsOf(graph, node.id, handle);
+    if (next.length !== 1) break;
+    node = graph.nodes.find((n) => n.id === next[0]!.nodeId);
   }
   return spot;
 }

@@ -49,3 +49,11 @@ it('página de créditos não sai do node; o fim salta; o menu sai pelo botão',
   const menu: Blocker = { kind: 'screen', ref: ref('m'), screen: 'mainMenu', results: [{ id: 'n', label: 'Novo' }], data: {} };
   expect(joinTrail([step('m', 'mainMenu')], [step('n', 'newGame')], { kind: 'screen', result: 'n' }, menu)[0]!.exit).toBe('out:n');
 });
+
+it('a ação sem fio conserva o botão que abriu a tela ao voltar ao mesmo menu', () => {
+  const menu: Blocker = { kind: 'screen', ref: ref('m'), screen: 'mainMenu', results: [{ id: 'a', label: 'Abrir' }], data: {} };
+  const load: Blocker = { ...menu, screen: 'load', buttonId: 'a', results: [{ id: 'back', label: 'Voltar' }] };
+  const before = joinTrail([step('m', 'mainMenu')], [], { kind: 'screen', result: 'a' }, menu, load);
+  const after = joinTrail(before, [step('m', 'mainMenu')], { kind: 'screen', result: 'back' }, load, menu);
+  expect(after.map(s => s.exit)).toEqual(['out:a', null]);
+});

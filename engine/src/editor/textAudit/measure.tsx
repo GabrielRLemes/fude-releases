@@ -46,7 +46,7 @@ const PARTS: Record<AuditItem['kind'], string> = {
   menu: '.player-screen > *',
 };
 const BOXES: Record<AuditItem['kind'], string> = { dialogue: '.dialogue-text', text: '.stage-text', choice: '.choice-btn', card: '.vcard-body', menu: '.player-screen > *' };
-const SCROLLS: Partial<Record<AuditItem['kind'], string>> = { choice: '.choices', menu: '.player-screen' };
+const SCROLLS: Partial<Record<AuditItem['kind'], string>> = { dialogue: '.dialogue-text', choice: '.choices', menu: '.player-screen' };
 
 function cutOf(stage: HTMLElement, kind: AuditItem['kind']): Omit<Cut, 'scale'> | null {
   // o que nao cabe dentro da propria caixa (palavra enorme, cartao cheio demais)
@@ -63,7 +63,12 @@ function cutOf(stage: HTMLElement, kind: AuditItem['kind']): Omit<Cut, 'scale'> 
     if (!r.width || !r.height) continue;
     out = Math.max(out, (view.left - r.left) * unit, (r.right - view.right) * unit);
     // quem rola nao corta em cima nem embaixo
-    if (extra <= SLACK) out = Math.max(out, (view.top - r.top) * unit, (r.bottom - view.bottom) * unit);
+    if (extra <= SLACK || !roll || !roll.contains(el)) out = Math.max(out, (view.top - r.top) * unit, (r.bottom - view.bottom) * unit);
+  }
+  // o próprio rolável também precisa caber (caixa posta rente à borda)
+  if (roll && extra > SLACK) {
+    const r = roll.getBoundingClientRect();
+    if (r.height) out = Math.max(out, (view.top - r.top) * unit, (r.bottom - view.bottom) * unit);
   }
   if (out > SLACK) return { px: Math.round(out), how: 'out' };
   return extra > SLACK ? { px: Math.round(extra), how: 'scroll' } : null;

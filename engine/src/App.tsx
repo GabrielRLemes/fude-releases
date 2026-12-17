@@ -22,6 +22,7 @@ import { receiveLayout, shareLayout, usePrefs, UI_SCALE } from './editor/prefs';
 import { QuickAddHost } from './editor/QuickAdd';
 import { ContextMenuHost } from './editor/ContextMenu';
 import { PopoutHost } from './editor/layout/PopoutHost';
+import { useModal, useUi } from './editor/layout/uiStore';
 import { useEditShortcuts } from './editor/commands';
 import { activeGraph, useEditor } from './editor/store';
 import { Player } from './player/Player';
@@ -48,6 +49,21 @@ const savedIdle = () =>
     });
   });
 
+const COPYING = 'Salvando uma cópia do projeto…';
+
+function SavingCopy() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useModal(true);
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return <dialog ref={dialog} className="dialog saving-copy" onCancel={e => e.preventDefault()} aria-label={COPYING}>
+    <span role="status">{COPYING}</span>
+  </dialog>;
+}
+
 export function App() {
   const s = useEditor();
   const { project, projectName, store } = s;
@@ -55,6 +71,8 @@ export function App() {
   const [booted, setBooted] = useState(false);
   const [home, setHome] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
+  const copying = useRef(false);
+  const leaving = useRef(false);
   const [recover, setRecover] = useState<{ ref: string; title: string; hasBak: boolean; hasLegacy: boolean; hasPackage: boolean } | null>(null);
   const [conflict, setConflict] = useState<{ ref: string; title: string; mine: Version; file: Version } | null>(null);
   const [bootError, setBootError] = useState('');
@@ -69,6 +87,15 @@ export function App() {
 
   /** salva o projeto aberto antes de trocar; false = nao deu, fica onde esta */
   const leaveCurrent = async () => {
+    if (leaving.current || copying.current) return false;
+    leaving.current = true;
+    try {
+      return await flushCurrent();
+    } finally {
+      leaving.current = false;
+    }
+  };
+  const flushCurrent = async () => {
     await savedIdle();
     if (useEditor.getState().dirty) await useEditor.getState().saveNow();
     await savedIdle();
@@ -86,14 +113,46 @@ export function App() {
 
   /** Ctrl+S e Arquivo › Salvar: grava e deixa o .feng da pasta em dia */
   const saveAll = async () => {
+    if (copying.current) return;
     await useEditor.getState().saveNow();
     await savedIdle();
     const st = useEditor.getState();
-    if (!st.projectName || st.dirty || st.saving) return;
+    if (copying.current || !st.projectName || st.dirty || st.saving) return;
     try {
       await store.pack(st.projectName, shareLayout());
     } catch (e) {
       st.setStatus(`Projeto salvo. O arquivo .${BRAND.projectExt} não foi atualizado: ${(e as Error).message}`);
+    }
+  };
+
+  // Não usa leaveCurrent/open: ambos gravariam o rascunho na pasta original.
+  const saveAs = async () => {
+    if (copying.current || leaving.current || busy || home || !store.desktop || recover || conflict || useUi.getState().modals) return;
+    copying.current = true;
+    setBusy(COPYING);
+    try {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      await savedIdle();
+      const current = useEditor.getState();
+      if (!current.projectName || !current.project) return;
+      const ref = await store.saveAs(current.projectName, structuredClone(current.project), shareLayout());
+      if (!ref) return;
+      const copy = await store.load(ref);
+      if (!copy || !('project' in copy)) throw new Error('Não foi possível abrir a cópia.');
+      // Uma importação já em andamento pode ter terminado enquanto o diálogo estava aberto.
+      const now = useEditor.getState();
+      if (now.opens !== current.opens || now.project !== current.project) {
+        void notify('A cópia foi criada, mas o projeto mudou durante o salvamento. Suas alterações continuam no projeto aberto.');
+        return;
+      }
+      now.openProject(ref, copy.project);
+      now.setStatus(`Você está editando “${copy.project.meta.title}”.`);
+    } catch (e) {
+      void notify(`O original continua aberto. ${(e as Error).message}`);
+    } finally {
+      copying.current = false;
+      setBusy(null);
+      void refresh();
     }
   };
 
@@ -106,6 +165,7 @@ export function App() {
   }), [booted, busy, recover, conflict]);
 
   const open = async (ref: string) => {
+    if (copying.current) return;
     if (ref === useEditor.getState().projectName) return void setHome(false);
     if (!(await leaveCurrent())) return;
     setBusy('Abrindo o projeto…');
@@ -143,6 +203,8 @@ export function App() {
   };
   const saveRef = useRef(saveAll);
   saveRef.current = saveAll;
+  const saveAsRef = useRef(saveAs);
+  saveAsRef.current = saveAs;
   const openRef = useRef(open);
   openRef.current = open;
 
@@ -215,10 +277,24 @@ export function App() {
 
   // autosave em disco (~2s depois da ultima mudanca)
   useEffect(() => {
-    if (!s.dirty) return;
-    const t = window.setTimeout(() => void useEditor.getState().saveNow(), 2000);
+    if (!s.dirty || busy === COPYING) return;
+    const t = window.setTimeout(() => {
+      if (!copying.current) void useEditor.getState().saveNow();
+    }, 2000);
     return () => window.clearTimeout(t);
-  }, [s.dirty, s.changes]);
+  }, [s.dirty, s.changes, busy === COPYING]);
+
+  useEffect(() => {
+    const preventNavigation = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+    };
+    window.addEventListener('dragover', preventNavigation);
+    window.addEventListener('drop', preventNavigation);
+    return () => {
+      window.removeEventListener('dragover', preventNavigation);
+      window.removeEventListener('drop', preventNavigation);
+    };
+  }, []);
 
   useEditShortcuts();
 
@@ -227,7 +303,9 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        if (!useEditor.getState().playerOpen) void saveRef.current();
+        if (e.repeat || useEditor.getState().playerOpen || copying.current) return;
+        if (e.shiftKey) void saveAsRef.current();
+        else void saveRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -238,6 +316,7 @@ export function App() {
   useEffect(() => {
     const onUnload = (e: BeforeUnloadEvent) => {
       const st = useEditor.getState();
+      if (copying.current) return e.preventDefault();
       if (!st.dirty && !st.saving) return;
       e.preventDefault();
       void st.saveNow(); // ja comeca a salvar: se o usuario cancelar o fechamento, o disco fica em dia
@@ -284,6 +363,7 @@ export function App() {
   const file: FileActions = {
     entries,
     save: saveAll,
+    saveAs,
     goHome: () => {
       setHome(true);
       void refresh();
@@ -311,12 +391,12 @@ export function App() {
       if (!(await leaveCurrent())) return;
       await run('Duplicando…', () => store.duplicate(cur.projectName!, name));
     },
-    exportPackage: async () => {
+    exportPackage: async (format) => {
       const ref = useEditor.getState().projectName;
       if (!ref || !(await leaveCurrent())) return;
       setBusy('Preparando o arquivo…');
       try {
-        const done = await store.exportPackage(ref, shareLayout());
+        const done = await store.exportPackage(ref, shareLayout(), format);
         if (done) {
           const size = (done.size / 1048576).toFixed(1).replace('.', ',');
           useEditor.getState().setStatus(`Projeto completo em ${done.file} (${size} MB).`);
@@ -427,7 +507,7 @@ export function App() {
   return (
     <ReactFlowProvider>
       <WorkbenchCtx.Provider value={ctx}>
-        <div className="app">
+        <div className="app" inert={busy === COPYING}>
           <TopBar
             file={file}
             errorCount={errorCount}
@@ -450,6 +530,7 @@ export function App() {
         <QuickAddHost />
         <ContextMenuHost />
         <PopoutHost />
+        {busy === COPYING && <SavingCopy />}
       </WorkbenchCtx.Provider>
       {s.playerOpen && <Player project={project} assetUrl={assetUrl} onClose={() => s.setPlayerOpen(false)} onSaveTrail={(state) => saveTrail(project, state)} />}
       <DialogHost />

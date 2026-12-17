@@ -29,7 +29,7 @@ export type VNEdgeData = {
   points: Pt[];
   /** fio no caminho que a previa acabou de tocar (ou "animar todos") */
   live: boolean;
-  /** ordem em entradas multiplas (1, 2, ...) */
+  /** ordem nas saídas de fluxo ou em entradas múltiplas de dados (1, 2, ...) */
   order?: number;
   /** a faca esta passando por cima (sera cortado ao soltar) */
   cut?: boolean;

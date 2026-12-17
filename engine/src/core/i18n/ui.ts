@@ -11,6 +11,7 @@ const TEXTS = {
   language: row('Idioma', 'Language', 'Idioma'),
   // botoes e telas
   back: row('Voltar', 'Back', 'Volver'),
+  closeGame: row('Fechar o jogo', 'Close game', 'Cerrar el juego'),
   continue: row('Continuar', 'Continue', 'Continuar'),
   save: row('Salvar', 'Save', 'Guardar'),
   load: row('Carregar', 'Load', 'Cargar'),

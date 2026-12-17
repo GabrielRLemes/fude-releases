@@ -11,6 +11,7 @@ import { validStageLook } from './fx/look';
 import { isHexColor } from './fx/transitions';
 import { getDef } from './catalog';
 import { findNode } from './graph';
+import { resolveMenuAction } from './menu';
 import { SAVE_VERSION, type SaveRecord } from './systems/api';
 import type { GraphRef, Project, ScreenName } from './types';
 
@@ -33,6 +34,18 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
   const state = save.state;
   if (!state || state.v !== 1) return 'Estado do save inválido.';
   const validRef = (r: GraphRef) => typeof r?.graphId === 'string' && typeof r.nodeId === 'string';
+  if (state.fronts !== undefined) {
+    const error = 'Caminho pendente do save inválido.';
+    if (!Array.isArray(state.fronts) || !state.fronts.length || state.blocker?.kind === 'end') return error;
+    const seen = new Set();
+    for (const ref of state.fronts) {
+      const found = validRef(ref) && findNode(project, ref);
+      if (!found || seen.has(found.node) || (ref.graphId === state.cursor?.graphId && ref.nodeId === state.cursor.nodeId)) return error;
+      const def = getDef(found.node.type);
+      if (!def || def.pure || def.config) return error;
+      seen.add(found.node);
+    }
+  }
   const validArgs = (args: unknown) => args === undefined || (!!args && typeof args === 'object'
     && !Array.isArray(args) && Object.values(args).every(v => typeof v === 'string'));
   if ((state.lang !== undefined && typeof state.lang !== 'string')
@@ -105,6 +118,20 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
       return 'Cartão ausente no save.';
     }
   }
+  if (b?.kind === 'screen') {
+    if (!b.ref || !validRef(b.ref) || !Array.isArray(b.results)) return 'Tela do save inválida.';
+    if (b.buttonId !== undefined) {
+      if (typeof b.buttonId !== 'string' || state.cursor?.graphId !== b.ref.graphId || state.cursor.nodeId !== b.ref.nodeId)
+        return 'Botão do save inválido.';
+      const action = resolveMenuAction(project, b.ref, b.buttonId);
+      if (action.kind !== 'screen' || action.block.screen !== b.screen
+        || action.block.results.length !== b.results.length
+        || !b.results.every((r, i) => r?.id === action.block.results[i]?.id && typeof r.label === 'string'))
+        return 'A história mudou: a ação do botão do menu mudou.';
+    } else if (b.screen !== 'mainMenu' && findNode(project, b.ref)?.node.type === 'mainMenu') {
+      return 'Falta o botão do menu no save.';
+    }
+  }
   if (save.revision === project.meta.revision) return null;
 
   const exists = (ref: GraphRef | null | undefined) => !ref || !!findNode(project, ref);
@@ -116,7 +143,7 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
     if (!found) return 'A história mudou: o ponto do save não existe mais.';
     if (state.cursor?.graphId !== b.ref.graphId || state.cursor.nodeId !== b.ref.nodeId)
       return 'O cursor do save não corresponde ao bloqueante.';
-    const types = b.kind === 'screen' ? [SCREEN_NODE_TYPES[b.screen]] : BLOCKER_NODE_TYPES[b.kind] ?? [];
+    const types = b.kind === 'screen' ? [b.buttonId !== undefined ? 'mainMenu' : SCREEN_NODE_TYPES[b.screen]] : BLOCKER_NODE_TYPES[b.kind] ?? [];
     if (!types.includes(found.node.type)) return 'A história mudou: o tipo do node do save mudou.';
     if (b.kind === 'choice') {
       const ids = new Set(
@@ -124,7 +151,7 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
       );
       if (!b.options.every((o) => ids.has(o.id))) return 'A história mudou: opções da escolha foram removidas.';
     }
-    if (b.kind === 'screen') {
+    if (b.kind === 'screen' && b.buttonId === undefined) {
       const ids = new Set(getDef(found.node.type)?.outputs(found.node.data).map(s => s.id));
       if (!b.results.every(r => ids.has(b.screen === 'mainMenu' ? `out:${r.id}` : r.id)))
         return 'A história mudou: opções da tela foram removidas.';

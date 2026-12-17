@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createEmptyProject } from '../core/demo';
+import { bareProject } from './edit/testProject';
 import { activeGraph, useEditor } from './store';
 
 const state = useEditor.getState;
@@ -9,7 +10,7 @@ const add = (type: string) => state().addNode(type, at)!;
 const flow = (source: string, target: string) => ({ source, target, sourceHandle: 'out', targetHandle: 'in' });
 beforeEach(() => {
   useEditor.setState({ store: useEditor.getInitialState().store });
-  state().openProject('teste', createEmptyProject());
+  state().openProject('teste', bareProject());
 });
 
 it('apagar e desfazer restaura a ordem das entradas multi, fios incidentes e explícitos', () => {
@@ -69,7 +70,7 @@ it('moldura leva só os nodes indicados e não invalida a prévia', () => {
   expect(state().editVersion).toBe(0);
 });
 
-it('cria, troca, religa e insere no fio sem deixar passos intermediários', () => {
+it('cria ramos, religa e insere só no fio indicado sem mudar a ordem', () => {
   const graphId = graph().id;
   const start = graph().nodes[0]!.id;
   const end = { nodeId: start, handleId: 'out', side: 'source' } as const;
@@ -78,18 +79,44 @@ it('cria, troca, religa e insere no fio sem deixar passos intermediários', () =
   state().undo();
   expect(graph().nodes).toHaveLength(1);
   state().redo();
-  const b = add('scene');
-  expect(state().replacedBy(graphId, flow(start, b))).toEqual(graph().edges[0]);
-  const edge = state().connect(graphId, flow(start, b))!;
-  expect(graph().edges).toHaveLength(1);
-  expect(state().reconnect(graphId, edge, flow(start, a))).toBe(edge);
+  const edge = graph().edges[0]!.id;
+  const b = state().connectNew('scene', at, end)!;
+  expect(state().replacedBy(graphId, flow(start, b))).toBeNull();
+  const same = state();
+  state().connect(graphId, flow(start, b));
+  state().reconnect(graphId, edge, flow(start, b));
+  expect(state()).toBe(same);
+  const c = add('dialogue');
+  expect(state().reconnect(graphId, edge, flow(start, c))).toBe(edge);
+  expect(graph().edges).toMatchObject([flow(start, c), flow(start, b)]);
   state().setEdgePoints(graphId, edge, [at]);
   const before = graph();
-  expect(state().insertOnEdge(graphId, b, edge)).toBe(true);
-  expect(graph().edges).toEqual(expect.arrayContaining([expect.objectContaining(flow(start, b)), expect.objectContaining(flow(b, a))]));
+  expect(state().insertOnEdge(graphId, a, edge)).toBe(true);
+  expect(graph().edges).toMatchObject([flow(start, a), flow(start, b), flow(a, c)]);
   expect(graph().edges.every(e => !e.points)).toBe(true);
   state().undo();
   expect(graph()).toEqual(before);
+});
+
+it('a entrada de estilo continua substituindo um único fio', () => {
+  const graphId = graph().id;
+  const target = add('dialogue');
+  const style = (source: string) => ({ source, target, sourceHandle: 'value', targetHandle: 'style' });
+  const edge = state().connect(graphId, style(add('textStyle')));
+  const second = style(add('textStyle'));
+  expect(state().replacedBy(graphId, second)?.id).toBe(edge);
+  state().connect(graphId, second);
+  expect(graph().edges).toMatchObject([second]);
+});
+
+it('apagar corta os fios, sem religar os vizinhos', () => {
+  const { id, nodes } = graph();
+  const start = nodes[0]!.id;
+  const a = add('scene'), b = add('dialogue');
+  state().connect(id, flow(start, a));
+  state().connect(id, flow(a, b));
+  state().deleteNodes(id, [a]);
+  expect(graph().edges).toEqual([]);
 });
 
 it('cola em outro capítulo e desfaz após salvar sem voltar a revisão', async () => {
@@ -116,8 +143,8 @@ it('cola em outro capítulo e desfaz após salvar sem voltar a revisão', async 
 
 it('importa imagem, áudio e vídeo juntos e desfaz em um passo', async () => {
   useEditor.setState({ store: { ...state().store, uploadAsset: async (_, f) =>
-    ({ file: f.name, kind: f.name as 'image' | 'audio' | 'video' }) } });
-  await state().importFilesAsNodes(['image', 'audio', 'video'].map(name => ({ name } as File)), at);
+    ({ file: f.name, kind: f.name.split('.')[0] as 'image' | 'audio' | 'video' }) } });
+  await state().importFilesAsNodes([new File(['GIF89a'], 'image.gif'), new File(['x'], 'audio.mp3'), new File(['0000ftypmp42'], 'video.mp4')], at);
   expect(state().project!.assets).toHaveLength(3);
   expect(graph().nodes.map(n => n.type)).toEqual(['start', 'background', 'playAudio']);
   expect(graph().nodes[1]!.data.assetId).toBe(state().project!.assets[0]!.id);

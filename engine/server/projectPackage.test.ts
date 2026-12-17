@@ -77,6 +77,23 @@ describe('Pacote .feng', () => {
     expect(() => read({ 'A.feng': json, 'a.feng': json })).toThrow(/duplicada/);
   });
 
+  it('só aceita diretórios previstos, vazios e sem links, e proíbe misturar layouts', () => {
+    const project = createEmptyProject();
+    project.folders = ['Arte/Vazia'];
+    project.assets.push({ id: 'a', name: 'A', file: png, kind: 'image', folder: 'Arte' });
+    const entries = { 'x.feng': Buffer.from(JSON.stringify(project)), 'assets/Arte/A.png': Buffer.from('a') };
+    const empty: Zippable = { 'assets/Arte/Vazia/': [Buffer.alloc(0), { level: 0, attrs: 0x10 }] };
+    expect(read({ ...entries, ...empty }).assets.get(png)?.toString()).toBe('a');
+    expect(read({ ...entries, 'assets/Arte/': Buffer.alloc(0) }).assets.get(png)?.toString()).toBe('a');
+    for (const name of ['assets/Outra/', 'assets/../', 'assets/CON.txt/', 'assets/A:ads/', 'assets/Arte. /', 'assets//']) {
+      expect(() => read({ ...entries, [name]: [Buffer.alloc(0), { level: 0 }] })).toThrow();
+    }
+    expect(() => read({ ...entries, 'assets/Arte/': Buffer.from('x') })).toThrow(/Pasta/);
+    expect(() => read({ ...entries, 'assets/Arte/': [Buffer.alloc(0), { level: 0, attrs: 0xa1ff0000 }] })).toThrow(/Links/);
+    expect(() => read({ ...entries, 'assets/Arte/a.png': Buffer.from('b') })).toThrow(/duplicada/);
+    expect(() => read({ ...entries, ['assets/' + png]: Buffer.from('a') })).toThrow(/extras/);
+  });
+
   it('limita entradas, tamanho anunciado e saída real do deflate', () => {
     expect(() => read({ 'x.feng': json }, b => b.writeUInt16LE(20001, b.length - 12))).toThrow(/Quantidade/);
     expect(() => read({ 'x.feng': json }, (b, c) => {

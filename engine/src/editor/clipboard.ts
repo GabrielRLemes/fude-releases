@@ -137,6 +137,7 @@ export function parseFragment(text: string): Fragment | null {
       for (const s of def.inputs(n.data)) sockets.set(key(n.id, 'in', s.id), s);
       for (const s of def.outputs(n.data)) sockets.set(key(n.id, 'out', s.id), s);
     }
+    const flow = new Set<string>();
     for (const e of f.edges) {
       const from = key(e.source, 'out', e.sourceHandle);
       const to = key(e.target, 'in', e.targetHandle);
@@ -144,8 +145,11 @@ export function parseFragment(text: string): Fragment | null {
       if (!out || !input || e.source === e.target || out.kind !== input.kind || out.dataType !== input.dataType ||
           (e.order !== undefined && !Number.isFinite(e.order)) ||
           (e.points !== undefined && (!Array.isArray(e.points) || edgePoints(e).length !== e.points.length))) return null;
-      if (out.kind === 'flow') sockets.delete(from);
-      else if (!input.multi) sockets.delete(to);
+      if (out.kind === 'flow') {
+        const pair = JSON.stringify([from, to]);
+        if (flow.has(pair)) return null;
+        flow.add(pair);
+      } else if (!input.multi) sockets.delete(to);
     }
     return f;
   } catch {

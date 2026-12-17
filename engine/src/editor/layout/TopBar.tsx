@@ -8,7 +8,7 @@ import { askConfirm, askText, notify } from '../dialogs';
 import { usePrefs, UI_SCALE, type EdgeAnim, type EdgeShape, type GridStyle, type NodeShape } from '../prefs';
 import { FudeArt } from '../fude';
 import { PanelIcon } from '../icons';
-import { ArrowSquareOutIcon, ArrowUUpLeftIcon, ArrowUUpRightIcon, CheckCircleIcon, PlayIcon, SparkleIcon, WarningIcon, XCircleIcon } from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, ArrowUUpLeftIcon, ArrowUUpRightIcon, CaretDownIcon, CheckCircleIcon, PlayIcon, SparkleIcon, WarningIcon, XCircleIcon } from '@phosphor-icons/react';
 import { useEditor } from '../store';
 import { Menu, type MenuEntry } from './Menu';
 import { openPanel, closePanel, areaOf, isPoppable, PANEL_IDS, panelLabel, POPPABLE, WORKSPACES, type PanelId } from './model';
@@ -30,7 +30,8 @@ export interface FileActions {
   openFile: () => Promise<void>;
   open: (ref: string) => void;
   duplicate: () => Promise<void>;
-  exportPackage: () => Promise<void>;
+  exportPackage: (format: 'feng' | 'zip') => Promise<void>;
+  saveAs: () => Promise<void>;
   save: () => Promise<void>;
   reveal: (ref?: string) => void;
 }
@@ -48,6 +49,16 @@ export function TopBar({ file, errorCount, warnCount }: {
   const total = errorCount + warnCount;
 
   const recent = file.entries.filter((e) => !e.missing).slice(0, 8);
+  const state = s.saving ? 'Salvando…' : s.dirty ? 'Alterações pendentes' : 'Salvo';
+  const saveOptions = (): MenuEntry[] => [
+    { label: 'Salvar como…', kbd: 'Ctrl+Shift+S', disabled: !s.store.desktop, onClick: () => void file.saveAs(),
+      title: 'Cria uma cópia em outra pasta e continua a edição nela.' },
+    { label: 'Exportar arquivo único (.feng)…', disabled: !s.store.desktop, onClick: () => void file.exportPackage('feng'),
+      title: 'Para levar o projeto completo a outro computador em um só arquivo.' },
+    { label: 'Exportar pasta organizada (.zip)…', disabled: !s.store.desktop, onClick: () => void file.exportPackage('zip'),
+      title: 'Para extrair o projeto com os nomes e as pastas do painel Arquivos.' },
+    { label: 'Mostrar na pasta', disabled: !s.store.desktop, onClick: () => file.reveal() },
+  ];
   const arquivo = (): MenuEntry[] => [
     { label: 'Tela inicial', onClick: file.goHome },
     { sep: true },
@@ -58,9 +69,8 @@ export function TopBar({ file, errorCount, warnCount }: {
     ...recent.map((e) => ({ label: e.title, title: e.location, checked: e.ref === s.projectName, onClick: () => file.open(e.ref) })),
     { sep: true },
     { label: 'Salvar', kbd: 'Ctrl+S', disabled: s.saving, onClick: () => void file.save() },
+    ...saveOptions(),
     { label: 'Duplicar projeto…', onClick: () => void file.duplicate() },
-    { label: `Compartilhar projeto (.${BRAND.projectExt})…`, title: 'Um arquivo só, com tudo: história, imagens, sons, vídeos e a arrumação dos painéis', disabled: !s.store.desktop, onClick: () => void file.exportPackage() },
-    { label: 'Mostrar na pasta', disabled: !s.store.desktop, onClick: () => file.reveal() },
     { label: 'Abrir pasta de projetos', disabled: !desktop.isDesktop, onClick: () => void desktop.openProjectsFolder() },
     { sep: true },
     { label: 'Recarregar', kbd: 'Ctrl+R', onClick: () => void desktop.reload() },
@@ -214,7 +224,7 @@ export function TopBar({ file, errorCount, warnCount }: {
         <Menu label="Ajuda" items={ajuda} />
       </nav>
       <span className="sep" />
-      <span className="project">
+      <div className="project">
         <select
           value={s.projectName ?? ''}
           title="Projeto aberto"
@@ -226,14 +236,19 @@ export function TopBar({ file, errorCount, warnCount }: {
           ))}
           <option value={HOME}>Tela inicial…</option>
         </select>
-        <button
-          className={`ghost save-state ${s.saving ? 'saving' : s.dirty ? 'dirty' : ''}`}
-          title="Salvar agora (Ctrl+S). O projeto também salva sozinho 2 s depois de cada mudança."
-          onClick={() => void file.save()}
-        >
-          <span className="lbl">{s.saving ? 'Salvando…' : s.dirty ? 'Alterações pendentes' : 'Salvo'}</span>
-        </button>
-      </span>
+        <div className="save-group">
+          <button
+            className={`save-state ${s.saving ? 'saving' : s.dirty ? 'dirty' : ''}`}
+            title={`${state} · Salvar agora (Ctrl+S). O projeto também salva sozinho 2 s depois de cada mudança.`}
+            aria-label={`Salvar · ${state}`}
+            disabled={s.saving}
+            onClick={() => void file.save()}
+          >
+            Salvar <span className="lbl">{state}</span>
+          </button>
+          <Menu label={<CaretDownIcon size={13} weight="bold" />} items={saveOptions} className="icon save-options" title="Salvar como, exportar ou mostrar na pasta" />
+        </div>
+      </div>
       <span className="sep" />
       <button
         className="ghost icon undo"
@@ -349,6 +364,7 @@ Ctrl+Espaço — maximizar / restaurar o painel sob o mouse
 Arrastar uma aba — juntar a outras abas, dividir um painel ou soltar no meio para flutuar · Esc cancela
 Clique direito na aba — as mesmas ações sem arrastar
 Ctrl+S — salvar
+Ctrl+Shift+S — salvar como e continuar na cópia
 Ctrl+= / Ctrl+- / Ctrl+0 — escala da interface
 Duplo-clique no fio — criar ponto de dobra (arraste para mover; duplo-clique ou botão direito remove)
 Duplo-clique no título do node — recolher / expandir

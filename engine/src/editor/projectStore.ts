@@ -21,9 +21,10 @@ export interface ProjectStore {
   pack(ref: string, editor?: string): Promise<void>;           // deixa o .feng da pasta em dia
   resolve(ref: string, keep: 'mine' | 'file'): Promise<string>; // conflito: ref a abrir; a outra versão fica guardada
   create(name: string, project: Project, where: 'default' | 'pick'): Promise<string | null>; // pick = diálogo de pasta
-  openFile(): Promise<string | null>;              // diálogo "Abrir projeto" (.feng ou .zip antigo); arquivo avulso vira projeto na pasta padrão
+  openFile(): Promise<string | null>;              // diálogo "Abrir projeto" (.feng ou .zip); arquivo avulso vira projeto na pasta padrão
   duplicate(ref: string, name: string): Promise<string>;      // projectId novo
-  exportPackage(ref: string, editor?: string): Promise<{ file: string; size: number; missing: number } | null>; // diálogo salvar .feng completo
+  saveAs(ref: string, project: Project, editor?: string): Promise<string | null>; // ref da cópia em nova pasta, ou null se cancelar
+  exportPackage(ref: string, editor?: string, format?: 'feng' | 'zip'): Promise<{ file: string; size: number; missing: number } | null>; // .feng completo ou .zip organizado
   recover(ref: string, from: RecoverFrom): Promise<Project>;
   forget(ref: string): Promise<void>;              // tira dos recentes (não apaga nada)
   reveal(ref: string): Promise<void>;              // mostra a pasta no Explorer
@@ -71,6 +72,7 @@ export const httpProjectStore: ProjectStore = {
   recover: (ref, from) => post<Project>(encodeURIComponent(ref) + '/recover', { from }),
   forget: ref => post<void>(encodeURIComponent(ref) + '/forget'),
   openFile: desktop.openFile,
+  saveAs: desktop.saveAs,
   exportPackage: desktop.exportPackage,
   async pack(ref, editor) {
     await check(await fetch('/api/projects/' + encodeURIComponent(ref) + '/pack', { method: 'POST', headers: WRITE_HEADERS, body: editor ?? '' }));

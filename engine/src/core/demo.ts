@@ -176,9 +176,14 @@ export function createDemoProject(): Project {
 
 export function createEmptyProject(title = 'Novo projeto'): Project {
   const s = new GraphBuilder(newId('g'), 'História', 'story');
-  s.node('start', {}, { x: 0, y: 0 });
+  s.chain(
+    s.node('start', {}, { x: 0, y: 0 }),
+    s.node('scene', { name: 'Cena 1', enterFx: 'none' }),
+    s.node('dialogue', { text: 'Aqui começa a sua história.' }),
+    s.node('end'),
+  );
   const y = new GraphBuilder(newId('g'), 'Sistema', 'system');
-  y.node('gameBoot', {}, { x: 0, y: 0 });
+  y.link(y.node('gameBoot', {}, { x: 0, y: 0 }), y.node('mainMenu', { title }));
   return {
     formatVersion: 1,
     meta: { projectId: globalThis.crypto.randomUUID(), title, resolution: { w: 1280, h: 720 }, revision: 1 },

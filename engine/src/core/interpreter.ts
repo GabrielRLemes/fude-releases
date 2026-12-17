@@ -1,8 +1,12 @@
 // Interpretador puro (D7 + R1.4/R1.6/R1.9). Nao toca armazenamento nem DOM.
 // advance() resolve o bloqueante atual com a entrada do host e executa ate o proximo bloqueante.
 
+import { getDef } from './catalog';
+import { flowOrder, replaceFront } from './flow';
+import { menuReturn, resolveMenuAction } from './menu';
 import { uiText } from './i18n/ui';
-import type { TrailStep } from './trail';
+import { optionExit, type TrailStep } from './trail';
+export { optionExit } from './trail';
 import { cardOf, cardSeconds } from './cards';
 import { isPlace, isReveal, MAX_TEXTS, textDuration, textName, textOptions } from './text/stageText';
 import { pullInputs } from './data';
@@ -14,7 +18,7 @@ import { CAMERA_LIMITS, clampCamera, frameCharacter } from './fx/camera';
 import { LOOK_PRESETS, normalizeLook } from './fx/look';
 import { isHexColor, transitionDef } from './fx/transitions';
 import { normalizeQuickEffect } from './fx/registry';
-import { bootRef, findNode, graphById, nextOf, variableById } from './graph';
+import { bootRef, condOf, findNode, graphById, targetsOf, variableById } from './graph';
 import type {
   AdvanceInput,
   AdvanceResult,
@@ -56,7 +60,10 @@ export const DEFAULT_MAX_STEPS = 5000;
 export interface AdvanceOptions {
   trace?: boolean;
   /** Busca do editor. Retornar false encerra este ramo antes de executar o node. */
-  visitNode?: (ref: GraphRef, vars: RunState['vars'], resumed: boolean) => boolean;
+  visitNode?: (ref: GraphRef, vars: RunState['vars'], resumed: boolean, state: RunState) => boolean;
+  /** Pesquisa passo a passo, sem percorrer páginas que não mudam o fluxo. */
+  singleStep?: boolean;
+  skipPages?: boolean;
   /** limite de nodes executados neste advance (protecao contra loop sem bloqueante) */
   maxSteps?: number;
   /** para quando ESTE node for executado (usado pelo replay do preview) */
@@ -184,11 +191,9 @@ function evalClause(project: Project, vars: Record<string, VarValue>, c: Clause)
 }
 
 export function evalCond(project: Project, vars: Record<string, VarValue>, cond: unknown): boolean {
-  if (!cond || typeof cond !== 'object') return true;
-  const c = cond as Partial<{ all: Clause[]; any: Clause[] }>;
-  if (Array.isArray(c.all)) return c.all.every((cl) => evalClause(project, vars, cl));
-  if (Array.isArray(c.any)) return c.any.length === 0 || c.any.some((cl) => evalClause(project, vars, cl));
-  return true;
+  const { mode, clauses } = condOf(cond);
+  const ok = (cl: Clause) => evalClause(project, vars, cl);
+  return !clauses.length || (mode === 'all' ? clauses.every(ok) : clauses.some(ok));
 }
 
 // ---------------------------------------------------------------- helpers
@@ -301,10 +306,8 @@ export const itemsOf = (node: GNode, key: string): Items =>
   Array.isArray(node.data[key]) ? (node.data[key] as Items).filter((i) => i && typeof i.id === 'string') : [];
 
 function traceCondition(project: Project, vars: RunState['vars'], cond: unknown): NonNullable<TrailStep['cond']> {
-  const c = cond as { all?: Clause[]; any?: Clause[] } | null;
-  const mode = !Array.isArray(c?.all) && Array.isArray(c?.any) ? 'any' : 'all';
-  const list = c?.[mode];
-  const clauses = (Array.isArray(list) ? list : []).map(cl => {
+  const { mode, clauses: list } = condOf(cond);
+  const clauses = list.map(cl => {
     const def = variableById(project, cl.varId);
     return { varId: cl.varId, name: def?.name ?? cl.varId, op: cl.op, want: cl.value,
       have: vars[cl.varId] ?? def?.default ?? '—', ok: evalClause(project, vars, cl) };
@@ -342,13 +345,85 @@ function errorBlocker(ref: GraphRef | null, message: string): Blocker {
 
 // ---------------------------------------------------------------- execucao de um node
 
-type StepResult = { next: GraphRef | null; block?: undefined } | { block: Blocker; next?: undefined };
+const looseEnd = (ref: GraphRef, node: GNode): Blocker =>
+  errorBlocker(ref, `A história para em “${getDef(node.type)?.label ?? node.type}”: a saída não está ligada. Ligue em outro node ou em Fim.`);
+
+type StepResult = { next: GraphRef[]; block?: undefined } | { block: Blocker; next?: undefined };
+
+/** Palco vazio e sem música: nova partida e volta ao menu depois do fim. */
+function clearStage(state: RunState, motion: StageMotion) {
+  Object.assign(state, { background: null, characters: [], music: null } satisfies Partial<RunState>);
+  delete state.texts;
+  delete state.look;
+  delete state.particles;
+  delete state.light;
+  delete state.mask;
+  delete state.camera;
+  // nada do que este avanco ja tinha feito na partida anterior entra nem sai na nova
+  for (const key of Object.keys(motion)) delete motion[key as keyof StageMotion];
+  Object.assign(motion, { entering: [], exiting: [], reset: true } satisfies StageMotion);
+}
+
+function resetGame(project: Project, target: GraphRef, state: RunState, events: GameEvent[], motion: StageMotion, step?: TrailStep) {
+  delete state.fronts;
+  const fresh = newRunState(project, null);
+  if (step) for (const def of project.variables) {
+    const from = state.vars[def.id] ?? def.default;
+    if (from !== def.default)
+      (step.changes ??= []).push({ varId: def.id, name: def.name, from, to: def.default });
+  }
+  Object.assign(state, fresh);
+  state.route = { start: { graphId: target.graphId, nodeId: target.nodeId }, picks: [] };
+  delete state.sceneRef;
+  clearStage(state, motion);
+  events.push({ type: 'newGame', ref: target });
+}
+
+function sceneDelay(d: GNode['data']) {
+  const enter = SCREEN_FX.includes(d.enterFx as ScreenEffect['kind']);
+  const duration = enter ? Math.max(0.05, num(d.enterDuration, 0.8)) : 0;
+  return { duration, hold: Math.max(0, num(d.startDelay, 0)) + (d.waitTransition === true ? duration : 0) };
+}
+
+function moveDuration(node: GNode) {
+  const [min, max] = CAMERA_LIMITS.duration;
+  return Math.min(max, Math.max(min, num(node.data.duration, node.type === 'camera' ? 0.8 : 0.6)));
+}
+
+/** Consulta sem efeitos. Reavaliar após cada mudança de variável ou de elenco. */
+export function willBlock(project: Project, state: RunState, ref: GraphRef): boolean {
+  const found = findNode(project, ref);
+  if (!found) return true;
+  const { graph, node } = found;
+  const d = node.data;
+  const present = () => state.characters.some(c => c.characterId === d.characterId);
+  switch (node.type) {
+    case 'scene': return sceneDelay(d).hold > 0;
+    case 'background': {
+      const t = transitionOf(d.transition);
+      return d.waitTransition === true && t.kind !== 'none' && t.duration > 0;
+    }
+    case 'camera':
+    case 'moveCharacter':
+      return d.waitMove === true && moveDuration(node) > 0 &&
+        ((node.type === 'camera' && (d.mode === 'point' || d.mode === 'reset')) || present());
+    case 'animate': {
+      const camera = d.target === 'camera';
+      return d.waitMove === true && (camera || present()) &&
+        (normalizeKeys(d.keys, camera ? 'camera' : 'character').at(-1)?.t ?? 0) > 0;
+    }
+    case 'credits': return !!cardOf(graph, node);
+    case 'choice': return itemsOf(node, 'options').some(o => evalCond(project, state.vars, o.cond))
+      || !targetsOf(graph, node.id, 'fallback').length;
+    default: return !!getDef(node.type)?.blocking;
+  }
+}
 
 function execNode(project: Project, graph: Graph, node: GNode, state: RunState, events: GameEvent[], motion: StageMotion, resumed = false, step?: TrailStep): StepResult {
   const ref: GraphRef = { graphId: graph.id, nodeId: node.id };
   const out = (handle = 'out') => {
-    const next = nextOf(graph, node.id, handle);
-    if (step && next) step.exit = handle;
+    const next = targetsOf(graph, node.id, handle);
+    if (step && next.length) step.exit = handle;
     return next;
   };
   const d = node.data;
@@ -374,17 +449,16 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         state.background = { assetId: bg, name, transition: { kind: 'none', duration: 0 } };
       }
       const enter = String(d.enterFx ?? 'none');
-      let hold = Math.max(0, num(d.startDelay, 0));
-      if (SCREEN_FX.includes(enter as ScreenEffect['kind'])) {
+      const { duration, hold } = sceneDelay(d);
+      if (duration) {
         const effect: ScreenEffect = {
           kind: enter as ScreenEffect['kind'],
           intensity: Math.min(1, Math.max(0, num(d.enterIntensity, 1))),
-          duration: Math.max(0.05, num(d.enterDuration, 0.8)),
+          duration,
         };
         const color = strOrNull(d.enterColor);
         if (color) effect.color = color;
         events.push({ type: 'screenEffect', effect });
-        if (d.waitTransition === true) hold += effect.duration;
       }
       // a cena so comeca de fato depois da transicao/espera (caixa de dialogo some)
       if (hold > 0) return { block: { kind: 'wait', ref, seconds: Math.round(hold * 100) / 100 } };
@@ -394,7 +468,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
     case 'jump': {
       const target = d.target as GraphRef | null;
       if (!target || !findNode(project, target)) return { block: errorBlocker(ref, 'Ir para cena: destino inexistente.') };
-      return { next: target };
+      return { next: [target] };
     }
 
     case 'titleCard':
@@ -485,8 +559,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
     case 'camera':
     case 'moveCharacter': {
       const camera = node.type === 'camera';
-      const [min, max] = CAMERA_LIMITS.duration;
-      const duration = Math.min(max, Math.max(min, num(d.duration, camera ? 0.8 : 0.6)));
+      const duration = moveDuration(node);
       const ease: MoveEase = d.ease === 'linear' || d.ease === 'in' || d.ease === 'out' ? d.ease : 'smooth';
       let x = num(d.x, 50);
       let y = num(d.y, camera ? 50 : 100);
@@ -659,7 +732,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       const options = visibleOptions(project, state, node, step);
       if (options.length === 0) {
         const fb = out('fallback');
-        if (fb) return { next: fb };
+        if (fb.length) return { next: fb };
         events.push({ type: 'error', ref, message: 'Escolha sem opções visíveis e sem saída "nenhuma visível".' });
         return { block: errorBlocker(ref, 'Escolha sem opções visíveis.') };
       }
@@ -768,26 +841,8 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       const target = d.target as GraphRef | null;
       if (!target || findNode(project, target)?.node.type !== 'start')
         return { block: errorBlocker(ref, 'Novo jogo: história (Início) não definida.') };
-      const fresh = newRunState(project, null);
-      if (step) for (const def of project.variables) {
-        const from = state.vars[def.id] ?? def.default;
-        if (from !== def.default)
-          (step.changes ??= []).push({ varId: def.id, name: def.name, from, to: def.default });
-      }
-      Object.assign(state, fresh);
-      state.route = { start: { graphId: target.graphId, nodeId: target.nodeId }, picks: [] };
-      delete state.sceneRef;
-      delete state.texts;
-      delete state.look;
-      delete state.particles;
-      delete state.light;
-      delete state.mask;
-      delete state.camera;
-      // nada do que este avanco ja tinha feito na partida anterior entra nem sai na nova
-      for (const key of Object.keys(motion)) delete motion[key as keyof StageMotion];
-      Object.assign(motion, { entering: [], exiting: [], reset: true } satisfies StageMotion);
-      events.push({ type: 'newGame', ref: target });
-      return { next: target };
+      resetGame(project, target, state, events, motion, step);
+      return { next: [target] };
     }
 
     case 'continueGame':
@@ -810,45 +865,28 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       return { block: { kind: 'screen', ref, screen: 'quit', results: [], data: {} } };
 
     default:
-      return { block: errorBlocker(ref, `Node "${node.type}" não pode ser executado no fluxo.`) };
+      return { block: errorBlocker(ref, `“${getDef(node.type)?.label ?? node.type}” não pode ser executado no fluxo.`) };
   }
-}
-
-/** Busca de rotas. Executa a mesma regra do jogo, sem copiar ou reter o palco do ramo anterior. */
-export function traceFlow(project: Project, ref: GraphRef, vars: RunState['vars'], resumed: boolean) {
-  const found = findNode(project, ref);
-  if (!found) return null;
-  const state = newRunState(project, ref);
-  state.vars = { ...vars };
-  const step: TrailStep = { ref, type: found.node.type, exit: null };
-  const result = execNode(project, found.graph, found.node, state, [], { entering: [], exiting: [] }, resumed, step);
-  if (result.next && !step.exit) step.jumpTo = result.next;
-  return { step, vars: state.vars, ...result };
 }
 
 // ---------------------------------------------------------------- resolucao do bloqueante
 
-/** Saída de uma opção já validada pelo jogo ou enumerada pelo explorador. */
-export function optionExit(b: Extract<Blocker, { kind: 'choice' | 'screen' }>, id: string) {
-  return b.kind === 'choice' || b.screen === 'mainMenu' ? 'out:' + id : id;
-}
-
-function resolveBlocker(project: Project, state: RunState, input: AdvanceInput, events: GameEvent[], motion: StageMotion): GraphRef | null | Blocker {
+function resolveBlocker(project: Project, state: RunState, input: AdvanceInput, events: GameEvent[], motion: StageMotion, skipPages?: boolean): GraphRef[] | Blocker {
   const b = state.blocker;
-  if (!b) return state.cursor;
+  if (!b) return state.cursor ? [state.cursor] : [];
   const ref = b.ref;
-  if (!ref) return null;
+  if (!ref) return [];
   const graph = graphById(project, ref.graphId);
   if (!graph) return errorBlocker(ref, 'Grafo do bloqueante não existe mais.');
 
   switch (b.kind) {
     case 'dialogue':
-      return nextOf(graph, ref.nodeId, 'out');
+      return targetsOf(graph, ref.nodeId, 'out');
     case 'wait':
       if (b.card) {
         motion.card = { enter: false, out: b.card, same: false };
         const page = b.card.page;
-        if (page) {
+        if (page && !skipPages) {
           const node = graph.nodes.find(n => n.id === ref.nodeId);
           if (node?.type === 'credits' && Array.isArray(node.data.pages) && node.data.pages[page.index]) {
             const card = cardOf(graph, node, s => interpolate(project, state.vars, s, graph.name), page.index + 1);
@@ -859,7 +897,7 @@ function resolveBlocker(project: Project, state: RunState, input: AdvanceInput, 
           }
         }
       }
-      return b.resume === 'self' ? { ...ref } : nextOf(graph, ref.nodeId, 'out');
+      return b.resume === 'self' ? [{ ...ref }] : targetsOf(graph, ref.nodeId, 'out');
     case 'choice': {
       if (input.kind !== 'choose') return b; // continua esperando
       const node = graph.nodes.find((n) => n.id === ref.nodeId);
@@ -868,15 +906,34 @@ function resolveBlocker(project: Project, state: RunState, input: AdvanceInput, 
       if (!visible.some((o) => o.id === input.optionId)) return b;
       state.route?.picks.push({ ref, optionId: input.optionId });
       events.push({ type: 'choiceMade', ref, optionId: input.optionId });
-      return nextOf(graph, ref.nodeId, optionExit(b, input.optionId));
+      return targetsOf(graph, ref.nodeId, optionExit(b, input.optionId));
     }
-    case 'end':
-      return bootRef(project);
+    case 'end': {
+      delete state.fronts;
+      const boot = bootRef(project);
+      if (boot) {
+        clearStage(state, motion);
+        for (const channel of ['music', 'sfx', 'voice'] as const) events.push({ type: 'audio', action: 'stop', channel });
+      }
+      return boot ? [boot] : [];
+    }
     case 'screen': {
       if (input.kind !== 'screen') return b;
       if (!b.results.some((r) => r.id === input.result)) return b;
-      const handle = optionExit(b, input.result);
-      return nextOf(graph, ref.nodeId, handle);
+      if (b.screen === 'mainMenu') {
+        const action = resolveMenuAction(project, ref, input.result);
+        if (action.kind === 'wire') return action.targets.length ? action.targets : b;
+        if (action.kind === 'screen') return action.block;
+        if (!action.target) return errorBlocker(ref, 'Novo jogo: escolha um capítulo com Início.');
+        resetGame(project, action.target, state, events, motion);
+        return [action.target];
+      }
+      const targets = targetsOf(graph, ref.nodeId, input.result);
+      if (targets.length) return targets;
+      delete state.fronts;
+      const menu = b.buttonId !== undefined ? ref : menuReturn(project, ref);
+      if (!menu) return errorBlocker(ref, 'Adicione um Menu principal ou um Início do jogo para voltar.');
+      return [menu];
     }
     case 'error':
       return b;
@@ -904,26 +961,38 @@ function execute(project: Project, prev: RunState, input: AdvanceInput, opts: Ad
   const maxSteps = opts.maxSteps ?? DEFAULT_MAX_STEPS;
   let beforeTarget: RunState | null = null;
 
-  const resolved = resolveBlocker(project, state, input, events, motion);
+  const resolved = resolveBlocker(project, state, input, events, motion, opts.skipPages);
   if (isBlocker(resolved)) {
     // bloqueante continua (entrada invalida), muda de página ou erro
     state.blocker = resolved;
     return { state, events, path, stopped: false, beforeTarget, steps: 0 };
   }
   // atraso antes da fala terminou: o mesmo node roda de novo, agora sem esperar
-  const resumeSelf = prev.blocker?.kind === 'wait' && prev.blocker.resume === 'self' && resolved ? refKey(resolved) === refKey(prev.blocker.ref) : false;
+  const resumeSelf = prev.blocker?.kind === 'wait' && prev.blocker.resume === 'self';
   state.blocker = null;
-  let cursor: GraphRef | null = resolved;
+  let queue = state.fronts && prev.cursor ? replaceFront([prev.cursor, ...state.fronts], 0, resolved) : resolved;
+  let order: ReturnType<typeof flowOrder> | undefined;
   let steps = 0;
 
-  while (cursor) {
+  // Entre passos do editor, guarde a fila na ordem original. O próximo instantâneo
+  // pode estar no meio dela e precisa devolver os filhos à mesma posição.
+  function storeQueue() {
+    state.cursor = queue[0] ?? null;
+    if (queue.length > 1) state.fronts = queue.slice(1);
+    else delete state.fronts;
+  }
+
+  while (queue.length) {
+    const index = queue.length === 1 ? 0 : (order ??= flowOrder(project)).choose(queue, ref => willBlock(project, state, ref));
+    const cursor = queue[index]!;
     if (opts.stopBeforeLeavingGraph !== undefined && cursor.graphId !== opts.stopBeforeLeavingGraph) {
-      state.cursor = cursor;
+      storeQueue();
       return { state, events, path, stopped: false, beforeTarget, steps, leftTo: cursor };
     }
-    if (opts.visitNode && !opts.visitNode(cursor, state.vars, resumeSelf && steps === 0)) {
-      state.cursor = cursor;
-      return { state, events, path, stopped: false, beforeTarget, steps };
+    if (opts.visitNode) {
+      storeQueue();
+      if (!opts.visitNode(cursor, state.vars, resumeSelf && steps === 0, state))
+        return { state, events, path, stopped: false, beforeTarget, steps };
     }
     if (steps >= maxSteps) {
       const msg = `Mais de ${maxSteps} nodes sem pausa: provável loop sem fala/escolha.`;
@@ -939,7 +1008,10 @@ function execute(project: Project, prev: RunState, input: AdvanceInput, opts: Ad
       return { state, events, path, stopped: false, beforeTarget, steps };
     }
     const isTarget = !!opts.stopAt && opts.stopAt.graphId === cursor.graphId && opts.stopAt.nodeId === cursor.nodeId;
-    if (isTarget) beforeTarget = clone({ ...state, cursor });
+    if (isTarget) {
+      storeQueue();
+      beforeTarget = clone(state);
+    }
 
     path.push(cursor);
     steps += 1;
@@ -947,7 +1019,7 @@ function execute(project: Project, prev: RunState, input: AdvanceInput, opts: Ad
     const r = execNode(project, found.graph, found.node, state, events, motion, resumeSelf && steps === 1, step);
     if (step) {
       if (isTarget) step.exit = null;
-      else if (r.next && !step.exit) step.jumpTo = r.next;
+      else if (r.next?.length && !step.exit) step.jumpTo = r.next[0];
       trail!.push(step);
     }
     const last = events.at(-1);
@@ -957,29 +1029,41 @@ function execute(project: Project, prev: RunState, input: AdvanceInput, opts: Ad
       return { state, events, path, stopped: false, beforeTarget, steps };
     }
     if (r.block) {
-      state.blocker = r.block;
+      const from = prev.blocker;
+      const loop = from?.kind === 'screen' && from.screen === 'continue' && r.block.kind === 'screen'
+        && r.block.screen === 'continue' && refKey(from.ref) === refKey(r.block.ref);
+      state.blocker = loop ? errorBlocker(cursor, 'Sem partida salva. Ligue a saída “sem save” a um menu ou a Novo jogo.') : r.block;
       state.cursor = r.block.ref;
+      if (queue.length > 1 && r.block.kind !== 'end') state.fronts = replaceFront(queue, index, []);
+      else delete state.fronts;
       return { state, events, path, stopped: isTarget, beforeTarget, steps };
     }
-    cursor = r.next;
-    if (isTarget) {
-      state.cursor = cursor;
-      return { state, events, path, stopped: true, beforeTarget, steps };
+    queue = found.node.type === 'newGame' ? r.next : replaceFront(queue, index, r.next);
+    if (isTarget || (opts.singleStep && queue.length)) {
+      storeQueue();
+      return { state, events, path, stopped: isTarget, beforeTarget, steps };
     }
-    if (!cursor) {
-      const msg = `O fluxo termina em "${found.node.type}" sem um node Fim.`;
-      state.blocker = errorBlocker({ graphId: found.graph.id, nodeId: found.node.id }, msg);
+    if (!queue.length) {
+      delete state.fronts;
+      state.blocker = looseEnd({ graphId: found.graph.id, nodeId: found.node.id }, found.node);
       state.cursor = null;
       return { state, events, path, stopped: false, beforeTarget, steps };
     }
   }
-  state.cursor = null;
+  storeQueue();
+  // Fala, escolha ou tela sem fio na saída usada: sem isto o jogo parava numa tela vazia.
+  // As ferramentas do editor (stopOnError) leem cursor nulo como fim do caminho.
+  const stuck = !opts.stopOnError && !state.cursor && prev.blocker?.ref && findNode(project, prev.blocker.ref);
+  if (stuck) state.blocker = looseEnd(prev.blocker!.ref!, stuck.node);
   return { state, events, path, stopped: false, beforeTarget, steps };
 }
 
 /** Inicia o jogo pelo gameBoot (modo jogador). */
 export function startGame(project: Project): AdvanceOutcome {
-  return advance(project, newRunState(project), { kind: 'continue' });
+  const out = advance(project, newRunState(project), { kind: 'continue' });
+  // sem isto o Jogar abria uma tela preta, sem motivo
+  if (!bootRef(project)) out.state.blocker = errorBlocker(null, 'O jogo não tem “Início do jogo”. Adicione esse node num capítulo de sistema e ligue ao menu ou a Novo jogo.');
+  return out;
 }
 
 export type { Cond };

@@ -1,3 +1,4 @@
+import { flowKey } from './flow';
 import { choicePosition, followOption, type ChoicePicks } from './trail';
 import { findNode, graphById, startOf } from './graph';
 import { advance, DEFAULT_MAX_STEPS, frameOf, newRunState } from './interpreter';
@@ -94,7 +95,7 @@ export function walkChapter(project: Project, graphId: string,
       add(stuck ? 'stuck' : 'error', b.ref, events, { message: b.message });
       break;
     }
-    const key = JSON.stringify([refKey(b.ref), b.kind, b.kind === 'wait' && b.resume, card?.page?.index, state.vars, position, fresh]);
+    const key = flowKey(project, state, position, fresh);
     if (visited.has(key)) {
       add('stuck', b.ref, events, { message: 'O caminho voltou ao mesmo ponto sem alterar as variáveis.' });
       break;

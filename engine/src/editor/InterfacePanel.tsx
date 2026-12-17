@@ -10,6 +10,7 @@ import { DEFAULT_HUD_CONFIG, type HudConfig } from '../core/systems/api';
 import { MainMenu } from '../player/screens';
 import { choiceStyle, dialogBoxClass, dialogBoxStyle, dialogTextStyle, HUD_BUTTON_LABELS, hudBarStyle, hudButtonVars, HudMock, uiVars } from '../preview/dialogBox';
 import { useEditor } from './store';
+import { SaveSettings } from './SaveSettings';
 
 const VW = 1280;
 const VH = 720;
@@ -215,10 +216,22 @@ export function InterfacePanel() {
 
   const found = nodesOfType(project, 'hudConfig')[0];
   const hud = configOf<HudConfig>(project, 'hudConfig', DEFAULT_HUD_CONFIG);
+  const sample = (
+    <>
+      <div className="ui-sample">
+        <div className="row" role="group" aria-label="Tela da amostra">
+          {(Object.keys(VIEWS) as View[]).map((v) => <button key={v} className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => setView(v)}>{VIEWS[v]}</button>)}
+        </div>
+        {view === 'talk' ? <LayoutMock hud={hud} scale={236 / VW} /> : <ScreenMock hud={hud} scale={236 / VW} view={view} />}
+      </div>
+      {view === 'slots' && <SaveSettings project={project} />}
+    </>
+  );
 
   if (!found) {
     return (
-      <div className="panel">
+      <div className="panel interface-panel">
+        {sample}
         <p className="hint">Este projeto ainda não tem o node “Config: HUD”.</p>
         <button
           onClick={() =>
@@ -255,12 +268,7 @@ export function InterfacePanel() {
 
   return (
     <div className="panel interface-panel">
-      <div className="ui-sample">
-      <div className="row" role="group" aria-label="Tela da amostra">
-        {(Object.keys(VIEWS) as View[]).map((v) => <button key={v} className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => setView(v)}>{VIEWS[v]}</button>)}
-      </div>
-      {view === 'talk' ? <LayoutMock hud={hud} scale={236 / VW} /> : <ScreenMock hud={hud} scale={236 / VW} view={view} />}
-      </div>
+      {sample}
       <button className="primary wide" onClick={() => setEditing(true)}>
         ✥ Editar layout na tela (arrastar)
       </button>

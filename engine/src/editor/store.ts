@@ -12,7 +12,9 @@ import { httpProjectStore, type ProjectStore } from './projectStore';
 
 import { History, combine, edit, type CommitOptions, type HistEntry } from './history';
 import { makeFragment, placeFragment, remapRefs, type Fragment } from './clipboard';
+import { contentProblem, fileProblem, FOLDERS, suggestedName } from './importFiles';
 import { moveLinks } from './edit/moveStep';
+import { removeNodes } from './edit/removeNodes';
 import { canInsert, candidateFor, type End } from './edit/compat';
 import { estimateSize } from './graph/place';
 import { freeSpot } from './placement';
@@ -124,16 +126,13 @@ function selectionOf(graph?: Graph, sel?: Partial<Selection>, primary?: string |
 }
 
 function ports(graph: Graph, e: Link) {
-  const src = graph.nodes.find(n => n.id === e.source);
   const tgt = graph.nodes.find(n => n.id === e.target);
-  const outSock = src && socketOf(src.type, src.data, 'out', e.sourceHandle);
   const inSock = tgt && socketOf(tgt.type, tgt.data, 'in', e.targetHandle);
   const sameInput = (x: GEdge) => x.target === e.target && x.targetHandle === e.targetHandle;
-  // saida flow: no maximo 1 aresta (substitui)
   // entrada de dados simples: no maximo 1 aresta (substitui) (R1.3)
-  const replaces = (x: GEdge) => (outSock?.kind === 'flow' && x.source === e.source && x.sourceHandle === e.sourceHandle)
-    || (inSock?.kind === 'data' && !inSock.multi && sameInput(x));
-  return { sameInput, replaces, multi: inSock?.multi };
+  const replaces = (x: GEdge) => inSock?.kind === 'data' && !inSock.multi && sameInput(x);
+  const duplicate = (x: GEdge) => inSock?.kind === 'flow' && sameInput(x) && x.source === e.source && x.sourceHandle === e.sourceHandle;
+  return { sameInput, replaces, duplicate, multi: inSock?.multi };
 }
 
 function link(graph: Graph, e: Link, id: string, old?: GEdge) {
@@ -175,7 +174,8 @@ function insertDraft(p: Project, after: GraphRef, handle: string, lines: Line[],
   if (!graph || graph.kind !== 'story' || !anchor || !lines.length ||
       socketOf(anchor.type, anchor.data, 'out', handle)?.kind !== 'flow') return [];
 
-  const old = graph.edges.find(e => e.source === anchor.id && e.sourceHandle === handle);
+  const outgoing = graph.edges.filter(e => e.source === anchor.id && e.sourceHandle === handle);
+  const old = outgoing[0];
   const rects = graph.nodes.map(n => {
     const size = estimateSize(n.type);
     const rows = getDef(n.type)?.outputs(n.data).length ?? 0;
@@ -205,9 +205,17 @@ function insertDraft(p: Project, after: GraphRef, handle: string, lines: Line[],
     }
     previous = node;
   }
-  if (old) link(graph, {
-    source: previous.id, sourceHandle: 'out', target: old.target, targetHandle: old.targetHandle,
-  }, newId('e'));
+  if (old) {
+    // O primeiro fio manteve as dobras até a fala nova. A divisão passa para depois da última fala.
+    const at = graph.edges.findIndex(e => e.id === old.id);
+    graph.edges.splice(at + 1, 0, {
+      id: newId('e'), source: previous.id, sourceHandle: 'out', target: old.target, targetHandle: old.targetHandle,
+    });
+    for (const e of outgoing.slice(1)) {
+      e.source = previous.id;
+      e.sourceHandle = 'out';
+    }
+  }
   if (characters.length) {
     const ids = new Set(p.characters.map(c => c.id));
     for (const c of characters) if (!ids.has(c.id)) {
@@ -460,6 +468,8 @@ export const useEditor = create<EditorState>((set, get) => {
         get().setStatus(`Ligação recusada: ${ok.reason}`);
         return null;
       }
+      const graph = graphOf(p, graphId)!;
+      if (graph.edges.some(ports(graph, e).duplicate)) return null;
       const id = newId('e');
       get().commit('Ligar nodes', proj => link(graphOf(proj, graphId)!, e, id), { graphId });
       return id;
@@ -469,6 +479,7 @@ export const useEditor = create<EditorState>((set, get) => {
       const graph = p && graphOf(p, graphId);
       const old = graph?.edges.find(x => x.id === edgeId);
       if (!p || !graph || !old) return null;
+      if (graph.edges.some(ports(graph, e).duplicate)) return null;
       const trial = { ...p, graphs: p.graphs.map(g => g === graph ? { ...g, edges: g.edges.filter(x => x !== old) } : g) };
       const ok = canConnect(trial, graphId, e.source, e.sourceHandle, e.target, e.targetHandle);
       if (!ok.ok) {
@@ -521,16 +532,9 @@ export const useEditor = create<EditorState>((set, get) => {
       get().commit('Apagar fala', p => {
         const g = graphOf(p, graphId);
         if (!g || !g.nodes.some(n => n.id === nodeId && n.type === 'dialogue')) return;
-        const out = g.edges.find(e => e.source === nodeId && e.sourceHandle === 'out');
-        const inputs = g.edges.filter(e => e.target === nodeId && e.targetHandle === 'in' && e.source !== nodeId);
-        if (inputs[0]) previous = { graphId, nodeId: inputs[0].source };
-        if (out && out.target !== nodeId) {
-          for (const edge of inputs) {
-            link(g, { ...edge, target: out.target, targetHandle: out.targetHandle }, edge.id, edge);
-          }
-        }
-        g.edges = g.edges.filter(e => e.source !== nodeId && e.target !== nodeId);
-        g.nodes = g.nodes.filter(n => n.id !== nodeId);
+        const input = g.edges.find(e => e.target === nodeId && e.targetHandle === 'in' && e.source !== nodeId);
+        if (input) previous = { graphId, nodeId: input.source };
+        removeNodes(g, new Set([nodeId]));
       }, { graphId });
       return previous;
     },
@@ -542,8 +546,12 @@ export const useEditor = create<EditorState>((set, get) => {
         const g = graphOf(proj, graphId)!;
         const old = g.edges.find(e => e.id === edgeId)!;
         const { source, sourceHandle, target, targetHandle } = old;
-        link(g, { source: nodeId, sourceHandle: match.outHandle, target, targetHandle }, edgeId, old);
-        link(g, { source, sourceHandle, target: nodeId, targetHandle: match.inHandle }, newId('e'));
+        const first = { source, sourceHandle, target: nodeId, targetHandle: match.inHandle };
+        const last = { source: nodeId, sourceHandle: match.outHandle, target, targetHandle };
+        // A metade de fluxo na origem mantém a posição do fio. Em dados, a ordem pertence à entrada.
+        const flow = targetHandle === 'in';
+        link(g, flow ? first : last, edgeId, old);
+        link(g, flow ? last : first, newId('e'));
       }, { graphId });
       return true;
     },
@@ -709,8 +717,11 @@ export const useEditor = create<EditorState>((set, get) => {
       const notices: string[] = [];
       for (const file of files) {
         try {
+          const reason = fileProblem(file) ?? await contentProblem(file);
+          if (reason) throw new Error(reason);
           const result = await store.uploadAsset(projectName, file);
-          assets.push({ ...result, id: newId('asset'), name: file.name.replace(/\.[^.]+$/, '') });
+          const folder = result.kind === 'image' ? FOLDERS.backgrounds : result.kind === 'audio' ? FOLDERS.music : undefined;
+          assets.push({ ...result, id: newId('asset'), name: suggestedName(file), ...(folder && { folder }) });
         } catch (error) {
           notices.push(`${file.name}: ${(error as Error).message}`);
         }

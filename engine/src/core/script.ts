@@ -70,11 +70,14 @@ export function parseScript(project: Project, text: string): { lines: DraftLine[
 // Segue a ordem das portas, sem recursão nem repetição nas convergências e nos ciclos.
 function orderedNodes(graph: Graph) {
   const nodes = new Map(graph.nodes.map(n => [n.id, n]));
-  const next = new Map<ID, Map<string, ID>>();
+  const next = new Map<ID, Map<string, ID[]>>();
   const incoming = new Set<ID>();
   for (const e of graph.edges) {
     if (!next.has(e.source)) next.set(e.source, new Map());
-    next.get(e.source)!.set(e.sourceHandle, e.target);
+    const ports = next.get(e.source)!;
+    const targets = ports.get(e.sourceHandle) ?? [];
+    targets.push(e.target);
+    ports.set(e.sourceHandle, targets);
     if (e.targetHandle === 'in') incoming.add(e.target);
   }
   const roots = [
@@ -93,8 +96,9 @@ function orderedNodes(graph: Graph) {
     const outputs = getDef(node.type)?.outputs(node.data) ?? [];
     for (let i = outputs.length - 1; i >= 0; i--) {
       const socket = outputs[i]!;
-      const target = next.get(node.id)?.get(socket.id);
-      if (socket.kind === 'flow' && target) stack.push(target);
+      const targets = next.get(node.id)?.get(socket.id);
+      if (socket.kind === 'flow' && targets)
+        for (let j = targets.length - 1; j >= 0; j--) stack.push(targets[j]!);
     }
   }
   return result;

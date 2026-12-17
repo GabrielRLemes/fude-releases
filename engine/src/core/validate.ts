@@ -1,5 +1,9 @@
 // Validacao do projeto (D7 + R1.1–R1.4, R1.9). Roda no editor e antes do preview/jogador.
 
+import { flowOrder } from './flow';
+import { condOf, targetsOf } from './graph';
+import { itemsOf, newRunState, willBlock } from './interpreter';
+import { resolveMenuAction } from './menu';
 import { normalizeKeys } from './fx/keys';
 import { textName } from './text/stageText';
 import { getDef, socketOf } from './catalog';
@@ -10,13 +14,65 @@ import { LOOK_PRESETS } from './fx/look';
 import { isHexColor, transitionDef } from './fx/transitions';
 import { fxDef, normalizeQuickEffect } from './fx/registry';
 import { projectRefs } from './refs';
-import type { GNode, GraphRef, Project, Transition, ValidationIssue } from './types';
+import type { GNode, Graph, GraphRef, Project, Transition, ValidationIssue } from './types';
 import { OPS_BY_TYPE } from './types';
 
 type Items = { id: string; [k: string]: unknown }[];
 
+/** Pontas soltas normais: nodes de um ramo paralelo quando outro ramo da mesma divisão chega a um node sem saída (Fim, Pular). */
+function sideBranches(graph: Graph): Set<string> {
+  const next = new Map<string, string[]>();
+  const forks = new Map<string, string[]>();
+  const flows = new Map(graph.nodes.map(n => [n.id, getDef(n.type)?.outputs(n.data).filter(o => o.kind === 'flow').map(o => o.id)]));
+  for (const e of graph.edges) {
+    if (!flows.get(e.source)?.includes(e.sourceHandle) || !flows.has(e.target)) continue;
+    const key = JSON.stringify([e.source, e.sourceHandle]);
+    for (const [map, id] of [[next, e.source], [forks, key]] as const) map.get(id)?.push(e.target) ?? map.set(id, [e.target]);
+  }
+  const split = [...forks.values()].filter(t => new Set(t).size > 1);
+  if (!split.length) return new Set();
+
+  // Um bit por ponta solta alcançada; o bit 0 diz que o caminho chega a um node sem saída.
+  const loose = graph.nodes.filter(n => flows.get(n.id)?.length && !next.has(n.id)).map(n => n.id);
+  const words = (loose.length >> 5) + 1;
+  const reach = new Map(graph.nodes.map(n => [n.id, new Uint32Array(words)]));
+  loose.forEach((id, i) => { reach.get(id)![(i + 1) >> 5]! |= 1 << ((i + 1) & 31); });
+  for (const [id, outputs] of flows) if (outputs && !outputs.length) reach.get(id)![0]! |= 1;
+  const order: string[] = []; // destinos antes das origens
+  const seen = new Set<string>();
+  for (const root of next.keys()) {
+    const stack = [root];
+    while (stack.length) {
+      const id = stack.at(-1)!;
+      if (!seen.has(id)) {
+        seen.add(id);
+        for (const to of next.get(id) ?? []) if (!seen.has(to)) stack.push(to);
+      } else if (stack.pop() && next.has(id)) order.push(id);
+    }
+  }
+  for (let changed = true; changed;) { // só ciclos pedem mais de uma volta
+    changed = false;
+    for (const id of order) {
+      const mine = reach.get(id)!;
+      for (const to of next.get(id)!) reach.get(to)!.forEach((bits, w) => {
+        if (bits & ~mine[w]!) { mine[w]! |= bits; changed = true; }
+      });
+    }
+  }
+  const quiet = new Uint32Array(words);
+  for (const targets of split) {
+    const branches = targets.map(t => reach.get(t)!);
+    const ending = branches.filter(b => b[0]! & 1);
+    if (ending.length) for (let w = 0; w < words; w++)
+      quiet[w]! |= branches.reduce((bits, b) => bits | b[w]!, 0) & ~ending.reduce((bits, b) => bits & b[w]!, -1);
+  }
+  return new Set(loose.filter((_, i) => quiet[(i + 1) >> 5]! & (1 << ((i + 1) & 31))));
+}
+
 export function validateProject(project: Project): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+  let order: ReturnType<typeof flowOrder> | undefined;
+  let initial: ReturnType<typeof newRunState> | undefined;
   const err = (message: string, ref?: GraphRef) => issues.push({ severity: 'error', message, ref });
   const warn = (message: string, ref?: GraphRef) => issues.push({ severity: 'warning', message, ref });
 
@@ -43,6 +99,7 @@ export function validateProject(project: Project): ValidationIssue[] {
     const nodes = new Map<string, GNode>();
     for (const n of graph.nodes) if (!nodes.has(n.id)) nodes.set(n.id, n); // id repetido: vale o primeiro, como em todo o resto
     const links = new Map<string, number>();
+    let quiet: Set<string> | undefined;
     const port = (side: 'out' | 'in', nodeId: string, handle: string) => JSON.stringify([side, nodeId, handle]);
     for (const e of graph.edges)
       for (const k of [port('out', e.source, e.sourceHandle), port('in', e.target, e.targetHandle)]) links.set(k, (links.get(k) ?? 0) + 1);
@@ -110,9 +167,25 @@ export function validateProject(project: Project): ValidationIssue[] {
       for (const s of def.outputs(d)) {
         if (s.kind !== 'flow') continue;
         const n = links.get(port('out', node.id, s.id)) ?? 0;
-        if (n === 0 && s.id !== 'fallback' && s.id !== 'none' && s.id !== 'back')
-          warn(`"${def.label}": saída ${s.label || s.id} não está ligada.`, ref);
-        if (n > 1) err(`"${def.label}": saída ${s.label || s.id} tem mais de uma ligação.`, ref);
+        if (n === 0 && s.id !== 'fallback' && s.id !== 'none' && s.id !== 'back') {
+          if (node.type === 'mainMenu') {
+            const action = resolveMenuAction(project, ref, s.id.slice(4));
+            if (action.kind === 'newGame' && !action.target && !d.storyTarget)
+              err('Novo jogo precisa de um capítulo com Início.', ref);
+            if (action.kind !== 'wire') continue;
+          }
+          const only = def.outputs(d).filter(o => o.kind === 'flow').length === 1;
+          if (only && (quiet ??= sideBranches(graph)).has(node.id)) continue;
+          warn(only && !s.label ? `"${def.label}": a saída não está ligada.` : `"${def.label}": saída ${s.label || s.id} não está ligada.`, ref);
+        }
+        if (n > 1) {
+          const targets = targetsOf(graph, node.id, s.id);
+          const stops = (at: GraphRef) => willBlock(project, initial ??= newRunState(project, null), at);
+          if ((order ??= flowOrder(project)).differentStops(targets, stops))
+            warn(graph.kind === 'system'
+              ? 'Dois fios desta saída abrem telas diferentes. Elas aparecem uma depois da outra.'
+              : 'Dois fios desta saída param em falas ou pausas diferentes. Elas tocam uma depois da outra.', ref);
+        }
       }
       // entradas de dados simples com mais de uma aresta
       for (const s of def.inputs(d)) {
@@ -132,16 +205,15 @@ export function validateProject(project: Project): ValidationIssue[] {
       // condicoes tipadas
       const conds: unknown[] = [];
       if (node.type === 'condition') conds.push(d.cond);
-      if (node.type === 'choice') for (const o of (d.options as Items) ?? []) if (o.cond) conds.push(o.cond);
+      if (node.type === 'choice') for (const o of itemsOf(node, 'options')) if (o.cond) conds.push(o.cond);
       for (const c of conds) {
-        const clauses = (c as { all?: unknown[]; any?: unknown[] })?.all ?? (c as { any?: unknown[] })?.any ?? [];
-        for (const cl of clauses as { varId: string; op: string }[]) {
-          const v = variables.get(cl?.varId);
+        for (const cl of condOf(c).clauses) {
+          const v = variables.get(cl.varId);
           if (v && !OPS_BY_TYPE[v.type].includes(cl.op as never)) err(`"${def.label}": operador "${cl.op}" inválido para ${v.type}.`, ref);
         }
       }
-      if (node.type === 'choice' && ((d.options as Items) ?? []).length === 0) err('Escolha sem opções.', ref);
-      if (node.type === 'mainMenu' && ((d.buttons as Items) ?? []).length === 0) err('Menu sem botões.', ref);
+      if (node.type === 'choice' && itemsOf(node, 'options').length === 0) err('Escolha sem opções.', ref);
+      if (node.type === 'mainMenu' && itemsOf(node, 'buttons').length === 0) err('Menu sem botões.', ref);
     }
 
     for (const [type, n] of graphCount)
@@ -179,7 +251,7 @@ export function validateProject(project: Project): ValidationIssue[] {
 
   for (const [type, refs] of projectCount)
     if (refs.length > 1) for (const r of refs) err(`Só pode existir um "${getDef(type)?.label}" no projeto.`, r);
-  if (!projectCount.has('gameBoot')) warn('Projeto sem "Início do jogo" (gameBoot): o modo Jogar não funciona.');
+  if (!projectCount.has('gameBoot')) warn('Falta o node "Início do jogo": sem ele o Jogar e o jogo exportado não começam.');
 
   return issues;
 }

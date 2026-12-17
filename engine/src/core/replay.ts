@@ -1,9 +1,10 @@
 // "Estado no node X" para o preview (R1.5 + R2.1). Sempre simulado: nunca toca saves/perfil.
 // A restauracao por snapshot do historico (com editVersion) fica no editor; aqui so replay e modo isolado.
 
+import { flowKey } from './flow';
 import { choicePosition, pickAt, type ChoicePicks, type TrailStep } from './trail';
 import { advance, DEFAULT_MAX_STEPS, newRunState } from './interpreter';
-import { findNode, graphById, nextOf, startOf } from './graph';
+import { findNode, graphById, startOf } from './graph';
 import type { AdvanceInput, GameEvent, GraphRef, Project, RunState } from './types';
 import { refKey } from './types';
 
@@ -31,7 +32,7 @@ export interface ReplayOptions {
 
 /** Executa so o alvo a partir de um estado parado imediatamente antes dele. */
 export function runTargetOnly(project: Project, before: RunState, target: GraphRef): { after: RunState; events: GameEvent[]; step?: TrailStep } {
-  const r = advance(project, { ...before, blocker: null, cursor: target }, { kind: 'continue' }, { stopAt: target, maxSteps: 1, trace: true });
+  const r = advance(project, { ...before, blocker: null, cursor: before.fronts ? before.cursor : target }, { kind: 'continue' }, { stopAt: target, maxSteps: 1, trace: true });
   return { after: r.state, events: r.events, step: r.trail?.[0] };
 }
 
@@ -71,9 +72,9 @@ export function stateAtNode(project: Project, target: GraphRef, opts: ReplayOpti
     }
     const position = choicePosition(prefs, visits);
     const r = advance(project, state, input, {
-      stopAt: target, maxSteps: Math.min(DEFAULT_MAX_STEPS, budget), trace: true,
-      visitNode(ref, vars, resumed) {
-        const key = JSON.stringify([ref.graphId, ref.nodeId, resumed, vars, position]);
+      stopAt: target, skipPages: true, maxSteps: Math.min(DEFAULT_MAX_STEPS, budget), trace: true,
+      visitNode(ref, _vars, resumed, current) {
+        const key = flowKey(project, current, ref, resumed, position);
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
@@ -100,11 +101,6 @@ export function stateAtNode(project: Project, target: GraphRef, opts: ReplayOpti
         if (b.kind === 'wait' && b.resume === 'self') trail.pop(); // a fala entra quando o atraso termina
         else last.exit = 'out';
         // As páginas seguintes não executam nodes nem alteram variáveis. Não consomem a profundidade da busca.
-        if (b.kind === 'wait' && b.card?.page) {
-          const graph = graphById(project, b.ref.graphId);
-          const cursor = graph && nextOf(graph, b.ref.nodeId, 'out');
-          return cursor ? dfs({ ...r.state, blocker: null, cursor }, { kind: 'continue' }, depth + 1, visits) : null;
-        }
         return dfs(r.state, { kind: 'continue' }, depth + 1, visits);
       case 'choice': {
         // R2.1: a preferencia do historico so vale se a opcao estiver visivel agora (b.options ja filtra)

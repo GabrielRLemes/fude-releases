@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
-import { createEmptyProject } from '../../core/demo';
+import { bareProject } from './testProject';
 import { nextOf } from '../../core/graph';
 import { textUnits } from '../../core/script';
 import { activeGraph, useEditor } from '../store';
@@ -14,7 +14,26 @@ const char = { id: 'bia', name: 'Bia', color: '#ffffff', expressions: [], defaul
 const connect = (source: string, target: string, sourceHandle = 'out') =>
   ed().connect(graph().id, { source, target, sourceHandle, targetHandle: 'in' })!;
 
-beforeEach(() => ed().openProject('teste', createEmptyProject()));
+beforeEach(() => ed().openProject('teste', bareProject()));
+
+it('colar e dividir levam todos os fios para o fim, apagar devolve os destinos em ordem', () => {
+  const root = start().nodeId;
+  const targets = [add('dialogue'), add('wait'), add('end')];
+  const after = (id: string) => graph().edges.filter(e => e.source === id).map(e => e.target);
+  for (const target of targets) connect(root, target);
+  const [a, b] = ed().insertLines(start(), 'out', [line, line]);
+  expect(after(root)).toEqual([a!.nodeId]);
+  expect(after(a!.nodeId)).toEqual([b!.nodeId]);
+  expect(after(b!.nodeId)).toEqual(targets);
+  const c = ed().splitDialogue(b!, 4)!;
+  expect(after(c.nodeId)).toEqual(targets);
+  expect(after(b!.nodeId)).toEqual([c.nodeId]);
+  ed().removeLine(c);
+  expect(after(b!.nodeId)).toEqual(targets);
+  ed().removeLine(b!);
+  ed().removeLine(a!);
+  expect(after(root)).toEqual(targets);
+});
 
 it.each(['choice', 'condition'])('insere antes de %s, mantém dobras e desfaz a divisão inteira', type => {
   const end = add(type);

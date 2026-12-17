@@ -1,5 +1,7 @@
 import { assetUses } from './assets';
 import { getDef, type FieldDef } from './catalog';
+import { menuStoryTarget } from './menu';
+import { condOf } from './graph';
 import { refKey } from './types';
 import type { GraphRef, Project } from './types';
 
@@ -48,6 +50,11 @@ export function projectRefs(project: Project): RefUse[] {
             if (Array.isArray(value)) for (const item of value) if (item) scan(field.itemFields ?? [], item);
             break;
           case 'graphRef': {
+            if (node.type === 'mainMenu' && field.key === 'storyTarget') {
+              if (value != null) add('start', refKey(value as GraphRef), menuStoryTarget(project, node)
+                ? undefined : 'destino de história inexistente.');
+              break;
+            }
             const target = value as GraphRef | null;
             const kind = field.refType!;
             const key = target ? refKey(target) : '';
@@ -70,10 +77,8 @@ export function projectRefs(project: Project): RefUse[] {
             break;
           }
           case 'cond': {
-            const c = value as { all?: { varId: string }[]; any?: { varId: string }[] } | null;
-            const clauses = c?.all ?? c?.any;
-            if (Array.isArray(clauses)) for (const clause of clauses) {
-              const variable = clause?.varId ?? '';
+            for (const clause of condOf(value).clauses) {
+              const variable = clause.varId ?? '';
               add('variable', variable, variables.has(variable) ? undefined : 'condição usa variável inexistente.');
             }
             break;

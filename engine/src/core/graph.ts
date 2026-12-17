@@ -1,5 +1,5 @@
 import { getDef } from './catalog';
-import type { GEdge, GNode, Graph, GraphFrame, GraphRef, Project, VariableDef } from './types';
+import type { Clause, GEdge, GNode, Graph, GraphFrame, GraphRef, Project, VariableDef } from './types';
 import { refKey } from './types';
 
 /** Um ponto inválido descarta a rota inteira e preserva o fio direto. */
@@ -39,8 +39,32 @@ export function findNode(project: Project, ref: GraphRef): { graph: Graph; node:
   return graph && node ? { graph, node } : undefined;
 }
 
+/** Condição como veio do projeto, sem cláusulas estragadas por edição à mão. */
+export function condOf(value: unknown): { mode: 'all' | 'any'; clauses: Clause[] } {
+  const c = value && typeof value === 'object' ? value as { all?: unknown; any?: unknown } : {};
+  const mode = !Array.isArray(c.all) && Array.isArray(c.any) ? 'any' : 'all';
+  const list = c[mode];
+  return { mode, clauses: Array.isArray(list) ? list.filter((x): x is Clause => !!x && typeof x === 'object') : [] };
+}
+
 export function variableById(project: Project, id: unknown): VariableDef | undefined {
   return typeof id === 'string' ? project.variables.find((v) => v.id === id) : undefined;
+}
+
+/** Destinos da saída na ordem dos fios, uma vez por ponto de chegada. */
+export function targetsOf(graph: Graph, nodeId: string, handle: string): GraphRef[] {
+  const targets: GraphRef[] = [];
+  let seen: Set<string> | undefined;
+  for (const e of graph.edges) {
+    if (e.source !== nodeId || e.sourceHandle !== handle) continue;
+    if (targets.length) {
+      seen ??= new Set([targets[0]!.nodeId]);
+      if (seen.has(e.target)) continue;
+      seen.add(e.target);
+    }
+    targets.push({ graphId: graph.id, nodeId: e.target });
+  }
+  return targets;
 }
 
 /** Destino da saida flow `handle` de um node (arestas sao locais ao grafo, R1.1). */

@@ -17,7 +17,9 @@ import { StoryboardPanel } from '../panels/StoryboardPanel';
 import { TranslatePanel } from '../panels/TranslatePanel';
 import { isLabId, labById } from '../../labs/registry';
 import { usePrefs } from '../prefs';
-import { AssetsPanel, CharactersPanel, ProblemsPanel, VariablesPanel } from '../ProjectPanels';
+import { CrashGuard } from '../CrashGuard';
+import { AssetsPanel } from '../panels/AssetsPanel';
+import { CharactersPanel, ProblemsPanel, VariablesPanel } from '../ProjectPanels';
 import { useEditor } from '../store';
 import { closePanel, type PanelId } from './model';
 import { useUi } from './uiStore';
@@ -70,6 +72,10 @@ function GeneratorPane() {
 }
 
 export function PanelView({ id }: { id: PanelId }) {
+  return <CrashGuard><PanelBody id={id} /></CrashGuard>;
+}
+
+function PanelBody({ id }: { id: PanelId }) {
   const { issues } = useContext(WorkbenchCtx);
   switch (id) {
     case 'graph':

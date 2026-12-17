@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 import type { Project } from '../src/core/types';
-import { ASSET_EXTS, MAX_ASSET_BYTES, MAX_PROJECT_BYTES, SafeFsError } from './projectFiles';
+import { assetPaths, folderPaths } from '../src/core/assetFolders';
+import { ASSET_EXTS, MAX_ASSET_BYTES, MAX_PROJECT_BYTES, SafeFsError, checkLength, checkName as checkProjectName } from './projectFiles';
 
 export const PACKAGE_VERSION = 2;
 const MAX_ENTRIES = 20000;
@@ -82,6 +83,10 @@ export const missingAssets = (project: Project, assetPath: (file: string) => str
 
 export async function writePackage(file: string, source: PackageSource): Promise<Manifest & { size: number }> {
   const { project } = source;
+  checkLength(file);
+  const organized = path.extname(file).toLowerCase() === '.zip';
+  const name = path.parse(file).name;
+  if (organized) checkProjectName(name);
   const json = Buffer.from(source.json);
   check(json.length <= MAX_PROJECT_BYTES, 'Projeto grande demais para o arquivo.');
   const files: { name: string; from: string; size: number }[] = [];
@@ -105,7 +110,14 @@ export async function writePackage(file: string, source: PackageSource): Promise
     projectSha256: sha256(json), content: contentKey(source.json, source.editor, missing), missing,
   };
 
+  const paths = organized ? assetPaths(project) : null;
+  const folders = organized ? ['', ...folderPaths(project)] : [];
+  if (organized) {
+    check(!missing.length, 'Há arquivos ausentes. Restaure-os antes de exportar a pasta organizada.');
+    check(1 + files.length + folders.length <= MAX_ENTRIES, 'O projeto tem arquivos e pastas demais.');
+  }
   const tmp = path.join(path.dirname(file), randomUUID() + '.tmp');
+  checkLength(tmp);
   const out = await fs.promises.open(tmp, 'wx');
   const central: Buffer[] = [];
   let offset = 0;
@@ -123,6 +135,7 @@ export async function writePackage(file: string, source: PackageSource): Promise
     head.writeUInt16LE(label.length, 22);
     const local = Buffer.concat([Buffer.from('PK\x03\x04', 'latin1'), head, label]);
     const entry = Buffer.alloc(16);
+    if (name.endsWith('/')) entry.writeUInt32LE(0x10, 8);
     entry.writeUInt32LE(offset, 12);
     central.push(Buffer.concat([Buffer.from('PK\x01\x02\x14\x00', 'latin1'), head, entry.subarray(2), label]));
     await out.writeFile(local);
@@ -131,13 +144,18 @@ export async function writePackage(file: string, source: PackageSource): Promise
   }
   try {
     try {
-      await add(MANIFEST, Buffer.from(JSON.stringify(manifest, null, 1)), true);
-      await add(PROJECT, json, true);
-      if (source.editor) await add(EDITOR, Buffer.from(source.editor), true);
+      if (paths) {
+        await add(name + '.feng', json, true);
+        for (const folder of folders) await add(folder ? 'assets/' + folder + '/' : 'assets/', Buffer.alloc(0), false);
+      } else {
+        await add(MANIFEST, Buffer.from(JSON.stringify(manifest, null, 1)), true);
+        await add(PROJECT, json, true);
+        if (source.editor) await add(EDITOR, Buffer.from(source.editor), true);
+      }
       for (const { name, from, size } of files) {
         const bytes = await fs.promises.readFile(from);
         check(bytes.length === size, 'Um arquivo mudou durante a gravação: ' + name);
-        await add('assets/' + name, bytes, false);
+        await add('assets/' + (paths?.get(name) ?? name), bytes, false);
       }
       const directory = Buffer.concat(central);
       check(offset + directory.length + 22 < 0xffffffff, 'O projeto passa de 4 GB, o limite do arquivo .feng.');
@@ -178,9 +196,9 @@ export function isPackage(file: string) {
 }
 
 export interface OpenPackage {
-  /** null nos pacotes .zip das versões antigas */
+  /** null nos pacotes .zip das versões antigas e nos organizados */
   manifest: Manifest | null;
-  /** nome sugerido para a pasta, só nos pacotes antigos */
+  /** nome sugerido para a pasta, só nos pacotes .zip */
   name: string | null;
   json: string;
   project: Project;
@@ -215,7 +233,7 @@ export function openPackage(file: string): OpenPackage {
     check(tail.readUInt32LE(4) === 0 && tail.readUInt16LE(8) === count);
     const central = tail.readUInt32LE(16);
     const directorySize = tail.readUInt32LE(12);
-    check(central + directorySize === end && directorySize <= MAX_ENTRIES * 400);
+    check(central + directorySize === end && directorySize <= MAX_ENTRIES * 820);
     const directory = bytesAt(central, directorySize);
     const entries = new Map<string, Entry>();
     const seen = new Set<string>();
@@ -232,7 +250,7 @@ export function openPackage(file: string): OpenPackage {
       const length = directory.readUInt16LE(cursor + 28);
       const attrs = directory.readUInt32LE(cursor + 38);
       const type = attrs >>> 28;
-      check((type === 0 || type === 8) && !(attrs & 0x410), 'Links e diretórios não são permitidos no arquivo.');
+      check((type === 0 || type === 8 || type === 4) && !(attrs & 0x400), 'Links não são permitidos no arquivo.');
       check((flags & ~0x806) === 0 && (method === 0 || method === 8) && (method === 8 || size === compressed));
       check(directory.readUInt32LE(cursor + 30) === 0 && directory.readUInt16LE(cursor + 34) === 0);
       check(directory.readUInt32LE(cursor + 42) === local && cursor + 46 + length <= directorySize);
@@ -243,12 +261,24 @@ export function openPackage(file: string): OpenPackage {
       check(header.readUInt32LE(0) === 0x04034b50 && header.readUInt16LE(28) === 0
         && header.subarray(4, 28).equals(directory.subarray(cursor + 6, cursor + 30)) && raw.equals(header.subarray(30)));
       const name = utf8.decode(raw);
-      const key = name.normalize('NFC').toUpperCase();
+      const folder = name.endsWith('/');
+      check(folder ? type !== 8 && !size && !crc && (!method || compressed === 2 && bytesAt(start, 2).readUInt16LE() === 3)
+        : type !== 4 && !(attrs & 0x10),
+        'Pasta inválida no arquivo.');
+      const key = (folder ? name.slice(0, -1) : name).normalize('NFC').toUpperCase();
       check(!seen.has(key), 'Entrada duplicada no arquivo.');
       seen.add(key);
       let limit = MAX_SMALL;
       if (name.startsWith('assets/')) {
-        assetKind(name.slice(7));
+        const relative = name.slice(7, folder ? -1 : undefined);
+        if (name !== 'assets/') {
+          const parts = relative.split('/');
+          check(relative.length <= 180 && parts.length <= (folder ? 8 : 9));
+          for (const part of parts) {
+            check(part.length <= 80);
+            checkName(part);
+          }
+        }
         limit = MAX_ASSET_BYTES;
       } else if (name !== MANIFEST && name !== EDITOR) {
         if (name !== PROJECT) {
@@ -292,12 +322,21 @@ export function openPackage(file: string): OpenPackage {
     }
     const editor = entries.has(EDITOR) ? text(EDITOR) : null;
     check(!manifest || contentKey(json, editor, manifest.missing) === manifest.content, 'Conteúdo corrompido no arquivo.');
-    const assets = [...entries.keys()].filter(name => name.startsWith('assets/')).map(name => name.slice(7));
-    check(expected.size === assets.length && assets.every(f => expected.has(f)), 'Assets ausentes ou extras no arquivo.');
+    const folders = [...entries.keys()].filter(name => name.endsWith('/'));
+    const files = [...entries.keys()].filter(name => name.startsWith('assets/') && !name.endsWith('/'));
+    const assets = [...expected];
+    const paths = manifest ? null : assetPaths(project);
+    const allowed = new Set(paths ? ['assets/', ...folderPaths(project).map(p => 'assets/' + p + '/')] : []);
+    check(folders.every(f => allowed.has(f)), 'Pasta inesperada no arquivo.');
+    // O pacote inteiro deve seguir um único esquema, inclusive se o ZIP antigo declarar assets/.
+    const organized = paths && assets.every(name => entries.has('assets/' + paths.get(name)));
+    if (!organized) check(folders.every(f => f === 'assets/'), 'Pasta inesperada no arquivo.');
+    const entry = (name: string) => entries.get('assets/' + (organized ? paths.get(name) : name));
+    check(assets.length === files.length && assets.every(entry), 'Assets ausentes ou extras no arquivo.');
     return {
       manifest, json, project, assets, editor,
       name: manifest ? null : old[0]!.slice(0, -5),
-      readAsset: name => read(entries.get('assets/' + name)!),
+      readAsset: name => read(entry(name)!),
       close: () => fs.closeSync(fd),
     };
   } catch (e) {

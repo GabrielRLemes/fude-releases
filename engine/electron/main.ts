@@ -196,17 +196,33 @@ function registerDesktopApi(win: BrowserWindow, dir: string, store: Store) {
     const parent = result.filePaths[0];
     return result.canceled || !parent ? null : store.create(name, project, parent);
   });
-  handle('projects:export', async (value) => {
-    const { ref: raw, editor } = value as { ref: unknown; editor: unknown };
+  handle('projects:save-as', async (value) => {
+    const { ref: raw, project, editor } = value as { ref: unknown; project: Project; editor?: string };
     const ref = requireRef(raw);
-    if (editor !== undefined && (typeof editor !== 'string' || editor.length > 512 * 1024)) throw new Error('Arrumação inválida.');
+    if (!project || (editor !== undefined && (typeof editor !== 'string' || Buffer.byteLength(editor) > 512 * 1024))) {
+      throw new Error('Projeto ou arrumação inválida.');
+    }
+    const location = store.location(ref);
     const result = await dialog.showSaveDialog(win, {
-      title: 'Compartilhar projeto',
-      defaultPath: path.join(app.getPath('desktop'), path.basename(store.location(ref)) + '.feng'),
+      title: 'Salvar como',
+      defaultPath: path.join(path.dirname(location), path.basename(location) + ' (cópia).feng'),
       filters: [{ name: 'Projeto do Fude', extensions: ['feng'] }],
     });
+    return result.canceled || !result.filePath ? null : store.saveAs(ref, project, editor, result.filePath);
+  });
+  handle('projects:export', async (value) => {
+    const { ref: raw, editor, format } = value as { ref: unknown; editor: unknown; format: unknown };
+    const ref = requireRef(raw);
+    const ext = format === 'zip' ? 'zip' : 'feng';
+    if (editor !== undefined && (typeof editor !== 'string' || editor.length > 512 * 1024)) throw new Error('Arrumação inválida.');
+    const result = await dialog.showSaveDialog(win, {
+      title: 'Exportar cópia',
+      defaultPath: path.join(app.getPath('desktop'), path.basename(store.location(ref)) + '.' + ext),
+      filters: [ext === 'zip' ? { name: 'Pasta organizada', extensions: ['zip'] } : { name: 'Projeto do Fude', extensions: ['feng'] }],
+    });
     if (result.canceled || !result.filePath) return null;
-    return { file: result.filePath, ...await store.exportPackage(ref, result.filePath, editor) };
+    const file = path.extname(result.filePath).toLowerCase() === '.' + ext ? result.filePath : result.filePath + '.' + ext;
+    return { file, ...await store.exportPackage(ref, file, editor) };
   });
   handle('projects:reveal', async (value) => {
     const error = await shell.openPath(store.location(requireRef(value)));

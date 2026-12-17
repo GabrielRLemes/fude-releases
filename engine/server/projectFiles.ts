@@ -7,6 +7,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import type { Project } from '../src/core/types';
+import { normalizeAssetFolders } from '../src/core/assetFolders';
 export const ASSET_EXTS: Record<string, { kind: 'image' | 'audio' | 'video'; mime: string }> = {
   png: { kind: 'image', mime: 'image/png' },
   jpg: { kind: 'image', mime: 'image/jpeg' },
@@ -53,6 +54,10 @@ export function assertNoLinks(root: string, target: string): void {
 }
 
 
+export function checkLength(target: string) {
+  if (path.resolve(target).length >= 260) throw new SafeFsError(400, 'Caminho longo demais. Escolha uma pasta mais próxima da raiz.');
+}
+
 export function checkPath(target: string) {
   assertNoLinks(path.parse(target).root, target);
   if (fs.existsSync(target) && path.relative(target, fs.realpathSync(target))) {
@@ -88,6 +93,7 @@ export function parseProject(json: string): Project {
       && Array.isArray(g.edges) && g.edges.every(id) && (g.frames === undefined || Array.isArray(g.frames)))) {
     throw new SafeFsError(400, 'Projeto inválido.');
   }
+  normalizeAssetFolders(p);
   return p;
 }
 
@@ -101,8 +107,10 @@ export function readValid(file: string) {
 
 // Publicação exclusiva na migração. Um destino concorrente nunca é substituído.
 export function atomic(file: string, json: string, exclusive = false) {
+  checkLength(file);
   checkPath(file);
   const tmp = path.join(path.dirname(file), randomUUID() + '.tmp');
+  checkLength(tmp);
   const fd = fs.openSync(tmp, 'wx');
   try {
     try {

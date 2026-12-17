@@ -3,6 +3,7 @@ import './labs';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { CrashGuard } from './editor/CrashGuard';
 // fontes da identidade Fude, empacotadas (offline). So o subconjunto latino: cobre o portugues.
 import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-500.css';
@@ -17,6 +18,6 @@ import './styles.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <CrashGuard whole><App /></CrashGuard>
   </StrictMode>,
 );

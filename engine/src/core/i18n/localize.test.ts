@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { createDemoProject, GraphBuilder } from '../demo';
 import { advance, newRunState } from '../interpreter';
+import { resolveMenuAction } from '../menu';
 import type { Project } from '../types';
 import { validateSaveAgainstProject } from '../saveValidation';
 import { createLanguageChoice, createMemoryStorage, createRewindSystem } from '../systems';
@@ -117,4 +118,35 @@ it('preserva argumento __proto__ de memória antes da atribuição e traduz o me
   expect(relocalize(en, state)).toMatchObject({ vars: { m: true }, memories: [{ text: 'Before false' }],
     blocker: { data: { title: 'Game' }, results: [{ id: '__proto__', label: 'Play' }] } });
   expect(p.graphs[0]!.nodes.at(-1)!.data.title).toBe('Jogo');
+});
+
+it.each(['load', 'settings', 'continue', 'quit'])('valida o botão salvo e traduz a tela aberta pela ação %s', action => {
+  const { p, put } = story();
+  const g = new GraphBuilder('sys', 'Sistema', 'system');
+  p.graphs.push(g.graph);
+  const button = { id: 'back', action, label: 'Botão' };
+  const menu = g.node('mainMenu', { buttons: [button] });
+  const ref = { graphId: g.graph.id, nodeId: menu };
+  put('sys:' + menu + '#button.back', 'Button');
+  const result = resolveMenuAction(p, ref, button.id);
+  if (result.kind !== 'screen') throw new Error('Esperava uma tela.');
+  const state = newRunState(p, ref);
+  state.blocker = result.block;
+  const save = { saveVersion: SAVE_VERSION, projectId: p.meta.projectId, revision: p.meta.revision, state } as SaveRecord;
+  const en = relocalize(localize(p, 'en'), state);
+  expect(en.blocker).toMatchObject({ screen: action, results: action === 'quit' ? [] : [{ label: 'Back' }] });
+  expect(en.blocker).not.toHaveProperty('data.title');
+  expect(validateSaveAgainstProject(save, p)).toBeNull();
+  p.meta.revision++;
+  expect(validateSaveAgainstProject(save, p)).toBeNull();
+  const original = result.block.results;
+  result.block.results = [{ id: 'extra', label: 'Extra' }];
+  expect(validateSaveAgainstProject(save, p)).toBeTruthy();
+  result.block.results = original;
+  save.revision = p.meta.revision;
+  button.action = 'wire';
+  expect(validateSaveAgainstProject(save, p)).toBeTruthy();
+  button.action = action;
+  g.link(menu, g.node('quitGame'), 'out:back');
+  expect(validateSaveAgainstProject(save, p)).toBeTruthy();
 });

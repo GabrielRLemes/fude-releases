@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { Fragment, useCallback, useRef, useState } from 'react';
 import { CARD_TYPES, cardDefaults } from '../core/cards';
 import { FX_TYPES, getDef, type FieldDef } from '../core/catalog';
 import { RULE_PATTERNS } from '../core/fx/rules';
@@ -6,7 +6,7 @@ import { ACTOR_TRANSITIONS, BACKGROUND_TRANSITIONS } from '../core/fx/transition
 import { NEUTRAL_LOOK, normalizeLook } from '../core/fx/look';
 import { fxDef } from '../core/fx/registry';
 import { stateAtNode } from '../core/replay';
-import { findNode, incoming, refTargets, variableById } from '../core/graph';
+import { condOf, findNode, incoming, refTargets, variableById } from '../core/graph';
 import { newId } from '../core/ids';
 import { wrapSelection } from '../core/text/markup';
 import type { Clause, Cond, GraphRef, Project, ValidationIssue, VarType } from '../core/types';
@@ -19,7 +19,9 @@ import { fold, helpOf } from './nodeHelp';
 import { usePrefs } from './prefs';
 import { KeysEditor } from './keys/KeysEditor';
 import { retarget } from './keys/keys';
+import { AssetField, CharacterImport, NodeSource } from './AssetField';
 import { NumberInput } from './NumberInput';
+import { SaveSettings } from './SaveSettings';
 import { useEditor } from './store';
 
 type Data = Record<string, unknown>;
@@ -56,8 +58,7 @@ function VariableSelect({ project, value, onChange, memoryOnly }: { project: Pro
 
 function CondEditor({ project, value, onChange }: { project: Project; value: unknown; onChange: (c: Cond | null) => void }) {
   const cond = (value ?? null) as Cond | null;
-  const mode: 'all' | 'any' = cond && 'any' in cond ? 'any' : 'all';
-  const clauses: Clause[] = cond ? ('any' in cond ? cond.any : cond.all) : [];
+  const { mode, clauses } = condOf(value);
   const emit = (m: 'all' | 'any', cl: Clause[]) => onChange(cl.length === 0 && value === null ? null : m === 'all' ? { all: cl } : { any: cl });
   return (
     <div className="cond">
@@ -328,7 +329,7 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
       return <input type="checkbox" checked={v === true} onChange={(e) => put(e.target.checked)} />;
     case 'select':
       return (
-        <select value={String(v ?? '')} onChange={(e) => put(e.target.value)}>
+        <select value={String(v ?? f.options?.[0]?.value ?? '')} onChange={(e) => put(e.target.value)}>
           {f.options?.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
@@ -348,18 +349,7 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
         </span>
       );
     case 'asset':
-      return (
-        <select value={String(v ?? '')} onChange={(e) => put(e.target.value || null)}>
-          <option value="">— nenhum (placeholder) —</option>
-          {project.assets
-            .filter((a) => !f.assetKind || a.kind === f.assetKind)
-            .map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-        </select>
-      );
+      return <AssetField project={project} value={v} kind={f.assetKind} empty="— nenhum —" onChange={put} read={(d) => d[f.key]} write={(d, id) => { d[f.key] = id; }} />;
     case 'character':
       return (
         <select
@@ -424,7 +414,10 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
             put(graphId && nodeId ? { graphId, nodeId } : null);
           }}
         >
-          <option value="">— escolher —</option>
+          <option value="">{f.key === 'storyTarget' ? 'Primeiro capítulo com Início' : '— escolher —'}</option>
+          {cur && !opts.some(o => o.ref.graphId === cur.graphId && o.ref.nodeId === cur.nodeId) && (
+            <option disabled value={`${cur.graphId}|${cur.nodeId}`}>Destino não encontrado</option>
+          )}
           {opts.map((o) => (
             <option key={`${o.ref.graphId}|${o.ref.nodeId}`} value={`${o.ref.graphId}|${o.ref.nodeId}`}>
               {o.label}
@@ -467,10 +460,11 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
                 <option value="image">imagem do projeto</option>
               </select>
               {t.rule === 'image' && (
-                <select aria-label="Imagem do desenho" title="Imagem em tons de cinza: o escuro aparece primeiro" value={t.ruleAssetId ?? ''} onChange={(e) => put({ ...t, ruleAssetId: e.target.value || null })}>
-                  <option value="">— escolher —</option>
-                  {project.assets.filter((a) => a.kind === 'image').map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                </select>
+                <span title="Imagem em tons de cinza: o escuro aparece primeiro">
+                  <AssetField project={project} value={t.ruleAssetId} mask empty="— escolher —" label="Imagem do desenho" onChange={(id) => put({ ...t, ruleAssetId: id })}
+                    read={(d) => [(d[f.key] as typeof t | undefined)?.kind, (d[f.key] as typeof t | undefined)?.rule, (d[f.key] as typeof t | undefined)?.ruleAssetId]}
+                    write={(d, id) => { d[f.key] = { ...(d[f.key] as object), ruleAssetId: id }; }} />
+                </span>
               )}
               <label title="0 = borda dura; 1 = bem suave">borda <input type="range" min={0} max={1} step={0.05} value={t.soft ?? 0.2} onChange={(e) => put({ ...t, soft: Number(e.target.value) })} /></label>
               <label><input type="checkbox" checked={t.invert === true} onChange={(e) => put({ ...t, invert: e.target.checked })} /> inverter</label>
@@ -504,23 +498,25 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
                   </button>
                 </span>
               </div>
-              {f.itemFields?.map((sf) => (
-                <label key={sf.key} className="field">
-                  <span>{sf.label}</span>
-                  <Field
-                    f={sf}
-                    data={{ ...item, ...(sf.dependsOn ? { [sf.dependsOn]: data[sf.dependsOn] } : {}) }}
-                    project={project}
-                    set={(patch) => setList(list.map((x, j) => (j === i ? { ...x, ...patch } : x)))}
-                  />
-                </label>
-              ))}
+              <div style={f.key === 'buttons' ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 6 } : undefined}>
+                {f.itemFields?.map((sf) => (
+                  <label key={sf.key} className="field">
+                    <span>{sf.label}</span>
+                    <Field
+                      f={sf}
+                      data={{ ...item, ...(sf.dependsOn ? { [sf.dependsOn]: data[sf.dependsOn] } : {}) }}
+                      project={project}
+                      set={(patch) => setList(list.map((x, j) => (j === i ? { ...x, ...patch } : x)))}
+                    />
+                  </label>
+                ))}
+              </div>
             </div>
           ))}
           <button
             onClick={() => {
               const blank: Data = { id: newId(f.key.slice(0, 3)) };
-              for (const sf of f.itemFields ?? []) blank[sf.key] = sf.type === 'cond' ? null : sf.type === 'text' ? `${f.itemLabel} ${list.length + 1}` : '';
+              for (const sf of f.itemFields ?? []) blank[sf.key] = sf.type === 'cond' ? null : sf.type === 'text' ? `${f.itemLabel} ${list.length + 1}` : sf.options?.[0]?.value ?? '';
               setList([...list, blank]);
             }}
           >
@@ -689,8 +685,10 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
     return true;
   });
   const mine = issues.filter((i) => i.ref?.graphId === selected.graphId && i.ref.nodeId === selected.nodeId);
+  const showSaves = ['gameBoot', 'mainMenu', 'continueGame', 'loadScreen', 'saveScreen'].includes(def.type);
 
   return (
+    <NodeSource.Provider value={selected}>
     <div className="inspector">
       <div className={`insp-head cat-${fold(def.category).replace(/[^a-z]/g, '')}`}>
         <h3>{def.label}</h3>
@@ -704,25 +702,35 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
           {i.severity === 'error' ? '⛔' : '⚠'} {i.message}
         </div>
       ))}
-      {def.fields.length === 0 && <small className="hint">Este node não tem campos.</small>}
+      {def.fields.length === 0 && !showSaves && <small className="hint">Este node não tem campos.</small>}
       {fields.map((f) => f.type === 'keys' ? (
         // fora de <label>: um clique na faixa nao pode acionar o primeiro botao dela
         <div key={f.key} className="field field-block">
           <span>{f.label}</span>
           <KeysEditor key={refKey(selected)} project={project} source={selected} data={data} set={set} />
         </div>
-      ) : (
-        <label key={f.key} className={`field ${f.type === 'richtext' || f.type === 'longtext' || f.type === 'items' || f.type === 'cond' ? 'field-block' : ''}`}>
+      ) : f.type === 'items' ? (
+        <div key={f.key} className="field field-block">
           <span>{f.label}</span>
           <Field f={f} data={data} set={set} project={project} />
-        </label>
+        </div>
+      ) : (
+        <Fragment key={f.key}>
+          <label className={`field ${f.type === 'richtext' || f.type === 'longtext' || f.type === 'cond' || f.type === 'asset' ? 'field-block' : ''}`}>
+            <span>{f.label}</span>
+            <Field f={f} data={data} set={set} project={project} />
+          </label>
+          {(f.type === 'expression' || (f.key === 'characterId' && !('expressionId' in data))) && <CharacterImport data={data} />}
+        </Fragment>
       ))}
+      {showSaves && <SaveSettings project={project} />}
       {(found.node.type === 'showCharacter' || found.node.type === 'moveCharacter') && (
         <PoseTools key={selected.nodeId} project={project} source={selected} data={data} set={set} />
       )}
       {found.node.type === 'showCharacter' && <EffectsList graphId={selected.graphId} nodeId={selected.nodeId} />}
       <small className="node-id">id: {found.node.id}</small>
     </div>
+    </NodeSource.Provider>
   );
 }
 

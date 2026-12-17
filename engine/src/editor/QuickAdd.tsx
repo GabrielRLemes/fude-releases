@@ -78,16 +78,13 @@ type Item = {
 
 const GROUP_LABEL = { add: 'Adicionar', goto: 'Ir para', cmd: 'Comandos' } as const;
 
-/** fio que a nova ligacao substituiria nessa ponta (saida de fluxo; entrada de dados simples) */
+/** fio que a nova ligação substituiria numa entrada de dados simples */
 function busyAt(project: Project, graphId: string, end: End): GEdge | null {
   const g = project.graphs.find((x) => x.id === graphId);
   const n = g?.nodes.find((x) => x.id === end.nodeId);
   const def = n && getDef(n.type);
   if (!g || !n || !def) return null;
-  if (end.side === 'source') {
-    const sock = def.outputs(n.data).find((x) => x.id === end.handleId);
-    return sock?.kind === 'flow' ? (g.edges.find((e) => e.source === n.id && e.sourceHandle === end.handleId) ?? null) : null;
-  }
+  if (end.side === 'source') return null;
   const sock = def.inputs(n.data).find((x) => x.id === end.handleId);
   return sock?.kind === 'data' && !sock.multi ? (g.edges.find((e) => e.target === n.id && e.targetHandle === end.handleId) ?? null) : null;
 }
@@ -164,7 +161,7 @@ function QuickAdd({ at }: { at: QuickAddAt }) {
       const busy = busyAt(project, graph.id, wire!);
       const go = () => !!ed.connectNew(d.type, { x: Math.round(at.x), y: Math.round(at.y) }, wire!);
       if (!busy) return go();
-      const other = wire!.side === 'source' ? busy.target : busy.source;
+      const other = busy.source;
       void askConfirm(`Esta porta já liga em «${nodeTitle(project, graph.id, other)}». Trocar pelo novo node?`, 'Trocar').then((yes) => {
         if (yes && go()) pushRecent(d.type);
       });

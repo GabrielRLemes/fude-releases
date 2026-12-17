@@ -124,7 +124,7 @@ export function relocalize(project: Project, state: RunState): RunState {
       const item = options.find(i => i.id === o.id);
       if (item) o.text = interpolate(project, next.vars, String(item.text ?? ''));
     }
-  } else if (b.kind === 'screen' && node.type === 'mainMenu') {
+  } else if (b.kind === 'screen' && b.screen === 'mainMenu' && node.type === 'mainMenu') {
     b.data.title = String(d.title ?? '');
     const buttons = itemsOf(node, 'buttons');
     for (const r of b.results) {
@@ -135,7 +135,7 @@ export function relocalize(project: Project, state: RunState): RunState {
     const t = uiText(project);
     for (const r of b.results) {
       if (r.id === 'back') r.label = t('back');
-      if (r.id === 'none') r.label = project.languages ? t('whyNotFound') : 'Sem save';
+      if (r.id === 'none') r.label = b.buttonId !== undefined ? t('back') : project.languages ? t('whyNotFound') : 'Sem save';
     }
   } else if (b.kind === 'wait' || b.kind === 'end') {
     if (b.kind === 'end' && node.type === 'end') b.endingName = String(d.name ?? '');

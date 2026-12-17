@@ -32,7 +32,7 @@ import { MASK_SHAPES } from '../core/fx/rules';
 import { getDef, type SocketDef } from '../core/catalog';
 import { LOOK_PRESETS } from '../core/fx/look';
 import { ACT_OPTIONS } from '../core/fx/acts';
-import { edgePoints, graphFrames, refTargets, variableById } from '../core/graph';
+import { condOf, edgePoints, graphFrames, refTargets, variableById } from '../core/graph';
 import { stripMarkup } from '../core/text/markup';
 import type { GEdge, GNode, Graph, Project, MaskShape, ParticleKind } from '../core/types';
 import { refKey } from '../core/types';
@@ -40,6 +40,7 @@ import { canConnect } from '../core/validate';
 import { canvasApi, lastMouse, copy, cut, duplicate, frameSelection, paste, removeSelection, selectAll } from './commands';
 import { askConfirm } from './dialogs';
 import { canInsert } from './edit/compat';
+import { edgeMarks } from './graph/edgeMarks';
 import { GestureLayer, onEmpty } from './graph/Gestures';
 import { centerWant } from './graph/place';
 import { keysOf } from './keys/keys';
@@ -50,7 +51,7 @@ import { VNNodeView, type VNData } from './graph/VNNode';
 import { usePaneVisible } from './layout/paneCtx';
 import { useUi, type CtxMenuItem } from './layout/uiStore';
 import { usePrefs } from './prefs';
-import { exitKey, useFreshSearch, useRouteSearch } from './routeSearch';
+import { useFreshSearch, useRouteSearch } from './routeSearch';
 import { activeGraph, useEditor } from './store';
 import { useStory } from './translate/lang';
 
@@ -111,9 +112,8 @@ export function summarize(project: Project, node: GNode): string {
     case 'forget':
       return `🧠✕ ${varName(d.varId)}`;
     case 'condition': {
-      const c = d.cond as { all?: { varId: string; op: string; value: unknown }[]; any?: { varId: string; op: string; value: unknown }[] } | null;
-      const list = c?.all ?? c?.any ?? [];
-      const j = c?.all ? ' E ' : ' OU ';
+      const { mode, clauses: list } = condOf(d.cond);
+      const j = mode === 'all' ? ' E ' : ' OU ';
       return list.length ? list.map((x) => `${varName(x.varId)} ${x.op} ${String(x.value)}`).join(j) : '(sempre verdadeiro)';
     }
     case 'switch':
@@ -198,8 +198,7 @@ function nodeTitle(project: Project, g: Graph, id: string) {
 async function confirmReplace(project: Project, g: Graph, e: Omit<GEdge, 'id'>, ignore?: string): Promise<boolean> {
   const old = useEditor.getState().replacedBy(g.id, e);
   if (!old || old.id === ignore) return true;
-  const sameSource = old.source === e.source && old.sourceHandle === e.sourceHandle;
-  const what = sameSource ? `Esta saída já liga em «${nodeTitle(project, g, old.target)}».` : `Esta entrada já recebe de «${nodeTitle(project, g, old.source)}».`;
+  const what = `Esta entrada já recebe de «${nodeTitle(project, g, old.source)}».`;
   return askConfirm(`${what} Trocar pela ligação nova?`, 'Trocar');
 }
 
@@ -261,6 +260,7 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
       selected: selFrames.has(f.id),
       data: { frame: f, graphId: graph.id },
     }));
+    const returns = new Set(graph.edges.filter(e => e.sourceHandle === 'back' || e.sourceHandle === 'none').map(e => e.source));
     const nodes: AnyNode[] = graph.nodes.flatMap((n) => {
       const def = getDef(n.type);
       if (!def) return [];
@@ -271,7 +271,7 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
           position: n.position,
           className: reach && !def.pure && !def.config && !reach.visited.has(refKey({ graphId: graph.id, nodeId: n.id })) ? 'unreached' : '',
           selected: selNodes.has(n.id),
-          data: { node: n, def, graphId: graph.id, summary: summarize(project, n), issues: issuesByNode.get(`${graph.id}:${n.id}`) ?? 0 },
+          data: { node: n, def, graphId: graph.id, linkedReturn: returns.has(n.id), summary: summarize(project, n), issues: issuesByNode.get(`${graph.id}:${n.id}`) ?? 0 },
         },
       ];
     });
@@ -286,24 +286,17 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
 
   const derivedEdges = useMemo<VNEdgeType[]>(() => {
     if (!graph) return [];
-    // caminho tocando: pares consecutivos (fluxo) e nodes visitados (dados que chegam neles)
-    const live = livePath ?? [];
-    const pairs = new Set<string>();
-    live.forEach((r, i) => {
-      const prev = live[i - 1];
-      if (prev && prev.graphId === graph.id && r.graphId === graph.id) pairs.add(`${prev.nodeId}>${r.nodeId}`);
-    });
-    const visited = new Set(live.filter((r) => r.graphId === graph.id).map((r) => r.nodeId));
+    const marks = edgeMarks(graph, livePath ?? []);
     const animOn = edgeAnim !== 'none' && !reducedMotion;
     const byId = new Map(graph.nodes.map((n) => [n.id, n]));
     const cutSet = new Set(cutIds);
-    return graph.edges.map((e) => {
+    return graph.edges.map((e, i) => {
       const src = byId.get(e.source);
       const dst = byId.get(e.target);
       const sock = src ? getDef(src.type)?.outputs(src.data).find((s) => s.id === e.sourceHandle) : undefined;
       const kind = edgeKind(sock, dst);
       const isData = sock?.kind === 'data';
-      const onPath = isData ? visited.has(e.target) : pairs.has(`${e.source}>${e.target}`);
+      const { output, onPath, order } = marks[i]!;
       return {
         id: e.id,
         type: 'vn' as const,
@@ -311,7 +304,7 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
         sourceHandle: e.sourceHandle,
         target: e.target,
         targetHandle: e.targetHandle,
-        className: reach && !isData && !reach.taken.has(exitKey({ graphId: graph.id, nodeId: e.source }, e.sourceHandle)) ? 'unreached' : '',
+        className: reach && !isData && !reach.taken.has(output) ? 'unreached' : '',
         selected: selEdges.has(e.id),
         reconnectable: true,
         data: {
@@ -320,7 +313,7 @@ export function Canvas({ issuesByNode }: { issuesByNode: Map<string, number> }) 
           shape: edgeShape,
           points: edgePoints(e),
           live: animOn && (edgeAnim === 'all' || onPath),
-          order: e.order !== undefined && isData ? e.order + 1 : undefined,
+          order,
           cut: cutSet.has(e.id),
           insert: insertHint?.edgeId === e.id,
         },

@@ -10,7 +10,9 @@ export interface DesktopApi {
   openProjectsFolder(): Promise<void>;
   openFile(): Promise<string | null>;
   createProject(name: string, project: Project): Promise<string | null>;
-  exportPackage(ref: string, editor?: string): Promise<{ file: string; size: number; missing: number } | null>;
+  /** Salva o projeto em memória numa pasta nova. Cancelar devolve null. */
+  saveAs(ref: string, project: Project, editor?: string): Promise<string | null>;
+  exportPackage(ref: string, editor?: string, format?: 'feng' | 'zip'): Promise<{ file: string; size: number; missing: number } | null>;
   reveal(ref: string): Promise<void>;
   onOpenRequest(cb: (ref: string) => void | Promise<void>): () => void;
   toggleFullscreen(): Promise<void>;
@@ -44,6 +46,7 @@ const browser: DesktopApi = {
   openProjectsFolder: async () => {},
   openFile: async () => null,
   createProject: async () => null,
+  saveAs: async () => null,
   exportPackage: async () => null,
   reveal: async () => {},
   onOpenRequest: () => () => {},

@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import type { GraphRef } from '../../core/types';
+import type { TrailStep } from '../../core/trail';
 
 export interface QuickAddAt {
   /** posicao na tela (px) onde a busca abre */
@@ -36,8 +36,8 @@ interface UiStore {
   /** janelas modais abertas (Sobre, dialogos): atalhos do grafo ficam desligados */
   modals: number;
   /** nodes que a previa acabou de executar, em ordem (fios desse caminho animam) */
-  livePath: GraphRef[] | null;
-  setLivePath(p: GraphRef[] | null): void;
+  livePath: TrailStep[] | null;
+  setLivePath(p: TrailStep[] | null): void;
   /** node sendo arrastado sobre um fio onde pode ser inserido */
   insertHint: { nodeId: string; edgeId: string; inHandle: string; outHandle: string } | null;
   setInsertHint(h: UiStore['insertHint']): void;

@@ -12,7 +12,7 @@ export interface NodeHelp {
 }
 
 export const NODE_HELP: Record<string, NodeHelp> = {
-  start: { line: 'Ponto de partida do capítulo: o jogo começa a ler daqui.', example: 'O capítulo 2 começa aqui, logo depois do "Novo jogo" ou de um "Ir para cena".', tips: ['Cada capítulo tem um só Início.', '"Novo jogo" no menu aponta para um Início.'], keys: 'comeco inicio entrada' },
+  start: { line: 'Ponto de partida do capítulo: o jogo começa a ler daqui.', example: 'Ligue dois fios a dois "Mostrar personagem" para os dois entrarem juntos.', tips: ['Cada capítulo tem um só Início.', 'Uma saída aceita vários fios. Os números indicam a ordem. Ao se encontrar, os caminhos seguem juntos.'], keys: 'comeco inicio entrada fios' },
   scene: { line: 'Marca o começo de uma cena com nome, para organizar e para "Ir para cena".', example: '"Telhado da escola, fim de tarde": fundo novo com fade e música calma.', tips: ['Use nomes curtos: eles aparecem na Lista de falas e nos destinos de salto.'], keys: 'capitulo parte marcador' },
   jump: { line: 'Pula para outra cena, mesmo em outro capítulo.', example: 'Depois da rota da Aiko, as duas escolhas pulam para a cena "Festival".', tips: ['Bom para juntar caminhos de escolhas diferentes no mesmo ponto.'], keys: 'ir pular goto salto' },
   end: { line: 'Termina a história (ou um final). O jogador volta ao menu.', example: '"Final bom": depois da última fala da confissão, o jogo volta ao menu.', tips: ['Dê um nome ao final ("Final bom") para reconhecer nos testes.', 'Dá para trocar o "FIM", pôr uma mensagem, uma imagem de fundo e as cores.', 'Para créditos, ligue o node Créditos antes deste.'], keys: 'final fim termino' },
@@ -45,13 +45,13 @@ export const NODE_HELP: Record<string, NodeHelp> = {
   wait: { line: 'Pausa a história por alguns segundos.', example: 'Dois segundos de silêncio antes da resposta, só com a chuva tocando.', keys: 'pausa esperar tempo delay' },
   playAudio: { line: 'Toca música, som ambiente, efeito sonoro ou voz.', example: 'Começa a música do festival e, por cima, o som de fogos.', tips: ['Música troca a anterior com fade; efeito sonoro toca por cima.'], keys: 'musica som audio bgm sfx voz' },
   stopAudio: { line: 'Para o som de um canal (música, ambiente…).', example: 'Corta a música de repente quando a notícia chega.', keys: 'parar musica silencio' },
-  gameBoot: { line: 'Onde o jogo liga, antes do menu principal.', example: 'Ao abrir o jogo: logo do estúdio e depois o menu principal.', keys: 'boot ligar abrir' },
-  mainMenu: { line: 'Tela de menu principal: título e botões.', example: 'Título "Pétalas de Outono" com Novo jogo, Continuar, Carregar e Sair.', keys: 'menu titulo tela inicial' },
+  gameBoot: { line: 'Onde o jogo liga, antes do menu principal.', example: 'Ligue ao Menu principal e ajuste aqui quantas partidas o jogador pode salvar.', keys: 'boot ligar abrir save' },
+  mainMenu: { line: 'Cada botão usa a ação escolhida. Se houver fio, ele tem prioridade.', example: '“Novo jogo” abre o primeiro capítulo, a menos que você escolha outro.', tips: ['Use “Seguir fio” para criar outro caminho. Sem fio, o jogador fica no menu.', 'Em Partidas salvas, escolha quantos espaços oferecer.'], keys: 'menu titulo tela inicial save botoes' },
   newGame: { line: 'Começa uma partida nova a partir de um Início.', example: 'O botão "Novo jogo" do menu começa no Início do capítulo 1.', keys: 'novo jogo comecar' },
-  continueGame: { line: 'Retoma o último save automático.', example: 'O botão "Continuar" volta exatamente à última fala lida.', keys: 'continuar retomar' },
-  loadScreen: { line: 'Abre a tela de carregar saves.', example: 'O botão "Carregar" do menu mostra a lista de saves.', keys: 'carregar load save' },
-  saveScreen: { line: 'Abre a tela de salvar.', example: 'Um botão "Salvar" no menu de pausa abre os espaços de save.', keys: 'salvar save' },
-  settingsScreen: { line: 'Abre a tela de configurações do jogo.', example: 'O botão "Opções" abre volume, velocidade do texto e tela cheia.', keys: 'opcoes configuracoes volume' },
+  continueGame: { line: 'Retoma a partida salva mais recente.', example: 'Sem partida salva, volta ao menu ou segue o fio de “sem save”.', keys: 'continuar retomar save' },
+  loadScreen: { line: 'Abre a lista de partidas salvas.', example: '“Voltar” leva ao menu. Ligue um fio para mudar o destino.', keys: 'carregar load save' },
+  saveScreen: { line: 'Abre a tela para salvar a partida.', example: '“Voltar” leva ao menu. Ligue um fio para mudar o destino.', keys: 'salvar save' },
+  settingsScreen: { line: 'Abre os ajustes de volume, texto e leitura.', example: '“Voltar” leva ao menu. Ligue um fio para mudar o destino.', keys: 'opcoes configuracoes volume' },
   quitGame: { line: 'Fecha o jogo.', example: 'O botão "Sair" do menu principal fecha a janela do jogo.', keys: 'sair fechar' },
   saveConfig: { line: 'Quantos espaços de save e de save automático o jogo tem.', example: '12 espaços de save e 3 automáticos que se revezam.', keys: 'slots saves configuracao' },
   rewindConfig: { line: 'Deixa o jogador voltar falas (e se pode voltar antes de escolhas).', example: 'Voltar até 50 falas, mas sem desfazer uma escolha já feita.', keys: 'voltar rewind desfazer' },

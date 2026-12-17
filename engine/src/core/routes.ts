@@ -1,5 +1,6 @@
-import { bootRef, findNode, graphById, nextOf, nodesOfType, startOf } from './graph';
-import { advance, defaultVars, DEFAULT_MAX_STEPS, newRunState, optionExit, traceFlow } from './interpreter';
+import { flowKey } from './flow';
+import { bootRef, findNode, nodesOfType, startOf } from './graph';
+import { advance, DEFAULT_MAX_STEPS, newRunState, optionExit } from './interpreter';
 import { runTargetOnly } from './replay';
 import type { TrailStep } from './trail';
 import { refKey, type AdvanceInput, type GraphRef, type ID, type VarValue, type Project, type RunState, type GameEvent } from './types';
@@ -17,25 +18,26 @@ const output = (ref: GraphRef, handle: string) => `${refKey(ref)}|${handle}`;
 /** Segue as telas alcançáveis, sem depender do texto ou da posição do botão Novo jogo. */
 export function gameStart(project: Project): GraphRef | null {
   const boot = bootRef(project);
-  const queue = boot ? [boot] : [];
+  const queue: { state: RunState; input: AdvanceInput }[] = [];
+  if (boot) queue.push({ state: newRunState(project, boot), input: { kind: 'continue' } });
   const seen = new Set<string>();
-  const vars = defaultVars(project);
-  for (const ref of queue) {
-    if (seen.has(refKey(ref))) continue;
-    seen.add(refKey(ref));
-    const r = traceFlow(project, ref, vars, false);
-    if (!r) continue;
-    if (r.step.type === 'newGame' && r.next) return r.next;
-    if (r.next) queue.push(r.next);
-    const b = r.block;
+  let invalidAction = false;
+  for (const { state, input } of queue) {
+    const key = flowKey(project, state, input);
+    if (seen.has(key)) continue;
+    if (seen.size >= DEFAULT_MAX_STEPS) break;
+    seen.add(key);
+    const r = advance(project, state, input, { singleStep: true });
+    const start = r.events.find(e => e.type === 'newGame');
+    if (start) return start.ref;
+    const b = r.state.blocker;
+    if (b?.kind === 'error' && state.blocker?.kind === 'screen' && state.blocker.screen === 'mainMenu'
+      && r.steps === 0) invalidAction = true;
     if (b?.kind === 'screen') {
-      const graph = graphById(project, ref.graphId)!;
-      for (const { id } of b.results) {
-        const next = nextOf(graph, ref.nodeId, optionExit(b, id));
-        if (next) queue.push(next);
-      }
-    }
+      for (const { id } of b.results) queue.push({ state: r.state, input: { kind: 'screen', result: id } });
+    } else if (!b && r.state.cursor) queue.push({ state: r.state, input: { kind: 'continue' } });
   }
+  if (invalidAction) return null;
   for (const graph of project.graphs) {
     const start = graph.kind === 'story' && startOf(graph);
     if (start) return start;
@@ -142,7 +144,7 @@ function wired(project: Project, start: GraphRef): Set<string> {
 }
 
 interface Path { pick: RoutePick; parent?: Path }
-interface Branch { ref: GraphRef; vars: RunState['vars']; path?: Path; resumed?: boolean; continuous: number }
+interface Branch { state: RunState; input?: AdvanceInput; path?: Path; continuous: number }
 
 export function exploreRoutes(project: Project, opts: { maxSteps?: number; now?: () => number } = {}): Explorer {
   const now = opts.now ?? (() => performance.now());
@@ -158,7 +160,7 @@ export function exploreRoutes(project: Project, opts: { maxSteps?: number; now?:
   const samples = new Map<string, Blocked>();
   // Alterna os ramos com o mesmo custo para que um contador infinito
   // nao esconda os finais dos irmaos. Avanca de nivel apenas ao esgota-los.
-  let level: Branch[] = start ? [{ ref: start, vars: defaultVars(project), continuous: 0 }] : [];
+  let level: Branch[] = start ? [{ state: newRunState(project, start), continuous: 0 }] : [];
   let nextLevel: Branch[] = [];
   let head = 0, steps = 0;
   let incomplete = false;
@@ -166,22 +168,29 @@ export function exploreRoutes(project: Project, opts: { maxSteps?: number; now?:
   const pending = () => level.length - head + nextLevel.length;
   const diagnostics = explain(project, endings, visited, taken, samples);
 
-  function visit({ ref, vars, path, resumed = false, continuous }: Branch) {
-    const key = refKey(ref);
-    const state = JSON.stringify([ref.graphId, ref.nodeId, resumed, vars]);
-    if (states.has(state)) return;
-    states.add(state);
-    const r = traceFlow(project, ref, vars, resumed);
-    if (!r) return;
+  function visit({ state, input, path, continuous }: Branch) {
     if (continuous >= DEFAULT_MAX_STEPS) {
       // O jogo interromperia este ramo antes de chegar a outra pausa.
       incomplete = true;
       return;
     }
+    const r = advance(project, state, input ?? { kind: 'continue' }, {
+      singleStep: true, skipPages: true, trace: true,
+      visitNode(ref, _vars, resumed, current) {
+        const key = flowKey(project, current, ref, resumed);
+        if (states.has(key)) return false;
+        states.add(key);
+        return true;
+      },
+    });
+    const step = r.trail?.[0];
+    if (!step) return;
+    const ref = step.ref;
+    const key = refKey(ref);
     visited.add(key);
-    observe(samples, r.step);
-    if (r.step.exit) taken.add(output(ref, r.step.exit));
-    const b = r.block;
+    observe(samples, step);
+    if (step.exit) taken.add(output(ref, step.exit));
+    const b = r.state.blocker;
     if (b?.kind === 'end') {
       const ending = byKey.get(key)!;
       if (!ending.route) {
@@ -193,27 +202,18 @@ export function exploreRoutes(project: Project, opts: { maxSteps?: number; now?:
       return;
     }
     // Só escolhas entram no fim da fila. Fluxo automático custa zero escolhas.
-    if (b?.kind === 'choice' || b?.kind === 'dialogue' || b?.kind === 'wait') {
-      const graph = graphById(project, ref.graphId)!;
-      if (b.kind === 'choice') {
-        for (const { id } of b.options) {
-          const handle = optionExit(b, id);
-          const next = nextOf(graph, ref.nodeId, handle);
-          if (!next) continue;
-          taken.add(output(ref, handle));
-          nextLevel.push({ ref: next, vars: r.vars, continuous: 0, path: { pick: { ref, optionId: id }, parent: path } });
-        }
-      } else if (b.kind === 'wait' && b.resume === 'self') {
-        level.push({ ref, vars: r.vars, path, resumed: true, continuous: 0 });
-      } else {
-        const next = nextOf(graph, ref.nodeId, 'out');
-        if (next) {
-          taken.add(output(ref, 'out'));
-          level.push({ ref: next, vars: r.vars, path, continuous: 0 });
-        }
+    trimHistory(r.state);
+    if (b?.kind === 'choice') {
+      for (const { id } of b.options) {
+        taken.add(output(ref, optionExit(b, id)));
+        nextLevel.push({ state: r.state, input: { kind: 'choose', optionId: id },
+          continuous: 0, path: { pick: { ref, optionId: id }, parent: path } });
       }
-    } else if (r.next) {
-      level.push({ ref: r.next, vars: r.vars, path, continuous: continuous + 1 });
+    } else if (b?.kind === 'dialogue' || b?.kind === 'wait') {
+      if (b.kind !== 'wait' || b.resume !== 'self') taken.add(output(ref, 'out'));
+      level.push({ state: r.state, path, continuous: 0 });
+    } else if (!b && r.state.cursor) {
+      level.push({ state: r.state, path, continuous: continuous + 1 });
     }
   }
 
@@ -288,22 +288,19 @@ export function followRoute(project: Project, route: Route, target?: GraphRef,
     let cursor: GraphRef | undefined;
     const canStop = !pick && target && (route[targetStep] === undefined || route[targetStep] === trail.length + 1);
     // Uma execução por vez para parar inclusive em opções que agora caem no fallback.
+    let before: RunState = state;
     const r = advance(project, state, input, {
-      trace: true,
-      visitNode(ref) {
-        if (cursor) return false;
+      trace: true, singleStep: true, skipPages: true,
+      visitNode(ref, _vars, _resumed, current) {
         cursor = ref;
+        before = { ...state, cursor: current.cursor, blocker: null };
+        if (current.fronts) before.fronts = current.fronts;
+        else delete before.fronts;
         return !canStop || !same(ref, target);
       },
     });
     const at: GraphRef | null = cursor ?? null;
-    if (!at) {
-      if (r.state.blocker?.kind === 'wait' && r.state.blocker.card?.page) {
-        state = r.state;
-        continue;
-      }
-      return fail(pick && !findNode(project, pick.ref) ? 'node' : 'stuck');
-    }
+    if (!at) return fail(pick && !findNode(project, pick.ref) ? 'node' : 'stuck');
     if (++continuous > DEFAULT_MAX_STEPS) return fail('limit');
     if (canStop && same(at, target)) {
       if (!findNode(project, target)) return fail('node');
@@ -317,7 +314,6 @@ export function followRoute(project: Project, route: Route, target?: GraphRef,
     }
     const step = r.trail?.[0];
     if (!step) return fail('node');
-    const before = { ...state, cursor: at, blocker: null };
     state = r.state;
     trimHistory(state);
     delete state.route;
@@ -325,7 +321,7 @@ export function followRoute(project: Project, route: Route, target?: GraphRef,
     const b = state.blocker;
     if (b) {
       continuous = 0;
-      const key = JSON.stringify([at, b.kind, b.kind === 'wait' && b.resume, state.vars]);
+      const key = flowKey(project, state);
       if (pauses.has(key)) return fail('stuck');
       pauses.add(key);
     }

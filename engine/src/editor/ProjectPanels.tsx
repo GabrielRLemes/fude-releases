@@ -1,12 +1,15 @@
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
+import { UploadSimpleIcon } from '@phosphor-icons/react';
+import { normalizeFolderName } from '../core/assetFolders';
 import { newId } from '../core/ids';
 import { stripMarkup } from '../core/text/markup';
 import { refKey } from '../core/types';
-import type { Asset, Character, ValidationIssue, VariableDef, VarType } from '../core/types';
-import { brokenImages } from '../preview/imageGate';
-import { useAssetDisk } from './assetDisk';
+import type { Character, Project, ValidationIssue, VariableDef, VarType } from '../core/types';
+import { AssetOptions, AssetThumb, ImportHere } from './AssetField';
+import { applyCharacterImages } from './characterImages';
 import { FudeEmpty } from './fude';
+import { FOLDERS, suggestedName } from './importFiles';
 import { reveal } from './layout/reveal';
 import { isOk, okPatch } from '../core/textAudit';
 import { useEditor } from './store';
@@ -14,7 +17,7 @@ import { checkTexts, useTextAudit, useTextAuditFollow, type TextCut } from './te
 import { confirmRemove, expressionEffect, UsedIn } from './uses';
 
 /** cartao que Problemas pediu para mostrar; o proprio cartao rola ate ele, em qualquer janela */
-const useFound = create<{ id: string | null }>(() => ({ id: null }));
+export const useFound = create<{ id: string | null }>(() => ({ id: null }));
 
 function showCard(panel: 'characters' | 'assets', id: string) {
   reveal(panel);
@@ -33,10 +36,14 @@ function useFoundCard(id: string) {
   return { ref: el, found: found ? ' found' : '' };
 }
 
+const characterFolder = (name: string) => `${FOLDERS.characters}/${normalizeFolderName(name)}`;
+
+const expressionOf = (p: Project, characterId: string, expressionId: string) =>
+  p.characters.find((c) => c.id === characterId)?.expressions.find((e) => e.id === expressionId);
+
 export function CharactersPanel() {
   const project = useEditor((s) => s.project)!;
   const { upsertCharacter, removeCharacter } = useEditor.getState();
-  const imgs = project.assets.filter((a) => a.kind === 'image');
   const add = () => {
     const ex = newId('expr');
     upsertCharacter({
@@ -49,11 +56,16 @@ export function CharactersPanel() {
   };
   return (
     <div className="panel">
-      <button onClick={add}>+ Personagem</button>
+      <div className="row">
+        <button onClick={add}>+ Personagem</button>
+        <ImportHere kind="image" multiple label="+ Personagem com imagem…" title="A primeira imagem cria o personagem; as outras viram expressões dele. Também dá para soltar aqui."
+          folder={(files) => characterFolder(suggestedName(files[0]!))}
+          onCommit={(p, added) => { applyCharacterImages(p, null, null, added); }} />
+      </div>
       {project.characters.length === 0 && (
         <FudeEmpty kind="vazio-personagens">
           <b>Nenhum personagem ainda</b>
-          <span>Crie um com “+ Personagem” ou gere um no Gerador.</span>
+          <span>Crie um com “+ Personagem”, traga uma imagem dele ou gere um no Gerador.</span>
         </FudeEmpty>
       )}
       {project.characters.map((c) => {
@@ -69,7 +81,7 @@ export function CharactersPanel() {
             </div>
             <div className="section-title">Expressões</div>
             {c.expressions.map((x) => (
-              <div key={x.id} className="row">
+              <div key={x.id} className="row expr">
                 <input
                   type="radio"
                   title="Expressão padrão"
@@ -81,19 +93,26 @@ export function CharactersPanel() {
                   value={x.name}
                   onChange={(e) => put({ expressions: c.expressions.map((y) => (y.id === x.id ? { ...y, name: e.target.value } : y)) })}
                 />
-                <select
-                  value={x.assetId ?? ''}
-                  onChange={(e) =>
-                    put({ expressions: c.expressions.map((y) => (y.id === x.id ? { ...y, assetId: e.target.value || null } : y)) })
-                  }
+                <ImportHere
+                  kind="image"
+                  label={<UploadSimpleIcon size={14} />}
+                  title={`Trazer do computador a imagem de “${x.name}”. Também dá para soltar o arquivo aqui.`}
+                  folder={() => characterFolder(c.name)}
+                  target={(p) => { const now = expressionOf(p, c.id, x.id); return now ? [now.assetId] : null; }}
+                  onCommit={(p, added) => { expressionOf(p, c.id, x.id)!.assetId = added[0]!.id; }}
                 >
-                  <option value="">(silhueta)</option>
-                  {imgs.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-                </select>
+                  <AssetThumb id={x.assetId} />
+                  <select
+                    aria-label={`Imagem de ${x.name}`}
+                    value={x.assetId ?? ''}
+                    onChange={(e) =>
+                      put({ expressions: c.expressions.map((y) => (y.id === x.id ? { ...y, assetId: e.target.value || null } : y)) })
+                    }
+                  >
+                    <option value="">(silhueta)</option>
+                    <AssetOptions project={project} kind="image" />
+                  </select>
+                </ImportHere>
                 <button
                   className="icon"
                   disabled={c.expressions.length <= 1}
@@ -109,9 +128,15 @@ export function CharactersPanel() {
                 </button>
               </div>
             ))}
-            <button onClick={() => put({ expressions: [...c.expressions, { id: newId('expr'), name: `expressão ${c.expressions.length + 1}`, assetId: null }] })}>
-              + expressão
-            </button>
+            <div className="row expr-add">
+              <button onClick={() => put({ expressions: [...c.expressions, { id: newId('expr'), name: `expressão ${c.expressions.length + 1}`, assetId: null }] })}>
+                + expressão
+              </button>
+              <ImportHere kind="image" multiple label="+ expressões com imagens…" title="Cada imagem vira uma expressão com o nome do arquivo. Também dá para soltar aqui."
+                folder={() => characterFolder(c.name)}
+                target={(p) => (p.characters.some((y) => y.id === c.id) ? [] : null)}
+                onCommit={(p, added) => { applyCharacterImages(p, c.id, null, added); }} />
+            </div>
             <UsedIn kind="character" id={c.id} />
           </CharacterCard>
         );
@@ -234,129 +259,6 @@ export function VariablesPanel() {
           </div>
         );
       })}
-    </div>
-  );
-}
-
-export function AssetsPanel() {
-  const project = useEditor((s) => s.project)!;
-  const projectName = useEditor((s) => s.projectName)!;
-  const store = useEditor((s) => s.store);
-  const { addAsset, setStatus } = useEditor.getState();
-  const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
-  const upload = async (files: FileList | null) => {
-    if (!files) return;
-    setBusy(true);
-    for (const file of Array.from(files)) {
-      try {
-        const r = await store.uploadAsset(projectName, file);
-        addAsset({ id: newId('asset'), kind: r.kind, name: file.name.replace(/\.[^.]+$/, ''), file: r.file });
-      } catch (e) {
-        setStatus(`Falha ao enviar ${file.name}: ${(e as Error).message}`);
-      }
-    }
-    setBusy(false);
-  };
-  return (
-    <div className="panel">
-      <input ref={input} type="file" multiple hidden accept="image/*,audio/*,video/mp4,video/webm" onChange={(e) => void upload(e.target.files)} />
-      <button disabled={busy} onClick={() => input.current?.click()}>
-        {busy ? 'Enviando…' : '+ Importar arquivos'}
-      </button>
-      <small className="hint">Imagens (png, jpg, webp, gif), áudio (mp3, ogg, wav) e vídeo (mp4, webm), até 50 MB.</small>
-      {project.assets.length === 0 && (
-        <FudeEmpty kind="vazio-arquivos">
-          <b>Nenhum arquivo no projeto</b>
-          <span>Importe fundos, sprites, músicas e vídeos.</span>
-        </FudeEmpty>
-      )}
-      {project.assets.map((a) => (
-        <AssetCard key={a.id} asset={a} />
-      ))}
-    </div>
-  );
-}
-
-const KIND_LABEL: Record<Asset['kind'], string> = { image: 'Imagem', audio: 'Áudio', video: 'Vídeo' };
-const KIND_NAME: Record<Asset['kind'], string> = { image: 'uma imagem', audio: 'um áudio', video: 'um vídeo' };
-const KIND_ACCEPT: Record<Asset['kind'], string> = { image: 'image/*', audio: 'audio/*', video: 'video/mp4,video/webm' };
-
-function AssetCard({ asset: a }: { asset: Asset }) {
-  const projectName = useEditor((s) => s.projectName)!;
-  const store = useEditor((s) => s.store);
-  const { commit, mutate, removeAsset, setStatus } = useEditor.getState();
-  const lost = useAssetDisk((s) => s.ref === projectName && s.files !== null && !s.files.has(a.file));
-  const url = store.assetUrl(projectName, a);
-  const [failed, setFailed] = useState<string | null>(null); // url que nao abriu
-  const [busy, setBusy] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  const { ref, found } = useFoundCard(a.id);
-  const broken = useSyncExternalStore(brokenImages.subscribe, brokenImages.get);
-  const bad = lost || failed === url || broken.has(url);
-
-  const replace = async (file?: File) => {
-    if (!file) return;
-    setBusy(true);
-    try {
-      const r = await store.uploadAsset(projectName, file);
-      if (useEditor.getState().projectName !== projectName) return;
-      if (r.kind !== a.kind) return setStatus(`"${file.name}" não é ${KIND_NAME[a.kind]}.`);
-      commit('Substituir arquivo', (p) => {
-        const x = p.assets.find((y) => y.id === a.id);
-        if (x) x.file = r.file;
-      });
-    } catch (e) {
-      setStatus(`Falha ao enviar ${file.name}: ${(e as Error).message}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div ref={ref} className={'card asset' + (bad ? ' missing' : '') + found}>
-      {a.kind === 'image' && !bad ? <img src={url} alt="" onError={() => setFailed(url)} /> : <span className="asset-kind">{KIND_LABEL[a.kind]}</span>}
-      <input
-        type="text"
-        aria-label={`Nome do arquivo ${a.name}`}
-        value={a.name}
-        onChange={(e) =>
-          mutate((p) => {
-            const x = p.assets.find((y) => y.id === a.id);
-            if (x) x.name = e.target.value;
-          })
-        }
-      />
-      <button className="icon danger" title="Remover do projeto (o arquivo fica na pasta)" onClick={() => void confirmRemove('asset', a.id, a.name).then((ok) => ok && removeAsset(a.id))}>
-        ✕
-      </button>
-      {a.kind === 'image' && (
-        <input
-          type="text"
-          className="asset-alt"
-          aria-label={`Descrição de ${a.name}`}
-          placeholder="Descrição da imagem"
-          title="Para quem não vê a imagem: lida pelo leitor de tela. Vazia: personagem usa o nome e a expressão; fundo fica calado"
-          value={a.alt ?? ''}
-          onChange={(e) =>
-            mutate((p) => {
-              const x = p.assets.find((y) => y.id === a.id);
-              if (!x) return;
-              if (e.target.value) x.alt = e.target.value;
-              else delete x.alt;
-            })
-          }
-        />
-      )}
-      {bad && (
-        <div className="asset-lost">
-          <span>{lost ? 'Não está mais na pasta.' : 'Não abriu.'}</span>
-          <input ref={input} type="file" hidden accept={KIND_ACCEPT[a.kind]} onChange={(e) => { void replace(e.target.files?.[0]); e.target.value = ''; }} />
-          <button disabled={busy} title="Escolher outro arquivo. Os nodes que usam este continuam ligados." onClick={() => input.current?.click()}>
-            {busy ? 'Enviando…' : 'Substituir arquivo'}
-          </button>
-        </div>
-      )}
     </div>
   );
 }

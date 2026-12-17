@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { Project } from '../src/core/types';
+import { assetPaths, folderPaths } from '../src/core/assetFolders';
 import type { LoadResult, ProjectEntry } from '../src/editor/projectStore';
 import { contentKey, isPackage, missingAssets, openPackage, sha256, writePackage, type OpenPackage } from './projectPackage';
 import {
-  ASSET_EXTS, MAX_ASSET_BYTES, SafeFsError, atomic, checkAsset, checkName, checkPath, parseProject, readValid,
+  ASSET_EXTS, MAX_ASSET_BYTES, SafeFsError, atomic, checkAsset, checkLength, checkName, checkPath, parseProject, readValid,
 } from './projectFiles';
 export { MAX_ASSET_BYTES, MAX_PROJECT_BYTES, SafeFsError } from './projectFiles';
 
@@ -109,6 +110,30 @@ function peek(file: string) {
 const OURS = /^(assets|\.fude-estado\.json|projeto\.json.*|project\.json.*|.+\.feng(\..+)?|[0-9a-f-]{36}\.tmp|desktop\.ini|thumbs\.db)$/i;
 const dedicated = (dir: string) => fs.existsSync(path.join(dir, 'assets')) && fs.readdirSync(dir).every(name => OURS.test(name));
 
+/** Detecta o layout do ZIP extraído sem passar caminhos externos ao resolvedor de assets. */
+function organizedFiles(from: string, project: Project) {
+  checkPath(from);
+  if (!fs.existsSync(from)) return null;
+  const paths = assetPaths(project);
+  const present = (relative: string) => {
+    const file = path.join(from, relative);
+    checkPath(file);
+    return fs.existsSync(file);
+  };
+  if ([...paths].some(([file, relative]) => file !== relative && present(relative))
+    || folderPaths(project).some(present)) return paths;
+  return null;
+}
+
+function copyAsset(from: string, target: string, optional = false) {
+  checkPath(from);
+  checkLength(target);
+  const stat = fs.lstatSync(from, { throwIfNoEntry: false });
+  if (!stat && optional) return;
+  if (!stat?.isFile() || stat.size > MAX_ASSET_BYTES) throw new SafeFsError(400, 'Arquivo ausente ou inválido: ' + path.basename(from));
+  fs.copyFileSync(from, target, fs.constants.COPYFILE_EXCL);
+}
+
 /** muda se alguém trocar ou mexer no arquivo */
 function signature(file: string) {
   const st = fs.statSync(file, { throwIfNoEntry: false });
@@ -118,6 +143,8 @@ function signature(file: string) {
 /** Grava inteiro ou não grava: disco cheio no meio não deixa um arquivo pela metade no lugar. */
 function placeBytes(target: string, bytes: Buffer) {
   const tmp = path.join(path.dirname(target), randomUUID() + '.tmp');
+  checkLength(target);
+  checkLength(tmp);
   try {
     const fd = fs.openSync(tmp, 'wx');
     try {
@@ -198,7 +225,12 @@ export function createSafeProjects(projectsRoot: string, profile?: string, engin
 
   /** o .feng que representa a pasta; undefined = não é um projeto */
   function projectFile(dir: string) {
-    if (!fs.existsSync(path.join(dir, WORK))) return active(dir);
+    if (!fs.existsSync(path.join(dir, WORK))) {
+      const file = active(dir);
+      const text = file && !isPackage(file) && readable(file);
+      if (text && organizedFiles(path.join(dir, 'assets'), text.project)) return;
+      return file;
+    }
     checkPath(dir);
     const { file } = readState(dir);
     if (file && isFeng(file) && path.basename(file) === file) return path.join(dir, file);
@@ -311,22 +343,43 @@ export function createSafeProjects(projectsRoot: string, profile?: string, engin
     return { path: full, mime };
   }
 
-  /** Monta a pasta ao lado do destino e só então dá o nome final. */
-  function build(dir: string, fill: (stage: string) => void) {
-    checkName(path.basename(dir));
-    checkPath(path.dirname(dir));
+  function available(dir: string) {
     checkPath(dir);
     if (fs.existsSync(dir)) throw new SafeFsError(409, 'A pasta já existe. Escolha outro nome.');
+  }
+
+  /** Monta a pasta ao lado do destino e só então dá o nome final. */
+  function begin(dir: string) {
+    checkName(path.basename(dir));
+    checkLength(path.join(dir, path.basename(dir) + '.feng'));
+    checkLength(path.join(dir, 'assets', randomUUID() + '.tmp'));
+    checkPath(path.dirname(dir));
+    available(dir);
     const stage = fs.mkdtempSync(path.join(path.dirname(dir), '.vn-stage-'));
     try {
       fs.mkdirSync(path.join(stage, 'assets'));
+      return stage;
+    } catch (e) {
+      fs.rmdirSync(stage);
+      throw e;
+    }
+  }
+
+  function publish(stage: string, dir: string) {
+    available(dir);
+    fs.renameSync(stage, dir);
+    return register(path.join(dir, path.basename(dir) + '.feng'));
+  }
+
+  function build(dir: string, fill: (stage: string) => void) {
+    const stage = begin(dir);
+    try {
       fill(stage);
-      fs.renameSync(stage, dir);
+      return publish(stage, dir);
     } catch (e) {
       fs.rmSync(stage, { recursive: true, force: true });
       throw e;
     }
-    return register(path.join(dir, path.basename(dir) + '.feng'));
   }
 
   function create(name: string, project: Project, parent = root, asset?: (file: string) => Buffer) {
@@ -338,7 +391,9 @@ export function createSafeProjects(projectsRoot: string, profile?: string, engin
         if (!asset) throw new SafeFsError(400, 'Asset ausente.');
         const bytes = asset(file);
         if (bytes.length > MAX_ASSET_BYTES) throw new SafeFsError(413, 'Asset grande demais.');
-        fs.writeFileSync(path.join(stage, 'assets', file), bytes, { flag: 'wx' });
+        const target = path.join(stage, 'assets', file);
+        checkLength(target);
+        fs.writeFileSync(target, bytes, { flag: 'wx' });
       }
       atomic(path.join(stage, WORK), json);
       writeState(stage, { file: name + '.feng' });
@@ -382,12 +437,11 @@ export function createSafeProjects(projectsRoot: string, profile?: string, engin
     // .feng de texto, das versões antigas: traz os assets que estiverem ao lado
     if (newId) project.meta.projectId = randomUUID();
     const from = path.join(path.dirname(file), 'assets');
-    checkPath(from);
+    const paths = organizedFiles(from, project);
     const ref = build(dir, stage => {
       for (const asset of new Set(project.assets.map(a => a.file))) {
         checkAsset(asset);
-        checkPath(path.join(from, asset));
-        if (fs.existsSync(path.join(from, asset))) fs.copyFileSync(path.join(from, asset), path.join(stage, 'assets', asset), fs.constants.COPYFILE_EXCL);
+        copyAsset(path.join(from, paths?.get(asset) ?? asset), path.join(stage, 'assets', asset), !paths);
       }
       atomic(path.join(stage, WORK), JSON.stringify(project, null, 1));
       writeState(stage, { file: path.basename(dir) + '.feng' });
@@ -496,8 +550,53 @@ export function createSafeProjects(projectsRoot: string, profile?: string, engin
     return next.finally(() => { if (packing.get(ref) === next) packing.delete(ref); });
   }
 
+  /** Copia o rascunho sem salvar, empacotar ou restaurar nada na pasta de origem. */
+  async function saveAs(ref: string, project: Project, editor: string | undefined, target: string) {
+    const source = current(ref);
+    const parent = path.dirname(target);
+    const name = isFeng(target) ? base(target) : path.basename(target);
+    checkName(name);
+    if (!path.isAbsolute(target) || (!profile && !same(parent, root))) throw new SafeFsError(400, 'Escolha uma pasta de projetos.');
+    checkPath(parent);
+    for (let dir = parent; ; dir = path.dirname(dir)) {
+      if ([WORK, 'project.json', STATE].some(f => fs.existsSync(path.join(dir, f)))
+        || (fs.existsSync(path.join(dir, 'assets')) && fs.readdirSync(dir).some(isFeng))) {
+        throw new SafeFsError(409, 'Escolha um local fora da pasta de um projeto.');
+      }
+      if (dir === path.dirname(dir)) break;
+    }
+    const copy = parseProject(JSON.stringify(project));
+    if (copy.meta.projectId !== readValid(workFile(source)).project.meta.projectId) throw new SafeFsError(409, 'O projeto em disco mudou.');
+    copy.meta = { ...copy.meta, title: name, projectId: randomUUID() };
+    const json = JSON.stringify(copy, null, 1);
+    const dir = path.join(parent, name);
+    const stage = begin(dir);
+    try {
+      const at = (file: string) => path.join(stage, 'assets', file);
+      for (const file of new Set(copy.assets.map(a => a.file))) {
+        copyAsset(path.join(path.dirname(source), 'assets', file), at(file), true);
+      }
+      restoreAssets(source, copy, at);
+      atomic(path.join(stage, WORK), json);
+      const file = path.join(stage, name + '.feng');
+      const layout = editor ?? readState(path.dirname(source)).editor;
+      const done = await writePackage(file, { json, project: copy, editor: layout, engine, assetPath: at });
+      const pkg = openPackage(file);
+      try {
+        for (const asset of pkg.assets) pkg.readAsset(asset); // confere também o CRC de cada arquivo
+      } finally {
+        pkg.close();
+      }
+      writeState(stage, { file: path.basename(file), packed: done.content, editor: layout });
+      return publish(stage, dir);
+    } catch (e) {
+      fs.rmSync(stage, { recursive: true, force: true });
+      throw e;
+    }
+  }
+
   return {
-    root, list, load, create, assetPath, importFile, replaceWith, pack,
+    root, list, load, create, assetPath, importFile, replaceWith, pack, saveAs,
     /** refaz os .feng atrasados (ao sair); devolve o que não deu certo */
     async flush() {
       const errors: string[] = [];
@@ -521,8 +620,14 @@ export function createSafeProjects(projectsRoot: string, profile?: string, engin
       if (!fs.existsSync(file)) throw new SafeFsError(404, 'Projeto ausente.');
       const dir = path.dirname(file);
       const hasWork = fs.existsSync(path.join(dir, WORK));
-      if (isPackage(file) && (hasWork ? !same(projectFile(dir)!, file) : !same(path.dirname(dir), root) || fs.readdirSync(dir).filter(isFeng).length > 1)) return null;
-      if (!isPackage(file) && (hasWork ? !same(projectFile(dir)!, file) : !dedicated(dir) && !same(path.dirname(dir), root))) return null;
+      if (isPackage(file)) {
+        if (hasWork ? !same(projectFile(dir)!, file) : !same(path.dirname(dir), root) || fs.readdirSync(dir).filter(isFeng).length > 1) return null;
+      } else {
+        const text = readable(file);
+        // Um .zip organizado que alguém extraiu: abre por cópia, com os nomes internos de volta.
+        if (text && organizedFiles(path.join(dir, 'assets'), text.project)) return null;
+        if (hasWork ? !same(projectFile(dir)!, file) : !dedicated(dir) && !same(path.dirname(dir), root)) return null;
+      }
       const found = hasWork ? projectFile(dir) : active(dir);
       if (!found || !same(found, file)) throw new SafeFsError(404, 'Projeto ausente.');
       return register(found);
@@ -623,7 +728,8 @@ export function createSafeProjects(projectsRoot: string, profile?: string, engin
     /** grava o projeto completo em `target`; devolve tamanho e o que faltou */
     async exportPackage(ref: string, target: string, editor?: string) {
       const file = current(ref);
-      if (!isFeng(target)) throw new SafeFsError(400, 'Escolha um arquivo .feng.');
+      if (!isFeng(target) && path.extname(target).toLowerCase() !== '.zip') throw new SafeFsError(400, 'Escolha um arquivo .feng ou .zip.');
+      checkLength(target);
       await pack(ref, editor);
       if (same(target, file)) {
         const pkg = openPackage(file);
@@ -656,6 +762,7 @@ export function createSafeProjects(projectsRoot: string, profile?: string, engin
       const dir = path.join(path.dirname(current(ref)), 'assets');
       checkPath(dir);
       fs.mkdirSync(dir, { recursive: true });
+      checkLength(path.join(dir, file));
       fs.writeFileSync(path.join(dir, file), bytes, { flag: 'wx' });
       return { file, kind: info.kind };
     },

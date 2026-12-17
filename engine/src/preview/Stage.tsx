@@ -70,6 +70,8 @@ export interface StageProps {
   onTextClick?: (source: GraphRef) => void;
   /** clique para avancar (fala/fim/espera) */
   onAdvance?: () => void;
+  /** saída da tela de erro; sem isto só restava fechar o jogo */
+  onMenu?: () => void;
   onChoose?: (optionId: string) => void;
   onScreen?: (result: string) => void;
   onTypingDone?: () => void;
@@ -197,6 +199,36 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 /** Edicao na previa: o quadro que vem ja esta como o autor deixou, entao nao repete entrada nem movimento. */
 export function settle(frame: StageProps['frame']) {
   if (frame.motion) seen.add(frame.motion);
+}
+
+// Fala maior que a tela: a caixa para de crescer e o texto rola. Só nesse caso, porque rolar corta letras que tremem ou ondulam.
+// O limite é o espaço livre até a borda do palco no lado para onde a caixa cresce (HUD no alto, no meio ou em Y livre).
+function fitText(el: HTMLElement | null) {
+  if (!el) return;
+  const fit = () => {
+    el.classList.remove('long');
+    el.style.removeProperty('--fit');
+    const box = el.parentElement;
+    const view = el.closest('.stage')?.getBoundingClientRect();
+    let limit = 540;
+    if (box && view?.height) {
+      const unit = 720 / view.height;
+      const b = box.getBoundingClientRect();
+      const chrome = (b.height - el.getBoundingClientRect().height) * unit;
+      const css = getComputedStyle(box);
+      const room = css.transform !== 'none' ? 720
+        : css.top === 'auto' ? (Math.min(b.bottom, view.bottom) - view.top) * unit
+        : (view.bottom - Math.max(b.top, view.top)) * unit;
+      limit = Math.max(60, Math.min(540, room - 16 - chrome));
+    }
+    if (el.scrollHeight <= limit) return;
+    el.style.setProperty('--fit', `${Math.floor(limit)}px`);
+    el.classList.add('long');
+  };
+  fit();
+  const watch = new ResizeObserver(() => { if (!el.classList.contains('long')) fit(); });
+  watch.observe(el);
+  return () => watch.disconnect();
 }
 
 export function Stage(props: StageProps) {
@@ -775,7 +807,7 @@ export function Stage(props: StageProps) {
                   {b.speakerName}
                 </div>
               )}
-              <div className="dialogue-text" aria-hidden={props.spokenAside} style={dialogTextStyle(hud)}>
+              <div key={props.animKey} ref={fitText} className="dialogue-text" aria-hidden={props.spokenAside} style={dialogTextStyle(hud)}>
                 {still ? <span style={{ whiteSpace: 'pre-wrap' }}>{stripMarkup(b.text)}</span> : <TypingText
                   key={`${props.animKey}:${skipKey}`}
                   text={b.text}
@@ -834,6 +866,7 @@ export function Stage(props: StageProps) {
           {b?.kind === 'error' && (
             <div className="error-card" onClick={still ? undefined : e => e.stopPropagation()}>
               ⚠ {b.message}
+              {props.onMenu && <button className="menu-btn" onClick={props.onMenu}>{t('mainMenu')}</button>}
             </div>
           )}
 
@@ -844,7 +877,7 @@ export function Stage(props: StageProps) {
               </div>
             ) : (
               <div className="screen-layer screen-default" onClick={still ? undefined : e => e.stopPropagation()}>
-                <h2>{b.screen === 'mainMenu' ? String(b.data.title ?? 'Menu') : `Tela: ${b.screen}`}</h2>
+                <h2>{b.screen === 'mainMenu' ? String(b.data.title ?? 'Menu') : ({ load: 'Carregar', save: 'Salvar', settings: 'Configurações', continue: 'Continuar', quit: 'Sair' } as Record<string, string>)[b.screen] ?? b.screen}</h2>
                 {b.screen !== 'mainMenu' && <p className="muted">Esta tela funciona de verdade no modo Jogar.</p>}
                 {b.results.map((r) => (
                   <button key={r.id} className="menu-btn" onClick={still ? undefined : () => props.onScreen?.(r.id)}>

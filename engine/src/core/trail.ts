@@ -1,4 +1,4 @@
-import type { GraphRef, ID, VarValue } from './types';
+import type { Blocker, GraphRef, ID, VarValue } from './types';
 
 export interface ClauseTrace { varId: ID; name: string; op: string; want: VarValue; have: VarValue; ok: boolean }
 export interface TrailStep {
@@ -9,6 +9,11 @@ export interface TrailStep {
   cond?: { mode: 'all' | 'any'; clauses: ClauseTrace[]; ok: boolean };   // condition
   cases?: { varId: ID; name: string; have: VarValue; hit: string | null };       // switch
   choice?: { visit: number; chosen: string | null; options: { id: string; text: string; visible: boolean; cond?: TrailStep['cond'] }[] };
+}
+
+/** Saída de uma opção já validada pelo jogo ou enumerada pelo explorador. */
+export function optionExit(b: Extract<Blocker, { kind: 'choice' | 'screen' }>, id: string) {
+  return b.kind === 'choice' || b.screen === 'mainMenu' ? 'out:' + id : id;
 }
 
 export type ChoicePicks = Record<string, string | string[]>;

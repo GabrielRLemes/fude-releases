@@ -1147,3 +1147,69 @@ button:has(> svg) { display: inline-flex; align-items: center; justify-content: 
 .keys-row { display: grid; grid-template-columns: 96px repeat(2, minmax(0, 1fr)); align-items: center; gap: 6px; }
 .keys-row > label { display: flex; align-items: center; gap: 6px; }
 .keys-row > select { grid-column: 2 / -1; }
+
+/* Etapa 25 · salvar e organizar os arquivos do projeto */
+.save-group { display: flex; align-items: stretch; flex: none; }
+.save-group .save-state { color: var(--t3-text); font-weight: 600; border-radius: var(--t3-radius-s) 0 0 var(--t3-radius-s); }
+.save-state .lbl { color: var(--t3-text-2); font-weight: 400; margin-left: 3px; }
+.save-group .save-options { height: 100%; border-radius: 0 var(--t3-radius-s) var(--t3-radius-s) 0; margin-left: -1px; }
+.save-group .open .save-options { background: var(--t3-accent-bg); border-color: var(--t3-accent-line); }
+.dialog.saving-copy { color: var(--t3-text); min-width: 0; text-align: center; }
+.dialog.saving-copy::backdrop { background: rgb(0 0 0 / .55); }
+.topbar .project { min-width: min-content; }
+.topbar .project select { width: clamp(70px, 12vw, 200px); }
+.topbar .ws-custom { max-width: 110px; }
+@media (max-width: 1300px) {
+  .topbar .ws-tabs, .topbar > .sep { display: none; }
+  .topbar .ws-pick { display: block; flex: 0 1 auto; min-width: 64px; max-width: 140px; }
+}
+@media (max-width: 780px) {
+  .topbar { gap: 3px; padding-inline: 4px; overflow-x: auto; scrollbar-width: thin; }
+  .topbar .brand { display: none; }
+  .topbar .project { gap: 3px; }
+  .topbar .project select { width: 80px; }
+  .topbar .menubar > .menu > button { padding-inline: 4px; }
+}
+.files-panel { container-type: inline-size; height: 100%; overflow: auto; gap: var(--t3-pad); }
+.files-panel > :not(.files-tree) { flex: none; }
+.files-panel button, .files-filter select { font-size: var(--t3-font-s); padding-inline: 6px; }
+.files-tools button { flex: 1 0 auto; }
+.files-filter > select { flex: none; }
+.files-skipped { font-size: var(--t3-font-s); color: var(--t3-warn); max-height: 7em; overflow: auto; overflow-wrap: anywhere; }
+.files-skipped summary { cursor: pointer; }
+.files-root, .files-item { display: flex; align-items: center; gap: 5px; border-radius: var(--t3-radius-s); min-height: var(--t3-ctl-h); }
+.files-root { color: var(--t3-text-2); text-align: left; }
+.files-tree { flex: 1 1 0; min-height: calc(3 * var(--t3-ctl-h)); overflow: auto; user-select: none; }
+.files-tree:focus-visible { outline: none; }
+.files-tree > .fude-empty { height: clamp(132px, 90%, 260px); }
+.files-item { padding: 2px 6px; cursor: default; }
+.files-item[aria-expanded] { font-weight: 600; }
+.files-item svg { flex: none; }
+.files-item[aria-expanded] svg { color: var(--t3-text-2); }
+.files-item img { width: var(--t3-ctl-h); height: var(--t3-ctl-h); object-fit: contain; background: var(--t3-input); border-radius: var(--t3-radius-s); }
+.files-name { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.files-root small, .files-item small { margin-left: auto; color: var(--t3-text-2); font-weight: 400; font-variant-numeric: tabular-nums; }
+.files-item:hover { background: var(--t3-bg-4); }
+.files-item[aria-selected=true] { background: var(--t3-accent-bg); color: var(--t3-accent-hi); }
+.files-tree:focus-visible .cursor { outline: 1px solid var(--t3-accent); outline-offset: -1px; }
+.files-panel .files-over, .files-item.found { background: var(--t3-accent-bg); box-shadow: inset 0 0 0 2px var(--t3-accent); }
+.files-panel .asset-lost { flex-wrap: wrap; }
+.files-panel .card.asset > .asset-alt { flex: 1 0 100%; }
+.files-actions, .files-move { justify-content: flex-end; }
+.files-actions small { margin-right: auto; }
+@container (max-width: 310px) {
+  .files-tools button:first-child, .files-move > select { flex-basis: 100%; }
+}
+
+/* trazer arquivo no lugar em que ele e usado (inspetor e Personagens) */
+.import-here { display: flex; align-items: center; gap: 4px; min-width: 0; border-radius: var(--t3-radius-s); }
+.import-here > select { flex: 1 1 0; min-width: 0; }
+.import-here.over { box-shadow: 0 0 0 2px var(--t3-accent); background: var(--t3-accent-bg); }
+.import-btn { flex: none; font-size: var(--t3-font-s); padding-inline: 6px; }
+.asset-thumb { flex: none; width: var(--t3-ctl-h); height: var(--t3-ctl-h); overflow: hidden; background: var(--t3-input); border-radius: var(--t3-radius-s); }
+.asset-thumb img, .card .asset-thumb img { width: 100%; height: 100%; max-height: none; object-fit: contain; display: block; }
+.card .row.expr, .card .row.expr-add { flex-wrap: wrap; }
+.card .row.expr > input[type=radio] { flex: none; }
+.card .row.expr > input[type=text] { flex: 1 1 90px; }
+.card .row.expr > .import-here { flex: 1.4 1 130px; }
+.inspector .import-here { margin-bottom: 6px; }
