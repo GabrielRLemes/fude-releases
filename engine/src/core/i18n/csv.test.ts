@@ -58,3 +58,11 @@ it('linha retraduzida na tabela deixa de pedir revisão; intocada continua pedin
   const late = planImport(p, 'en', lines.map((l) => (l.includes('@ui/back,') ? l.replaceAll('Voltar', 'Retornar') : l)).join('\r\n'));
   expect(late.rows.find((r) => r.unit.id === '@ui/back')).toMatchObject({ kind: 'stale' });
 });
+
+it('recusa tradução acima de MAX_TEXT', () => {
+  const p = createDemoProject();
+  const header = exportCsv(p, 'en').split('\r\n')[0]!;
+  const plan = planImport(p, 'en', [header, '@ui/back,Voltar,' + 'x'.repeat(20001), '@ui/save,Salvar,' + 'x'.repeat(20000)].join('\n'));
+  expect(plan.rejected).toMatchObject([{ id: '@ui/back', why: 'Tradução passa de 20.000 letras' }]);
+  expect(plan.rows.map(r => r.id)).toEqual(['@ui/save']);
+});

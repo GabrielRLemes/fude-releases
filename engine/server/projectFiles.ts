@@ -79,9 +79,26 @@ export function checkAsset(file: string) {
   return ASSET_EXTS[ext]!;
 }
 
+/**
+ * Objeto com chave "toString" ou "valueOf" faz String() e `${}` lançarem em qualquer canto da engine.
+ * `assets[].source.meta` é do gerador, com chaves livres, e nenhum código o converte em texto: fica intacto.
+ */
+function dropUnsafeKeys(project: Project) {
+  const keep = new Set<unknown>(Array.isArray(project?.assets) ? project.assets.map(a => a?.source?.meta) : []);
+  const stack: unknown[] = [project];
+  while (stack.length) {
+    const value = stack.pop();
+    if (!value || typeof value !== 'object' || keep.has(value)) continue;
+    if (!Array.isArray(value)) for (const key of ['toString', 'valueOf']) if (Object.hasOwn(value, key)) delete (value as Record<string, unknown>)[key];
+    for (const child of Object.values(value)) stack.push(child);
+  }
+}
+
 export function parseProject(json: string): Project {
   if (Buffer.byteLength(json) > MAX_PROJECT_BYTES) throw new SafeFsError(413, 'Projeto grande demais.');
   const p = JSON.parse(json) as Project;
+  // A chave pode vir escrita com escape ("to\u0053tring"): sem "\u" nem os nomes no texto, não há o que tirar.
+  if (json.includes('\\u') || /toString|valueOf/.test(json)) dropUnsafeKeys(p);
   if (p?.formatVersion !== 1) throw new SafeFsError(400, 'formatVersion inválida.');
   const id = (v: { id: string }) => typeof v?.id === 'string' && !!v.id;
   if (typeof p.meta?.projectId !== 'string' || !p.meta.projectId || typeof p.meta.title !== 'string'

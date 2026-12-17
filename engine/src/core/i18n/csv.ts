@@ -1,4 +1,5 @@
 import type { Project, TextEntry } from '../types';
+import { MAX_TEXT } from '../text/markup';
 import { checkTranslation, unitRows, type TextProblem, type TransUnit } from './units';
 
 export interface ImportRow {
@@ -126,6 +127,7 @@ export function planImport(project: Project, langId: string, text: string): Impo
       continue;
     }
     if (!value.trim()) { plan.empty++; continue; }
+    if (value.length > MAX_TEXT) { plan.rejected.push({ line, id, why: `Tradução passa de ${MAX_TEXT.toLocaleString('pt-BR')} letras` }); continue; }
     const { unit, entry } = row;
     const kind = entry?.text === value && entry.from === from ? 'same'
       : from !== unit.text ? 'stale' : entry ? 'change' : 'new';
