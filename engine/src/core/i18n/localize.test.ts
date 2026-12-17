@@ -150,3 +150,26 @@ it.each(['load', 'settings', 'continue', 'quit'])('valida o botão salvo e tradu
   g.link(menu, g.node('quitGame'), 'out:back');
   expect(validateSaveAgainstProject(save, p)).toBeTruthy();
 });
+
+it('idiomas estragados à mão são consertados na abertura, sem perder as traduções boas', async () => {
+  const { normalizeLanguages } = await import('./normalize');
+  const p = createDemoProject();
+  const good = { id: 'en', name: 'English', texts: { a: { text: 'Hi', from: 'Oi' } } };
+  (p as { languages: unknown }).languages = { base: 42, list: [null, 7, good, { id: 'en', name: 'dup', texts: {} }, { id: 'es', texts: [] }, { id: 'fr', name: 3, texts: {} }], current: 'en' };
+  normalizeLanguages(p);
+  expect(p.languages).toEqual({ base: 'pt', baseName: 'pt', list: [good, { id: 'fr', name: 'fr', texts: {} }] });
+  expect(pickLanguage(p, 'en', [])).toBe('en');
+  (p as { languages: unknown }).languages = 'lixo';
+  normalizeLanguages(p);
+  expect(p.languages).toBeUndefined();
+});
+
+it('base perdida não engole uma tradução pt válida', async () => {
+  const { normalizeLanguages } = await import('./normalize');
+  const p = createDemoProject();
+  const pt = { id: 'pt', name: 'Português', texts: { a: { text: 'Oi', from: 'Hi' } } };
+  (p as { languages: unknown }).languages = { base: '', baseName: 'English', list: [pt] };
+  normalizeLanguages(p);
+  expect(p.languages!.base).toBe('original');
+  expect(p.languages!.list).toEqual([pt]);
+});

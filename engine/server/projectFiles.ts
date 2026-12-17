@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { Project } from '../src/core/types';
 import { normalizeAssetFolders } from '../src/core/assetFolders';
+import { repairProject } from '../src/core/repair';
 export const ASSET_EXTS: Record<string, { kind: 'image' | 'audio' | 'video'; mime: string }> = {
   png: { kind: 'image', mime: 'image/png' },
   jpg: { kind: 'image', mime: 'image/jpeg' },
@@ -94,6 +95,7 @@ export function parseProject(json: string): Project {
     throw new SafeFsError(400, 'Projeto inválido.');
   }
   normalizeAssetFolders(p);
+  repairProject(p);
   return p;
 }
 
