@@ -38,7 +38,7 @@ import { comfortOf } from '../core/fx/registry';
 import { askConfirm } from '../editor/dialogs';
 import { sceneAlt, spokenOf } from '../core/a11y';
 import { AudioManager } from './audio';
-import { gameKeyOf } from './keys';
+import { canClosePlayer, gameKeyOf } from './keys';
 import { focusMark, GameScreen, KeysHelp, LanguagePicker, MainMenu, markFocus, moveFocus, type FocusMark } from './screens';
 
 /** o Historico abre na ultima fala */
@@ -737,7 +737,7 @@ export function Player(props: Props) {
             Salvar trilha
           </button>
         )}
-        <button onClick={onClose}>Fechar o jogo</button>
+        <button onClick={(e) => { if (canClosePlayer(e.detail)) onClose(); }}>Fechar o jogo</button>
       </div>
       <div className="sr-only" role="status">{toast}</div>
       {/* so texto: fica fora do palco, que sai da leitura enquanto uma tela esta aberta */}

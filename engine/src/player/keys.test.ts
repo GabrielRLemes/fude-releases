@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { gameKeyOf } from './keys';
+import { canClosePlayer, gameKeyOf } from './keys';
 
 it('mapeia atalhos e nunca repete avanço ou opção', () => {
   const cases = { Enter: 'advance', ' ': 'advance', PageUp: 'back', ArrowLeft: 'back', ArrowUp: 'prev',
@@ -13,4 +13,11 @@ it('mapeia atalhos e nunca repete avanço ou opção', () => {
       expect(gameKeyOf({ ...event, [field]: true }, false)).toBeNull();
     }
   }
+});
+
+it('ignora o segundo clique de Jogar sobre Fechar o jogo e aceita teclado ou clique simples', () => {
+  expect(canClosePlayer(2)).toBe(false);
+  expect(canClosePlayer(3)).toBe(false);
+  expect(canClosePlayer(0)).toBe(true);
+  expect(canClosePlayer(1)).toBe(true);
 });

@@ -11,3 +11,8 @@ export function gameKeyOf(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 
   if (/^[1-9]$/.test(e.key)) return { option: Number(e.key) - 1 };
   return keys.get(e.key.length === 1 ? e.key.toLowerCase() : e.key) ?? null;
 }
+
+// Jogar e Fechar o jogo ocupam a mesma posicao. Teclado envia detail 0.
+export function canClosePlayer(detail: number): boolean {
+  return detail <= 1;
+}

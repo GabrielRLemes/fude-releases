@@ -738,7 +738,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
         const fb = out('fallback');
         if (fb.length) return { next: fb };
         events.push({ type: 'error', ref, message: 'Escolha sem opções visíveis e sem saída "nenhuma visível".' });
-        return { block: errorBlocker(ref, 'Escolha sem opções visíveis.') };
+        return { block: errorBlocker(ref, 'Nenhuma opção desta escolha está liberada agora. Ligue a saída “nenhuma visível” a outro node para esse caso.') };
       }
       return { block: { kind: 'choice', ref, options } };
     }
@@ -884,7 +884,7 @@ function resolveBlocker(project: Project, state: RunState, input: AdvanceInput, 
   const ref = b.ref;
   if (!ref) return [];
   const graph = graphById(project, ref.graphId);
-  if (!graph) return errorBlocker(ref, 'Grafo do bloqueante não existe mais.');
+  if (!graph) return errorBlocker(ref, 'O capítulo onde a história parou foi apagado. Volte ao menu principal.');
 
   switch (b.kind) {
     case 'dialogue':
@@ -1010,7 +1010,7 @@ function execute(project: Project, prev: RunState, input: AdvanceInput, opts: Ad
     }
     const found = findNode(project, cursor);
     if (!found) {
-      state.blocker = errorBlocker(cursor, 'Node de destino não existe.');
+      state.blocker = errorBlocker(cursor, 'O próximo node foi apagado. Ligue a saída a outro node.');
       state.cursor = cursor;
       return { state, events, path, stopped: false, beforeTarget, steps };
     }

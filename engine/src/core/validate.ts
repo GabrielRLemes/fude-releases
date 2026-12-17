@@ -69,6 +69,8 @@ function sideBranches(graph: Graph): Set<string> {
   return new Set(loose.filter((_, i) => quiet[(i + 1) >> 5]! & (1 << ((i + 1) & 31))));
 }
 
+const KIND_NAME: Record<string, string> = { number: 'número', string: 'texto', bool: 'sim/não' };
+
 export function validateProject(project: Project): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   let order: ReturnType<typeof flowOrder> | undefined;
@@ -111,7 +113,7 @@ export function validateProject(project: Project): ValidationIssue[] {
         err(`Tipo de node desconhecido: ${node.type}`, ref);
         continue;
       }
-      if (!def.graphKinds.includes(graph.kind)) warn(`"${def.label}" não pertence a um grafo do tipo ${graph.kind}.`, ref);
+      if (!def.graphKinds.includes(graph.kind)) warn(`"${def.label}" não funciona ${graph.kind === 'system' ? 'no Sistema' : 'num capítulo de história'}.`, ref);
       if (def.singleton === 'project') projectCount.set(node.type, [...(projectCount.get(node.type) ?? []), ref]);
       if (def.singleton === 'graph') graphCount.set(node.type, (graphCount.get(node.type) ?? 0) + 1);
 
@@ -206,7 +208,7 @@ export function validateProject(project: Project): ValidationIssue[] {
       else if (v && node.type === 'setVariable') {
         const op = String(d.op);
         const ok = v.type === 'bool' ? ['set', 'toggle'] : v.type === 'number' ? ['set', 'add', 'sub'] : ['set'];
-        if (!ok.includes(op)) err(`"${def.label}": operação "${op}" inválida para ${v.type}.`, ref);
+        if (!ok.includes(op)) err(`"${def.label}": operação "${op}" não serve para variável de ${KIND_NAME[v.type] ?? v.type}.`, ref);
       }
       // condicoes tipadas
       const conds: unknown[] = [];
@@ -215,7 +217,7 @@ export function validateProject(project: Project): ValidationIssue[] {
       for (const c of conds) {
         for (const cl of condOf(c).clauses) {
           const v = variables.get(cl.varId);
-          if (v && !OPS_BY_TYPE[v.type].includes(cl.op as never)) err(`"${def.label}": operador "${cl.op}" inválido para ${v.type}.`, ref);
+          if (v && !OPS_BY_TYPE[v.type].includes(cl.op as never)) err(`"${def.label}": a comparação "${cl.op}" não serve para variável de ${KIND_NAME[v.type] ?? v.type}.`, ref);
         }
       }
       if (node.type === 'choice' && itemsOf(node, 'options').length === 0) err('Escolha sem opções.', ref);
@@ -223,9 +225,9 @@ export function validateProject(project: Project): ValidationIssue[] {
     }
 
     for (const [type, n] of graphCount)
-      if (n > 1) err(`Grafo "${graph.name}" tem ${n} nodes "${getDef(type)?.label}" (máximo 1).`);
+      if (n > 1) err(`Capítulo "${graph.name}" tem ${n} nodes "${getDef(type)?.label}" (máximo 1).`);
     if (graph.kind === 'story' && !graph.nodes.some((n) => n.type === 'start'))
-      err(`Grafo de história "${graph.name}" não tem node Início.`);
+      err(`Capítulo "${graph.name}" não tem node Início.`);
 
     // arestas: existencia, handles validos e tipos compativeis
     for (const e of graph.edges) {
@@ -233,7 +235,7 @@ export function validateProject(project: Project): ValidationIssue[] {
       const src = nodes.get(e.source);
       const tgt = nodes.get(e.target);
       if (!src || !tgt) {
-        err('Ligação aponta para node inexistente.', ref);
+        err('Um fio aponta para um node que não existe mais.', ref);
         continue;
       }
       const so = socketOf(src.type, src.data, 'out', e.sourceHandle);

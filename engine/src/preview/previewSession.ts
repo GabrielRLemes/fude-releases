@@ -82,6 +82,6 @@ export const usePreviewSession = create<PreviewSession>((set) => ({
   ...fresh(),
   cps: 40,
   projectId: null,
-  set: (p) => set(p),
+  set: (p) => set(p.run === null ? { message: '', ...p } : p),
   reset: (projectId) => set({ ...fresh(), projectId }),
 }));
