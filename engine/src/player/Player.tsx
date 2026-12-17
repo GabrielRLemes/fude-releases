@@ -37,7 +37,7 @@ import { useSystemReducedMotion } from '../preview/systemMotion';
 import { comfortOf } from '../core/fx/registry';
 import { askConfirm } from '../editor/dialogs';
 import { sceneAlt, spokenOf } from '../core/a11y';
-import { AudioManager } from './audio';
+import { AudioManager, censorSound } from './audio';
 import { canClosePlayer, gameKeyOf } from './keys';
 import { focusMark, GameScreen, KeysHelp, LanguagePicker, MainMenu, markFocus, moveFocus, type FocusMark } from './screens';
 
@@ -758,7 +758,7 @@ export function Player(props: Props) {
             screenEffects={effects}
             effectsKey={effectsKey}
             skip={skip}
-            onCensor={skip ? undefined : len => audio.censor(len)}
+            onCensor={censorSound(audio, run.blocker, sys.hud.censorAssetId, skip)}
             cps={skip ? 0 : settings.textSpeed}
             comfort={comfort}
             textScale={settings.textScale}

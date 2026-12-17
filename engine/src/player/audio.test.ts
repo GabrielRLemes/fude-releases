@@ -1,18 +1,35 @@
 import { expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS } from '../core/systems/api';
-import { AudioManager } from './audio';
-import { censorBeep } from './censorBeep';
+import { DEFAULT_HUD_CONFIG, DEFAULT_SETTINGS } from '../core/systems/api';
+import { createDemoProject } from '../core/demo';
+import { configOf, nodesOfType } from '../core/graph';
+import { repairProject } from '../core/repair';
+import { stateAtNode } from '../core/replay';
+import { validateProject } from '../core/validate';
+import { assetUses } from '../core/assets';
+import { AudioManager, censorSound } from './audio';
 
-vi.mock('./censorBeep', () => ({ censorBeep: vi.fn() }));
-
-it('aplica os volumes atuais de efeitos e geral ao BIP', () => {
-  const settings = { ...DEFAULT_SETTINGS, masterVolume: 0.5, sfxVolume: 0.25 };
-  const audio = new AudioManager(() => null, () => settings);
-  audio.censor(4);
-  expect(censorBeep).toHaveBeenCalledWith(4, 0.125);
-  settings.masterVolume = 0;
-  audio.censor(4);
-  expect(censorBeep).toHaveBeenLastCalledWith(4, 0);
+it('censura usa SFX da fala ou HUD e fica muda no skip e em projetos antigos', () => {
+  const project = createDemoProject();
+  const { graph, node } = nodesOfType(project, 'dialogue').find(x => String(x.node.data.text).includes('Oi,'))!;
+  const hud = nodesOfType(project, 'hudConfig')[0]!.node;
+  delete hud.data.censorAssetId;
+  delete node.data.censorAssetId;
+  repairProject(project);
+  expect(validateProject(project).filter(i => i.severity === 'error')).toEqual([]);
+  const audio = new AudioManager(() => null, () => DEFAULT_SETTINGS);
+  const handle = vi.spyOn(audio, 'handle').mockImplementation(() => {});
+  const show = (skip = false) => {
+    const blocker = stateAtNode(project, { graphId: graph.id, nodeId: node.id }).after.blocker;
+    censorSound(audio, blocker, configOf(project, 'hudConfig', DEFAULT_HUD_CONFIG).censorAssetId, skip)?.();
+  };
+  show();
+  hud.data.censorAssetId = 'hud';
+  show();
+  node.data.censorAssetId = 'fala';
+  show();
+  show(true);
+  expect(handle.mock.calls).toEqual(['hud', 'fala'].map(assetId => [[{ type: 'audio', channel: 'sfx', action: 'play', assetId }]]));
+  expect(assetUses(project).filter(a => a.expects === 'audio').map(a => a.assetId)).toEqual(expect.arrayContaining(['hud', 'fala']));
 });
 
 it('atualiza volumes ativos, respeita loop e interrompe cada canal sem afetar os outros', () => {

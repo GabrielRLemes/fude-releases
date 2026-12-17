@@ -385,6 +385,7 @@ export interface CardValue {
 export type Blocker =
   | {
       kind: 'dialogue';
+      censorAssetId?: ID;
       reveal?: TextReveal;
       place?: TextPlace;
       ref: GraphRef;

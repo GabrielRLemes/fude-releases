@@ -1,8 +1,12 @@
 // Audio do modo jogador. Musica em um canal persistente; sfx/voz disparados.
 
-import { censorBeep } from './censorBeep';
-import type { GameEvent, MusicState } from '../core/types';
+import type { Blocker, GameEvent, MusicState } from '../core/types';
 import type { PlayerSettings } from '../core/systems/api';
+
+export function censorSound(audio: AudioManager, blocker: Blocker | null, fallback: string | undefined, skip: boolean) {
+  const assetId = (blocker?.kind === 'dialogue' && blocker.censorAssetId) || fallback;
+  if (!skip && assetId) return () => audio.handle([{ type: 'audio', channel: 'sfx', action: 'play', assetId }]);
+}
 
 export class AudioManager {
   private music: HTMLAudioElement | null = null;
@@ -17,10 +21,6 @@ export class AudioManager {
     const s = this.settings();
     const ch = channel === 'music' ? s.musicVolume : channel === 'sfx' ? s.sfxVolume : s.voiceVolume;
     return Math.max(0, Math.min(1, v * ch * s.masterVolume));
-  }
-
-  censor(len: number): void {
-    censorBeep(len, this.vol('sfx', 1));
   }
 
   handle(events: GameEvent[]): void {

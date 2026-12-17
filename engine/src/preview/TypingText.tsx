@@ -12,6 +12,7 @@ interface Props {
   playKey: number;
   /** mostrar tudo imediatamente */
   complete: boolean;
+  reduceMotion?: boolean;
   onCensor?: (len: number) => void;
   onDone?: () => void;
   /** como cada letra aparece; a duracao total e a mesma em todos */
@@ -27,6 +28,7 @@ interface Props {
 function glyphClass(g: Glyph): string {
   const c = ['g'];
   for (const a of g.style.anim) c.push(`g-${a}`);
+  if (g.style.censor === 'shuffle' && g.ch.trim()) c.push('g-shuffle');
   if (g.style.glow) c.push('g-glow');
   if (g.style.neon) c.push('g-neon');
   return c.join(' ');
@@ -42,6 +44,7 @@ function glyphStyle(g: Glyph, n: number): React.CSSProperties {
   if (g.style.color) s.color = g.style.color;
   if (g.style.size !== 1) s.fontSize = `${g.style.size}em`;
   if (g.style.font) s.fontFamily = g.style.font;
+  if (g.style.censor === 'shuffle' && g.ch.trim()) s.fontFamily = 'monospace';
   if (g.style.neon) s['--neon'] = g.style.neon;
   const f = g.style.fx;
   for (const a of g.style.anim) {
@@ -63,7 +66,7 @@ const Glyphs = memo(function Glyphs({ parsed, words, only = 0 }: { parsed: Parse
   const glyph = (i: number, loose: boolean) => {
     const g = parsed.glyphs[i]!;
     return g.ch === '\n' ? <br key={i} className="g" /> : (
-      <span key={i} className={`${glyphClass(g)} ${loose ? 'g-space' : ''} ${i < only ? 'on' : ''}`} style={glyphStyle(g, i)}>{g.ch}</span>
+      <span key={`${i}:${g.ch}`} className={`${glyphClass(g)} ${loose ? 'g-space' : ''} ${i < only ? 'on' : ''}`} style={glyphStyle(g, i)}>{g.ch}</span>
     );
   };
   const out: React.ReactNode[] = [];
@@ -81,7 +84,7 @@ const Glyphs = memo(function Glyphs({ parsed, words, only = 0 }: { parsed: Parse
 /** Uma letra = um elemento. Acima disto (texto colado por engano, arquivo enorme) o editor travava: mostra inteiro, sem animar. */
 export const MAX_ANIMATED = 5000;
 
-export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onCensor, onDone, reveal = 'type', seconds, progress, only }: Props) {
+export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, reduceMotion, onCensor, onDone, reveal = 'type', seconds, progress, only }: Props) {
   const root = useRef<HTMLSpanElement>(null);
   const parsed = useMemo(() => parseMarkup(text), [text]);
   const huge = parsed.glyphs.length > MAX_ANIMATED;
@@ -102,6 +105,27 @@ export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onC
     fired.current = playKey;
     doneRef.current?.();
   };
+
+  useEffect(() => {
+    const box = root.current;
+    const view = box?.ownerDocument.defaultView;
+    if (!box || !view || reduceMotion || huge || only !== undefined || !parsed.glyphs.some(g => g.style.censor === 'shuffle')) return;
+    const letters = Array.from(box.querySelectorAll('.g-shuffle'), el => ({ el, mask: el.textContent, next: 0 }));
+    if (!letters.length) return;
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ#@$%&!*';
+    const timer = view.setInterval(() => {
+      const now = view.performance.now();
+      for (const letter of letters) {
+        if (now < letter.next || (!atOnce && !letter.el.classList.contains('on'))) continue;
+        letter.el.textContent = alphabet[Math.floor(Math.random() * alphabet.length)]!;
+        letter.next = now + 40 + Math.random() * 25;
+      }
+    }, 20);
+    return () => {
+      view.clearInterval(timer);
+      for (const { el, mask } of letters) el.textContent = mask;
+    };
+  }, [parsed, reduceMotion, huge, only, atOnce]);
 
   useEffect(() => {
     if (only !== undefined) return;

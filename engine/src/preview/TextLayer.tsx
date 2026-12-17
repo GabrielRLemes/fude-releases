@@ -41,6 +41,7 @@ export interface StageTextBoxProps {
   phase: 'in' | 'out' | 'still';
   /** storyboard: so o texto, sem letras separadas */
   plain: boolean;
+  reduceMotion?: boolean;
   /** quantas letras ja apareceram (digitando) e, na copia que sai, quantas mostrar */
   progress?: { current?: number };
   only?: number;
@@ -56,7 +57,7 @@ export interface StageTextBoxProps {
 
 const round = (n: number) => Math.round(Math.min(100, Math.max(0, n)) * 10) / 10;
 
-export function StageTextBox({ text: t, phase, plain, progress, only, onCensor, scale, reading, highlight, editable, onMove, onPick, onOut }: StageTextBoxProps) {
+export function StageTextBox({ text: t, phase, plain, reduceMotion, progress, only, onCensor, scale, reading, highlight, editable, onMove, onPick, onOut }: StageTextBoxProps) {
   const [drag, setDrag] = useState<{ px: number; py: number; x: number; y: number; moved: boolean; held?: boolean } | null>(null);
   useEffect(() => setDrag(null), [t]); // quadro novo: vale a posicao gravada
   const x = drag?.x ?? t.x;
@@ -101,7 +102,7 @@ export function StageTextBox({ text: t, phase, plain, progress, only, onCensor, 
     >
       <div className="stage-text-back" style={t.backOpacity > 0 ? { background: rgba(t.back, t.backOpacity, '#000000'), padding: '.35em .7em' } : undefined}>
         {plain ? <span style={{ whiteSpace: 'pre-wrap' }}>{stripMarkup(t.text)}</span>
-          : <TypingText text={t.text} cps={0} nodeSpeed={1} style={t.style} playKey={0} complete={!typing} seconds={typing ? t.duration : undefined} progress={progress} only={only} onCensor={onCensor} />}
+          : <TypingText reduceMotion={reduceMotion} text={t.text} cps={0} nodeSpeed={1} style={t.style} playKey={0} complete={!typing} seconds={typing ? t.duration : undefined} progress={progress} only={only} onCensor={onCensor} />}
       </div>
     </div>
   );

@@ -32,6 +32,7 @@ export interface ProgressConfig {
 }
 
 export interface HudConfig {
+  censorAssetId?: string;
   choiceLayout: 'center' | 'left' | 'right' | 'bottom';
   choiceWidth: number;
   menuLayout: 'center' | 'left' | 'right' | 'bottom';
@@ -103,6 +104,7 @@ export const DEFAULT_SAVE_CONFIG: SaveConfig = {
 export const DEFAULT_REWIND_CONFIG: RewindConfig = { enabled: true, maxSteps: 50, choiceBarrier: false };
 export const DEFAULT_PROGRESS_CONFIG: ProgressConfig = { basis: 'dialogues', showInMenu: true };
 export const DEFAULT_HUD_CONFIG: HudConfig = {
+  censorAssetId: '',
   choiceLayout: 'center',
   choiceWidth: 520,
   menuLayout: 'center',

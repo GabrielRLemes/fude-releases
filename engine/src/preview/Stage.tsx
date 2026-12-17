@@ -804,6 +804,7 @@ export function Stage(props: StageProps) {
                 text={text}
                 phase={exit ? 'out' : entry === undefined ? 'still' : 'in'}
                 plain={!!still}
+                reduceMotion={calm}
                 progress={exit ? undefined : progressOf(text.name)}
                 only={exit?.only}
                 onCensor={entry === undefined ? undefined : props.onCensor}
@@ -834,6 +835,7 @@ export function Stage(props: StageProps) {
                   style={b.style}
                   playKey={props.animKey}
                   complete={typingDone}
+                  reduceMotion={calm}
                   onCensor={typingDone ? undefined : props.onCensor}
                   reveal={b.reveal ?? hud.textReveal}
                   onDone={() => {

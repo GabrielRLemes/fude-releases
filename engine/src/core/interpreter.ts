@@ -720,6 +720,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       return {
         block: {
           kind: 'dialogue',
+          ...(typeof d.censorAssetId === 'string' && d.censorAssetId && { censorAssetId: d.censorAssetId }),
           ...(isReveal(d.reveal) && { reveal: d.reveal }),
           ...(isPlace(d.place) && { place: d.place }),
           ref,

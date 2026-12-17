@@ -9,7 +9,7 @@
 export type AnimFx = 'wave' | 'shake' | 'bounce' | 'rainbow';
 
 export interface GlyphStyle {
-  censor?: boolean;
+  censor?: 'shuffle' | 'simbolos' | 'barra';
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -80,7 +80,7 @@ function validValue(name: string, value: string | undefined): boolean {
   if (NEEDS_VALUE.has(name) && (value === undefined || value === '')) return false;
   if (value === undefined) return true;
   switch (name) {
-    case 'censor': return value === 'barra';
+    case 'censor': return value === 'barra' || value === 'simbolos';
     case 'color':
       return COLOR_RE.test(value);
     case 'neon': {
@@ -122,7 +122,7 @@ function makeFrame(name: string, value: string | undefined): Frame {
     censor: name === 'censor' ? { bar: value === 'barra' } : undefined,
     apply: (s, sp) => {
       switch (name) {
-        case 'censor': s.censor = true; break;
+        case 'censor': s.censor = value === 'barra' || value === 'simbolos' ? value : 'shuffle'; break;
         case 'b': s.bold = true; break;
         case 'i': s.italic = true; break;
         case 'u': s.underline = true; break;
