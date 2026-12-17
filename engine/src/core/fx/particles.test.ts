@@ -7,7 +7,7 @@ import type { RunState } from '../types';
 import { validateProject } from '../validate';
 import { stateAtNode } from '../replay';
 import { walkChapter } from '../walk';
-import { PARTICLE_PRESETS, particleAt, particleCount, stageParticles } from './particles';
+import { particleClock, travelAt, advanceTravel, PARTICLE_PRESETS, particleAt, particleCount, stageParticles } from './particles';
 
 function story() {
   const project = createDemoProject();
@@ -23,6 +23,74 @@ function story() {
   });
   return { project, g, start, next, save };
 }
+
+it('Animar guarda o destino ao pular, preserva o emissor e aceita saves sem os campos novos', () => {
+  const { g, project, start, next, save } = story();
+  const weather = g.node('particles');
+  const light = g.node('light', { x: 17, color: '#000' });
+  const mask = g.node('sceneMask', { size: 9 });
+  const animate = (target: string, pose: object, waitMove = false) =>
+    g.node('animate', { target, keys: [{ t: 2, ease: 'linear', ...pose }], waitMove });
+  g.chain(start, weather, light, mask, g.node('background'), g.node('dialogue'),
+    animate('light', { x: 83, color: '#fff' }), animate('particles', { speed: 2, wind: -1, opacity: 0.3 }),
+    animate('mask', { bottom: 4, left: 20, opacity: 0.4 }), animate('background', { angle: 90, zoom: 2, opacity: 0.5 }, true),
+    g.node('dialogue'), g.node('background'), g.node('end'));
+  const old = save(next());
+  expect(old.state.particles).not.toHaveProperty('opacity');
+  expect(old.state.mask).not.toHaveProperty('top');
+  expect(validateSaveAgainstProject(old, project)).toBeNull();
+  const waiting = next(old.state);
+  expect(waiting.blocker).toMatchObject({ kind: 'wait', seconds: 2 });
+  expect(frameOf(waiting).motion?.tracks?.light?.from).toMatchObject({ x: 17, color: '#000' });
+  const slot = save(waiting);
+  expect(validateSaveAgainstProject(slot, project)).toBeNull();
+  const skipped = next(waiting);
+  expect(skipped.background).toMatchObject({ angle: 90, zoom: 2, opacity: 0.5 });
+  expect(skipped.light).toMatchObject({ source: { nodeId: light }, x: 83, color: '#fff' });
+  expect(skipped.particles).toMatchObject({ source: { nodeId: weather }, speed: 2, wind: -1, opacity: 0.3, seed: old.state.particles!.seed });
+  expect(skipped.mask).toMatchObject({ source: { nodeId: mask }, bottom: 4, left: 20, strength: 0.4 });
+  expect(skipped.mask).not.toHaveProperty('top');
+  expect(next(skipped).background).not.toHaveProperty('zoom');
+  slot.state.background!.zoom = 100;
+  expect(validateSaveAgainstProject(slot, project)).toMatch(/Fundo/);
+});
+
+it('alvo ausente avisa sem criar espera', () => {
+  const { g, project, start } = story();
+  g.chain(start, g.node('animate', { target: 'light', waitMove: true, keys: [{ t: 2, intensity: 1 }] }), g.node('end'));
+  const result = advance(project, newRunState(project, { graphId: 'story', nodeId: start }), { kind: 'continue' });
+  expect(result.state.blocker?.kind).toBe('end');
+  expect(result.events).toContainEqual(expect.objectContaining({ type: 'error', message: expect.stringContaining('luz') }));
+});
+
+it('a trajetória com vento e velocidade animados independe da taxa de quadros', () => {
+  const p = stageParticles({ kind: 'rain' }, source)!;
+  const sample = (s: number) => ({ speed: 1 + s / 2, wind: 1 - s });
+  function draw(fps: number) {
+    const clock = particleClock();
+    for (let i = 0; i < 2 * fps; i++) travelAt(clock, i / fps, p, sample);
+    return travelAt(clock, 2, p, sample);
+  }
+  expect(draw(30)).toEqual(draw(144));
+  expect(draw(60).time).toBeCloseTo(3);
+  expect(draw(60).wind).toBeCloseTo(-1 / 3);
+});
+
+it('a troca de vento e velocidade preserva a posição e o percurso integrado', () => {
+  const p = stageParticles({ kind: 'image', assetId: 'flor', speed: 1, wind: 1, spin: 45, direction: 15, sway: 2 }, source)!;
+  const q = { ...p, speed: 2, wind: -1 };
+  const a = spot(), b = spot();
+  const travel = { time: 0, wind: 0 };
+  advanceTravel(travel, 3, p);
+  particleAt(p, 7, 3, a, travel);
+  particleAt(q, 7, 3, b, travel);
+  expect(a).toEqual(b);
+  advanceTravel(travel, 1, q);
+  expect(travel).toEqual({ time: 5, wind: 1 });
+  particleAt(q, 7, 4, a, travel);
+  particleAt(q, 7, 4, b, { time: 5, wind: 1 });
+  expect(a).toEqual(b);
+});
 
 const source = { graphId: 'story', nodeId: 'weather' };
 const spot = () => ({ x: 0, y: 0, size: 0, angle: 0, alpha: 0, tail: 0 });

@@ -4,7 +4,7 @@ import { flowOrder } from './flow';
 import { condOf, targetsOf } from './graph';
 import { itemsOf, newRunState, willBlock } from './interpreter';
 import { resolveMenuAction } from './menu';
-import { normalizeKeys } from './fx/keys';
+import { normalizeKeys, targetOf } from './fx/keys';
 import { textName } from './text/stageText';
 import { getDef, socketOf } from './catalog';
 import { wouldCreateDataCycle } from './data';
@@ -116,7 +116,7 @@ export function validateProject(project: Project): ValidationIssue[] {
       if (def.singleton === 'graph') graphCount.set(node.type, (graphCount.get(node.type) ?? 0) + 1);
 
       const d = node.data;
-      if (node.type === 'animate' && !normalizeKeys(d.keys, d.target === 'camera' ? 'camera' : 'character').length)
+      if (node.type === 'animate' && !normalizeKeys(d.keys, targetOf(d)).length)
         warn('Animar sem chaves válidas. A história vai passar direto.', ref);
       if (node.type === 'showText' && (typeof d.text !== 'string' || !d.text.trim()))
         warn('Texto na tela vazio. Escreva o que deve aparecer.', ref);
@@ -129,6 +129,11 @@ export function validateProject(project: Project): ValidationIssue[] {
       if (node.type === 'particles' || node.type === 'light' || node.type === 'sceneMask') {
         const mask = node.type === 'sceneMask';
         const kind = mask ? d.shape : d.kind;
+        if (mask && kind === 'bars' && d.size !== undefined &&
+          (typeof d.size !== 'number' || !Number.isFinite(d.size) || d.size < 0 || d.size > 50))
+          warn('Máscara da cena: a altura antiga das faixas passa de 0 a 50. Ajuste "Cima" e "Baixo".', ref);
+        if (node.type === 'particles' && kind === 'image' && !d.assetId)
+          warn('Escolha uma imagem para as partículas.', ref);
         if (mask && kind === 'image' && (typeof d.assetId !== 'string' || !d.assetId))
           warn('Escolha uma imagem para a máscara da cena.', ref);
         const known = mask ? maskShape(kind) : node.type === 'particles' ? particleKind(d.kind) : d.kind === 'halo' || d.kind === 'rays';
@@ -139,6 +144,7 @@ export function validateProject(project: Project): ValidationIssue[] {
           if (field.type !== 'number' || (!known && field.key !== 'duration')) continue;
           if (mask && field.showIf && !Array.isArray(field.showIf) && !field.showIf.in.includes(String(kind))) continue;
           const v = d[field.key];
+          if (v === undefined && ['top', 'bottom', 'left', 'right', 'opacity', 'direction', 'sway', 'spin'].includes(field.key)) continue;
           if (typeof v !== 'number' || !Number.isFinite(v) || v < field.min! || v > field.max!)
             warn(`"${def.label}": confira o valor de "${field.label}" (${field.min} a ${field.max}).`, ref);
         }

@@ -22,7 +22,7 @@ it('localiza todos os campos de arquivo do catálogo, expressões e referência'
     for (const f of def.fields) {
       if (f.type !== 'asset') continue;
       const assetId = def.type + '.' + f.key;
-      const nodeId = g.node(def.type, { [f.key]: assetId, ...(def.type === 'sceneMask' && { shape: 'image' }) });
+      const nodeId = g.node(def.type, { [f.key]: assetId, ...(def.type === 'sceneMask' && { shape: 'image' }), ...(def.type === 'particles' && { kind: 'image' }) });
       expected.push({ assetId, ref: { graphId: 'g', nodeId }, expects: f.assetKind ?? 'image' });
     }
   }
@@ -32,6 +32,14 @@ it('localiza todos os campos de arquivo do catálogo, expressões e referência'
     { assetId: 'face', characterId: ch.id, expects: 'image' },
     { assetId: 'ref', characterId: ch.id, expects: 'image' },
   ]);
+});
+
+it('só carrega a imagem das partículas quando o tipo escolhido a utiliza', () => {
+  const { project, g, start, run } = story();
+  g.chain(start, g.node('particles', { kind: 'snow', assetId: 'b' }),
+    g.node('particles', { kind: 'image', assetId: 'a' }), g.node('dialogue'));
+  expect(assetUses(project).map(u => u.assetId)).toEqual(['a']);
+  expect(frameImages(project, run())).toEqual(['a']);
 });
 
 describe('assetIssues', () => {

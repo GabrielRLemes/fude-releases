@@ -201,6 +201,17 @@ it('avisa sobre chaves vazias ou ator ausente e não espera por cortes', () => {
   expect(issues.some(i => i.message.includes('personagem'))).toBe(false);
 });
 
+it.each([['light', { color: '#ff0' }], ['mask', { left: 5 }], ['background', { zoom: 0.7 }], ['particles', { speed: 2 }]])(
+  'colar valida as chaves do alvo %s', (target, pose) => {
+    const { g, project } = story();
+    const key = { id: 'k1', t: 1, ease: 'smooth', ...pose };
+    const node = g.node('animate', { target, keys: [key] });
+    const f = makeFragment(project, g.graph.id, [node], []);
+    expect(parseFragment(serializeFragment(f))?.nodes[0]?.data.keys).toEqual([key]);
+    f.nodes[0]!.data.keys = [{ ...key, scale: 2 }];
+    expect(parseFragment(serializeFragment(f))).toBeNull();
+  });
+
 it('cola cópia independente com ids locais e recusa chaves malformadas', () => {
   const { g, project, characterId } = story();
   const node = g.node('animate', { characterId });

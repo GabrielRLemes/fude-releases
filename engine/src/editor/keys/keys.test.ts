@@ -5,6 +5,13 @@ import { freeTime, insertKey, moveKey, poseAt, retarget, withPose } from './keys
 const k = (id: string, t: number, p: Partial<MotionKey> = { x: 0 }): MotionKey => ({ id, t, ease: 'linear', ...p });
 
 describe('chaves no editor', () => {
+  it('parte da luz atual e mantém a cor ao gravar e inserir uma chave', () => {
+    const pose = { x: 15, y: 10, size: 35, intensity: 0.3, color: '#fafafa' };
+    const keys = retarget({ target: 'character' }, 'light', pose)!;
+    expect(keys[0]).toMatchObject(pose);
+    expect(withPose(keys, 1, { color: '#abc' })!.keys[0]?.color).toBe('#abc');
+    expect(insertKey(keys, 'light', pose, 0.5)!.keys[0]?.color).toBe('#fafafa');
+  });
   it('grava na chave do instante ou cria outra, em ordem', () => {
     const keys = [k('k1', 1, { x: 10 }), k('k3', 2, { x: 20 })];
     expect(withPose(keys, 1.001, { x: 33.333 })!.keys[0]).toEqual({ ...keys[0], x: 33.3 });
@@ -37,7 +44,7 @@ describe('chaves no editor', () => {
     expect(freeTime([k('a', 1), k('b', 0)], 'a', -3)).toBe(0.01);
   });
   it('trocar o alvo refaz as chaves so quando elas nao servem', () => {
-    expect(retarget({ target: 'character', keys: [k('k1', 2)] }, 'camera')).toEqual([{ id: 'k1', t: 2, ease: 'smooth', x: 50, y: 50, zoom: 1.6 }]);
+    expect(retarget({ target: 'character', keys: [k('k1', 2)] }, 'camera')).toEqual([{ id: 'k1', t: 2, ease: 'smooth', x: 50, y: 50, zoom: 1 }]);
     expect(retarget({ target: 'camera', keys: [k('k1', 2, { zoom: 2 })] }, 'camera')).toBeNull();
   });
 });

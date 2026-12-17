@@ -13,6 +13,8 @@ import { pullInputs } from './data';
 import { normalizeAct, type StageAct } from './fx/acts';
 import { maskDuration, RULE_PATTERNS, stageMask } from './fx/rules';
 import { fadeDuration, stageLight, stageParticles } from './fx/particles';
+import { readPose, TARGETS, targetOf } from './fx/targets';
+import type { KeyTarget } from './types';
 import { cameraOf, endOfTrack, normalizeKeys } from './fx/keys';
 import { CAMERA_LIMITS, clampCamera, frameCharacter } from './fx/camera';
 import { LOOK_PRESETS, normalizeLook } from './fx/look';
@@ -120,7 +122,7 @@ export interface StageMotion {
   particles?: { entering: boolean; out?: StageParticles };
   light?: { entering: boolean; out?: StageLight };
   mask?: { entering: boolean; out?: StageMask };
-  tracks?: { actors?: Record<ID, MotionTrack>; camera?: MotionTrack };
+  tracks?: { actors?: Record<ID, MotionTrack> } & Partial<Record<Exclude<KeyTarget, 'character'>, MotionTrack>>;
   card?: { enter: boolean; out?: CardValue; same: boolean };
   background?: Frame['background'];
   texts?: { entering: string[]; exiting: StageText[] };
@@ -225,6 +227,7 @@ export function transitionOf(v: unknown, actor = false): Transition {
 function changeEffect<K extends 'particles' | 'light' | 'mask'>(
   state: RunState, motion: StageMotion, key: K, next: RunState[K], duration: number,
 ) {
+  if (motion.tracks) delete motion.tracks[key];
   const previous = state[key];
   if (!previous && !next) return;
   const out = motion[key]?.out ?? (!motion[key]?.entering && previous ? { ...previous, duration } : undefined);
@@ -259,7 +262,7 @@ function discardTrack(motion: StageMotion, characterId: ID) {
   if (!tracks?.actors) return;
   delete tracks.actors[characterId];
   if (!Object.keys(tracks.actors).length) delete tracks.actors;
-  if (!tracks.actors && !tracks.camera) delete motion.tracks;
+  if (!Object.keys(tracks).length) delete motion.tracks;
 }
 
 function actorPose({ x, y, scale, opacity = 1, angle = 0 }: StageCharacter): PoseValues {
@@ -271,7 +274,7 @@ const normalCamera = { x: 50, y: 50, zoom: 1 };
 function playCamera(state: RunState, motion: StageMotion, keys: MotionKey[], duration: number) {
   const tracks = motion.tracks ??= {};
   const from = tracks.camera?.from ?? { ...(state.camera ?? normalCamera) };
-  tracks.camera = { from, keys, duration };
+  tracks.camera = { target: 'camera', from, keys, duration };
   const target = cameraOf(endOfTrack(tracks.camera));
   if (target) state.camera = target;
   else delete state.camera;
@@ -408,9 +411,9 @@ export function willBlock(project: Project, state: RunState, ref: GraphRef): boo
       return d.waitMove === true && moveDuration(node) > 0 &&
         ((node.type === 'camera' && (d.mode === 'point' || d.mode === 'reset')) || present());
     case 'animate': {
-      const camera = d.target === 'camera';
-      return d.waitMove === true && (camera || present()) &&
-        (normalizeKeys(d.keys, camera ? 'camera' : 'character').at(-1)?.t ?? 0) > 0;
+      const target = targetOf(d);
+      return d.waitMove === true && !!readPose(state, target, d.characterId) &&
+        (normalizeKeys(d.keys, target).at(-1)?.t ?? 0) > 0;
     }
     case 'credits': return !!cardOf(graph, node);
     case 'choice': return itemsOf(node, 'options').some(o => evalCond(project, state.vars, o.cond))
@@ -445,6 +448,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       // atalhos no proprio node: fundo e transicao de entrada
       const bg = strOrNull(d.bgAssetId);
       if (bg) {
+        if (motion.tracks) delete motion.tracks.background;
         motion.background = state.background;
         state.background = { assetId: bg, name, transition: { kind: 'none', duration: 0 } };
       }
@@ -489,6 +493,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
     }
 
     case 'background': {
+      if (motion.tracks) delete motion.tracks.background;
       motion.background = state.background;
       state.background = {
         assetId: strOrNull(d.assetId),
@@ -531,26 +536,25 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
     }
 
     case 'animate': {
-      const camera = d.target === 'camera';
-      const keys = normalizeKeys(d.keys, camera ? 'camera' : 'character');
+      const target = targetOf(d);
+      const keys = normalizeKeys(d.keys, target);
       if (!keys.length) return { next: out() };
       const duration = keys[keys.length - 1]!.t;
-      if (camera) playCamera(state, motion, keys, duration);
-      else {
-        const actor = state.characters.find(c => c.characterId === d.characterId);
-        if (!actor) {
-          events.push({ type: 'error', ref, message: 'Animar: personagem não está em cena.' });
-          return { next: out() };
-        }
-        const actors = actorTracks(motion);
-        const from = actors[actor.characterId]?.from ?? actorPose(actor);
-        const track = { from, keys, duration };
-        actors[actor.characterId] = track;
-        Object.assign(actor, endOfTrack(track));
-        if (actor.opacity === 1) delete actor.opacity;
-        if (actor.angle === 0) delete actor.angle;
-        actor.source = ref;
+      const pose = readPose(state, target, d.characterId);
+      if (!pose) {
+        events.push({ type: 'error', ref, message: 'Animar: ' + TARGETS[target].label.toLowerCase() +
+          (target === 'particles' ? ' não estão em cena.' : ' não está em cena.') });
+        return { next: out() };
       }
+      const tracks = motion.tracks ??= {};
+      const id = String(d.characterId);
+      const from = (target === 'character' ? tracks.actors?.[id] : tracks[target])?.from ?? pose;
+      const track = { target, from, keys, duration, ...(d.waitMove === true && { wait: true }) };
+      if (target === 'character') {
+        actorTracks(motion)[id] = track;
+        state.characters.find(c => c.characterId === id)!.source = ref;
+      } else tracks[target] = track;
+      TARGETS[target].write(state, endOfTrack(track), id);
       if (d.waitMove === true && duration > 0)
         return { block: { kind: 'wait', ref, seconds: duration } };
       return { next: out() };
@@ -587,7 +591,7 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
             // so o que este trecho muda: um Animar anterior que ainda some ou gira segue no ritmo dele
             const { x: toX, y: toY, ...rest } = actorPose(actor);
             const changed = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v !== from[k as keyof PoseValues]));
-            actors[actor.characterId] = { from, keys: [{ id: 'k1', t: duration, ease, x: toX, y: toY, ...changed }], duration };
+            actors[actor.characterId] = { target: 'character', from, keys: [{ id: 'k1', t: duration, ease, x: toX, y: toY, ...changed }], duration };
           }
         }
       }

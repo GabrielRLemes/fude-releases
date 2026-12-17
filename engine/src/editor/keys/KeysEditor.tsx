@@ -2,19 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { PauseIcon, PlayIcon, PlusIcon } from '@phosphor-icons/react';
-import { KEY_LIMITS } from '../../core/fx/keys';
+import { TARGETS } from '../../core/fx/targets';
+import { fullColor, KEY_LIMITS } from '../../core/fx/keys';
 import { stateAtNode } from '../../core/replay';
-import { refKey, type GraphRef, type KeyEase, type MotionKey, type PoseValues, type Project } from '../../core/types';
+import { refKey, type GraphRef, type KeyEase, type MotionKey, type Project } from '../../core/types';
 import { usePreviewSession } from '../../preview/previewSession';
 import { NumberInput } from '../NumberInput';
 import { useEditor } from '../store';
 import { freeTime, insertKey, keyAt, keysOf, keyTime, LANES, moveKey, poseAt, targetOf, trackIn, useKeyCursor, withPose } from './keys';
 
 const EASES: Record<KeyEase, string> = { smooth: 'Suave', linear: 'Constante', in: 'Acelera', out: 'Desacelera', back: 'Passa e volta', hold: 'Pula na hora' };
-const FIELD: Record<keyof PoseValues, { label: string; step: number; times?: number }> = {
-  x: { label: 'X', step: 1 }, y: { label: 'Y', step: 1 }, scale: { label: 'Tamanho', step: 0.05 }, zoom: { label: 'Zoom', step: 0.1 },
-  opacity: { label: 'Opacidade (%)', step: 5, times: 100 }, angle: { label: 'Giro (graus)', step: 5 },
-};
 const sec = (t: number) => `${String(Math.round(t * 100) / 100).replace('.', ',')} s`;
 const FULL = `Cabem ${KEY_LIMITS.count} chaves por node.`;
 
@@ -36,6 +33,7 @@ export function KeysEditor({ project, source, data, set }: { project: Project; s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run, project, key, data]);
 
+  const lanes = LANES[target].filter(l => !from || l.fields.some(f => f in from || keys.some(k => f in k)));
   const go = (at: number, id: string | null = null) => cursor.set({ node: key, t: at, picked: id, playing: false });
   /** acao inteira = um passo de desfazer; numeros e setas seguidas se juntam, como nos outros campos */
   const act = (label: string, next: MotionKey[]) => useEditor.getState().transaction(label, () => set({ keys: next }));
@@ -123,7 +121,7 @@ export function KeysEditor({ project, source, data, set }: { project: Project; s
         }}><PlusIcon /> Chave</button>
       </div>
       <div className="keys-grid">
-        <div className="keys-names" aria-hidden="true"><span />{LANES[target].map((l) => <span key={l.id}>{l.label}</span>)}</div>
+        <div className="keys-names" aria-hidden="true"><span />{lanes.map((l) => <span key={l.id}>{l.label}</span>)}</div>
         <div className="keys-strip" ref={strip}
           onPointerDown={(e) => {
             if (e.button !== 0) return;
@@ -143,7 +141,7 @@ export function KeysEditor({ project, source, data, set }: { project: Project; s
           }}
           onPointerUp={commit} onPointerCancel={() => setDrag(null)}>
           <div className="keys-lane">{ticks.map((s) => <span key={s} className="keys-tick" style={{ left: at(s) }}>{String(s).replace('.', ',')}</span>)}</div>
-          {LANES[target].map((lane, row) => {
+          {lanes.map((lane, row) => {
             const on = shown.filter((k) => lane.fields.some((f) => k[f] !== undefined));
             return (
               <div key={lane.id} className="keys-lane">
@@ -152,7 +150,7 @@ export function KeysEditor({ project, source, data, set }: { project: Project; s
                   <span key={k.id} data-key={k.id} className={`keys-dot ${k.ease === 'hold' ? 'hold' : ''} ${picked?.id === k.id ? 'on' : ''}`} style={{ left: at(k.t) }}
                     title={`${lane.label} · ${sec(k.t)}`}
                     // uma parada de tabulacao por chave: a primeira faixa em que ela aparece
-                    {...(LANES[target].findIndex((l) => l.fields.some((f) => k[f] !== undefined)) === row && {
+                    {...(lanes.findIndex((l) => l.fields.some((f) => k[f] !== undefined)) === row && {
                       role: 'button', tabIndex: 0, 'aria-label': `Chave em ${sec(k.t)}`, 'aria-pressed': picked?.id === k.id,
                       onFocus: () => picked?.id !== k.id && !drag && go(k.t, k.id), onKeyDown: (e: KeyboardEvent) => onKey(e, k),
                     })} />
@@ -179,10 +177,10 @@ export function KeysEditor({ project, source, data, set }: { project: Project; s
               {Object.entries(EASES).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
             </select>
           </div>
-          {LANES[target].map((lane) => {
+          {lanes.map((lane) => {
             const has = lane.fields.some((f) => picked[f] !== undefined);
             const now = poseAt(keys, target, from, picked.t);
-            const only = has && LANES[target].every((l) => l === lane || l.fields.every((f) => picked[f] === undefined));
+            const only = has && lanes.every((l) => l === lane || l.fields.every((f) => picked[f] === undefined));
             return (
               <div key={lane.id} className="keys-row">
                 <label title={only ? 'A chave precisa de pelo menos um valor. Para tirá-la, use Apagar chave.' : undefined}>
@@ -195,9 +193,10 @@ export function KeysEditor({ project, source, data, set }: { project: Project; s
                   {lane.label}
                 </label>
                 {lane.fields.map((f) => {
-                  const { label, step, times = 1 } = FIELD[f];
-                  const [min, max] = KEY_LIMITS[target === 'camera' && f === 'x' ? 'cameraX' : target === 'camera' && f === 'y' ? 'cameraY' : f];
-                  return <NumberInput key={f} label={label} disabled={!has} value={Math.round((picked[f] ?? now[f] ?? 0) * times * 100) / 100} f={{ min: min * times, max: max * times, step }}
+                  const { label, step, times = 1, limits: [min, max] } = TARGETS[target].fields[f]!;
+                  if (f === 'color') return <input key={f} type="color" aria-label={label} disabled={!has}
+                    value={fullColor(picked.color ?? now.color ?? '#ffffff')} onChange={e => change(picked.id, { color: e.target.value })} />;
+                  return <NumberInput key={f} label={times === 100 ? label + ' (%)' : label} disabled={!has} value={Math.round((picked[f] ?? now[f] ?? 0) * times * 100) / 100} f={{ min: min * times, max: max * times, step }}
                     onChange={(v) => change(picked.id, { [f]: v / times })} />;
                 })}
               </div>

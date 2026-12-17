@@ -18,6 +18,8 @@ import { FxPreview, hasFxPreview } from './fxPreview';
 import { fold, helpOf } from './nodeHelp';
 import { usePrefs } from './prefs';
 import { KeysEditor } from './keys/KeysEditor';
+import { defaultSway } from '../core/fx/particles';
+import { barDefaults, isTarget, readPose } from '../core/fx/targets';
 import { retarget } from './keys/keys';
 import { AssetField, CharacterImport, NodeSource } from './AssetField';
 import { NumberInput } from './NumberInput';
@@ -670,11 +672,20 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
     const from = def.type === 'colorLook' && patch.preset === 'custom' && found.node.data.preset !== 'custom'
       ? normalizeLook(found.node.data).value ?? NEUTRAL_LOOK : null;
     // Animar: trocar de personagem para camera (ou o contrario) troca tambem as chaves, no mesmo passo
-    const keys = def.type === 'animate' && (patch.target === 'camera' || patch.target === 'character') ? retarget(found.node.data, patch.target) : null;
+    let keys = null;
+    const firstActor = patch.characterId && !found.node.data.characterId &&
+      Array.isArray(found.node.data.keys) && found.node.data.keys.length === 1;
+    if (def.type === 'animate' && (isTarget(patch.target) || firstActor)) {
+      const target = isTarget(patch.target) ? patch.target : 'character';
+      const before = stateAtNode(project, selected, { preferredChoices: usePreviewSession.getState().prefs }).before;
+      keys = retarget(found.node.data, target, readPose(before, target, patch.characterId ?? found.node.data.characterId));
+    }
     updateNodeData(selected, from ? { ...from, ...patch } : keys ? { ...patch, keys } : patch);
   };
   // node Fim antigo nao tem os campos do cartao: mostra o que o jogo usa no lugar
-  const data = CARD_TYPES.includes(def.type) ? { ...cardDefaults(def.type), ...found.node.data } : found.node.data;
+  const data: Data = def.type === 'sceneMask' ? { ease: 'smooth', ...barDefaults(Number(found.node.data.size ?? 12)), ...found.node.data }
+    : def.type === 'particles' ? { opacity: 1, direction: 0, sway: defaultSway(found.node.data.kind), spin: 0, ...found.node.data }
+    : CARD_TYPES.includes(def.type) ? { ...cardDefaults(def.type), ...found.node.data } : found.node.data;
   // o efeito rapido so mostra os ajustes que o efeito escolhido tem (silhueta: nenhum; preto e branco: so intensidade)
   const quick = fxDef(data.quickFx);
   const defaults = def.defaults();
@@ -703,6 +714,11 @@ export function Inspector({ issues }: { issues: ValidationIssue[] }) {
         </div>
       ))}
       {def.fields.length === 0 && !showSaves && <small className="hint">Este node não tem campos.</small>}
+      {def.type === 'sceneMask' && data.shape === 'bars' && <div className="row" style={{ flexWrap: 'wrap' }}>
+        {Object.entries({ 'Cima e baixo': [12, 12, 0, 0], 'Só em cima': [12, 0, 0, 0], 'Só embaixo': [0, 12, 0, 0],
+          'Dos lados': [0, 0, 12, 12], Janela: [12, 12, 12, 12] }).map(([label, [top, bottom, left, right]]) =>
+          <button key={label} onClick={() => set({ top, bottom, left, right })}>{label}</button>)}
+      </div>}
       {fields.map((f) => f.type === 'keys' ? (
         // fora de <label>: um clique na faixa nao pode acionar o primeiro botao dela
         <div key={f.key} className="field field-block">

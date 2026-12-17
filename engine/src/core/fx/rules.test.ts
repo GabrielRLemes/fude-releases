@@ -139,7 +139,7 @@ it('avisa sobre campos inválidos e imagens não escolhidas', () => {
     g.node('background', { transition: { kind: 'rule', rule: 'constructor', soft: -1 } })];
   const issues = validateProject(project);
   for (const id of ids) expect(issues.some(i => i.ref?.nodeId === id && i.severity === 'warning')).toBe(true);
-  expect(issues.some(i => i.ref?.nodeId === ids[1] && i.message.includes('Altura de cada faixa (%)'))).toBe(true);
+  expect(issues.some(i => i.ref?.nodeId === ids[1] && i.message.includes('altura antiga das faixas'))).toBe(true);
   const fine = [g.node('sceneMask', { shape: 'bars', size: 50 }), g.node('sceneMask', { shape: 'eye', size: 200 }), g.node('sceneMask', { shape: 'eye', size: 0 })];
   for (const id of fine) expect(validateProject(project).some(i => i.ref?.nodeId === id && /confira o valor/.test(i.message))).toBe(false);
 });

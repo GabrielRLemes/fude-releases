@@ -5,6 +5,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MaskShape, StageMask } from '../core/types';
 import type { StageMotion } from '../core/interpreter';
+import type { LayerDriver } from './tracks';
+import { EASE_CSS } from '../core/fx/camera';
 import { loadImage, readyImage } from './imageGate';
 
 const VW = 1280;
@@ -28,12 +30,18 @@ function lookOf(m: StageMask, ratio: number, open: boolean): Look {
   const at = (w: number, h: number, x: number, y: number): Look => ({
     maskSize: `${w}px ${h}px, 100% 100%`, maskPosition: `${x * VW / 100 - w / 2}px ${y * VH / 100 - h / 2}px, 0px 0px`, opacity,
   });
-  if (m.shape === 'bars') return at(VW, open ? VH : Math.max(0, VH * (1 - m.size / 50)), 50, 50);
+  if (m.shape === 'bars') {
+    if (open) return at(VW, VH, 50, 50);
+    const { top = m.size, bottom = m.size, left = 0, right = 0 } = m;
+    return at(VW * Math.max(0, 100 - left - right) / 100, VH * Math.max(0, 100 - top - bottom) / 100,
+      50 + (left - right) / 2, 50 + (top - bottom) / 2);
+  }
   const h = (open && m.shape !== 'image' ? SHAPES[m.shape].open : m.size) * VH / 100;
   return at(h * ratio, h, m.x, m.y);
 }
 
-function Shape({ mask, entering, leaving, duration, url, cut, onGone }: {
+function Shape({ driver, mask, entering, leaving, duration, url, cut, onGone }: {
+  driver?: LayerDriver;
   mask: StageMask; entering: boolean; leaving: boolean;
   /** quanto dura a mudanca deste trecho (s) */
   duration: number;
@@ -68,16 +76,40 @@ function Shape({ mask, entering, leaving, duration, url, cut, onGone }: {
     running.current?.cancel();
     running.current = null;
     last.current = look;
-    if (cut || !from || duration <= 0 || JSON.stringify(from) === now) {
+    if (driver?.current || cut || !from || duration <= 0 || JSON.stringify(from) === now) {
       if (leaving) gone.current();
       return;
     }
     // grande demais no comeco (ou no fim) para se ver: anda rapido la e devagar perto da forma
-    const easing = leaving ? 'cubic-bezier(.7,0,.9,.5)' : entering && first ? 'cubic-bezier(.1,.6,.2,1)' : 'ease-in-out';
+    const easing = mask.ease ? EASE_CSS[mask.ease] : leaving ? 'cubic-bezier(.7,0,.9,.5)' : entering && first ? 'cubic-bezier(.1,.6,.2,1)' : 'ease-in-out';
     const a = running.current = el.animate([{ ...from }, { ...look }], { duration: duration * 1000, easing });
     if (leaving) a.onfinish = () => gone.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [now, leaving, cut]);
+  useLayoutEffect(() => {
+    if (!driver) return;
+    const el = ref.current!;
+    driver.take = () => {
+      if (running.current?.playState !== 'running') return;
+      const style = getComputedStyle(el);
+      const [w, h] = style.maskSize.split(',')[0]!.split(' ').map(parseFloat);
+      const [x, y] = style.maskPosition.split(',')[0]!.split(' ').map(parseFloat);
+      const opacity = Number(style.opacity);
+      running.current.cancel();
+      running.current = null;
+      if (![w, h, x, y].every(Number.isFinite)) return { opacity };
+      return mask.shape === 'bars'
+        ? { top: y! / VH * 100, bottom: (VH - y! - h!) / VH * 100, left: x! / VW * 100, right: (VW - x! - w!) / VW * 100, opacity }
+        : { x: (x! + w! / 2) / VW * 100, y: (y! + h! / 2) / VH * 100, size: h! / VH * 100, opacity };
+    };
+    driver.paint = pose => {
+      const live = pose ? lookOf({ ...mask, ...pose, strength: pose.opacity ?? mask.strength }, ratio, false) : look;
+      Object.assign(el.style, live);
+      last.current = live;
+    };
+    if (driver.current) driver.paint(driver.current);
+    return () => { delete driver.paint; delete driver.take; };
+  });
   // StrictMode desmonta e remonta: a entrada recomeca do inicio
   useEffect(() => () => { running.current?.cancel(); running.current = null; last.current = null; }, []);
   return (
@@ -109,7 +141,8 @@ export function nextMasks(old: MaskItem[], mask: StageMask | undefined, change: 
   ];
 }
 
-export function MaskLayer({ mask, motion, cut, assetUrl }: {
+export function MaskLayer({ driver, mask, motion, cut, assetUrl }: {
+  driver?: LayerDriver;
   mask: StageMask | undefined;
   motion: StageMotion | undefined;
   /** restaurado, movimento reduzido, storyboard ou atras de um cartao cheio: nada anda */
@@ -128,7 +161,7 @@ export function MaskLayer({ mask, motion, cut, assetUrl }: {
     setItems(old => nextMasks(old, mask, fresh ? motion?.mask : undefined, fresh && !!motion?.reset, cut, id));
   }, [mask, motion, cut]);
   return <>{items.map(i => (
-    <Shape key={i.id} mask={i.mask} entering={i.entering} leaving={i.leaving} duration={i.duration} cut={cut}
+    <Shape driver={i.leaving ? undefined : driver} key={i.id} mask={i.mask} entering={i.entering} leaving={i.leaving} duration={i.duration} cut={cut}
       url={assetUrl(i.mask.assetId)} onGone={() => setItems(old => old.filter(o => o.id !== i.id))} />
   ))}</>;
 }

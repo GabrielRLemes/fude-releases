@@ -1,5 +1,5 @@
 import { getDef, type FieldDef, type SocketDef } from '../core/catalog';
-import { KEY_LIMITS, normalizeKeys } from '../core/fx/keys';
+import { KEY_LIMITS, normalizeKeys, targetOf } from '../core/fx/keys';
 import { edgePoints, graphById, graphFrames } from '../core/graph';
 import { newId } from '../core/ids';
 import type { GEdge, GNode, GraphFrame, Project } from '../core/types';
@@ -96,7 +96,7 @@ function validFields(fields: FieldDef[], data: GNode['data']): boolean {
     if (field.type === 'keys') {
       if (!Array.isArray(v) || v.length > KEY_LIMITS.count || !unique(v)) return false;
       return v.every(item => {
-        const [key] = normalizeKeys([item], data.target === 'camera' ? 'camera' : 'character');
+        const [key] = normalizeKeys([item], targetOf(data));
         return key && Object.entries(key).every(([k, value]) => item[k] === value)
           && Object.keys(item).every(k => Object.hasOwn(key, k));
       });

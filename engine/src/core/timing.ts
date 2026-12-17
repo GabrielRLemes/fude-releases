@@ -1,7 +1,7 @@
 import { cardSeconds } from './cards';
 import { getDef } from './catalog';
 import { normalizeAct } from './fx/acts';
-import { KEY_LIMITS, normalizeKeys } from './fx/keys';
+import { KEY_LIMITS, normalizeKeys, targetOf } from './fx/keys';
 import { transitionOf } from './interpreter';
 import type { GNode, GraphRef, Project } from './types';
 import type { Walk } from './walk';
@@ -17,7 +17,7 @@ export function laneOf({ type, data }: GNode): string | null {
     case 'sceneMask': return 'mask';
     case 'camera': return 'camera';
     case 'animate':
-      if (data.target === 'camera') return 'camera';
+      if (targetOf(data) !== 'character') return data.target === 'background' ? 'bg' : targetOf(data);
       return data.characterId ? 'ch:' + data.characterId : null;
     case 'showCharacter': case 'hideCharacter': case 'moveCharacter': case 'characterAction': case 'expression':
       return data.characterId ? 'ch:' + data.characterId : null;
@@ -45,7 +45,7 @@ function fieldOf({ type, data }: GNode) {
 }
 
 function keysOf(data: GNode['data']) {
-  return normalizeKeys(data.keys, data.target === 'camera' ? 'camera' : 'character');
+  return normalizeKeys(data.keys, targetOf(data));
 }
 
 export function timingOf(node: GNode): Timing | null {

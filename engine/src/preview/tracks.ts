@@ -4,8 +4,9 @@
 
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { StageMotion } from '../core/interpreter';
+import { TARGETS } from '../core/fx/targets';
 import { cameraOf, easeAt, sampleTrack } from '../core/fx/keys';
-import type { Frame, KeyEase, MotionTrack, PoseValues, StageCamera, StageCharacter } from '../core/types';
+import type { KeyTarget, Frame, KeyEase, MotionTrack, PoseValues, StageCamera, StageCharacter } from '../core/types';
 
 export const poseOf = (c: StageCharacter): PoseValues => ({ x: c.x, y: c.y, scale: c.scale, opacity: c.opacity ?? 1, angle: c.angle ?? 0 });
 
@@ -15,6 +16,20 @@ export const bodyTransform = (scale: number, angle: number, side: number) =>
 
 export const cameraTransform = (c: StageCamera | undefined) => c && `translate(${50 - c.x * c.zoom}%, ${50 - c.y * c.zoom}%) scale(${c.zoom})`;
 
+type Layer = Exclude<KeyTarget, 'character' | 'camera'>;
+const layers = (Object.keys(TARGETS) as KeyTarget[]).filter((k): k is Layer => k !== 'character' && k !== 'camera');
+export interface LayerDriver {
+  paint?: (pose?: PoseValues) => void;
+  take?: () => PoseValues | undefined;
+  current?: PoseValues;
+  sample?: (now: number) => PoseValues;
+  settle?: () => void;
+}
+export const backgroundStyle = (p: PoseValues) => ({
+  transform: 'translate(' + (p.x ?? 0) + '%, ' + (p.y ?? 0) + '%) scale(' + (p.zoom ?? 1) + ') rotate(' + (p.angle ?? 0) + 'deg)',
+  opacity: String(p.opacity ?? 1),
+});
+
 interface Run {
   track: MotionTrack;
   at: number;
@@ -22,24 +37,51 @@ interface Run {
   turn?: { from: number; to: number; at: number; duration: number; ease: KeyEase };
   /** trilha que ainda corria: segue valendo nos campos que esta nao mexe (some aos poucos e, no meio, comeca a andar) */
   prev?: Run;
+  fields?: string[];
 }
 const has = (track: MotionTrack, field: string) => track.keys.some((k) => k[field as keyof PoseValues] !== undefined);
-export const runEnd = ({ track, at, prev }: Run): number => Math.max(at + track.duration * 1000, prev ? runEnd(prev) : 0);
-export function sampleRun({ track, at, prev }: Run, now: number): PoseValues {
-  const pose = sampleTrack(track, (now - at) / 1000);
-  if (!prev || now >= runEnd(prev)) return pose;
-  return { ...pose, ...Object.fromEntries(Object.entries(sampleRun(prev, now)).filter(([field]) => !has(track, field))) };
+export function runEnd(run: Run): number {
+  let end = 0;
+  for (let node: Run | undefined = run; node; node = node.prev)
+    end = Math.max(end, node.at + node.track.duration * 1000);
+  return end;
+}
+// Ao trocar de trilha, uma propriedade entregue à nova nunca volta para a anterior.
+function prune(run: Run, now: number) {
+  let node = run;
+  while (node.prev) {
+    const prev = node.prev;
+    if (now >= prev.at + prev.track.duration * 1000) node.prev = prev.prev;
+    else node = prev;
+  }
+}
+export function sampleRun(run: Run, now: number): PoseValues {
+  const pose = sampleTrack(run.track, (now - run.at) / 1000);
+  for (let node = run.prev; node; node = node.prev) {
+    if (now >= node.at + node.track.duration * 1000) continue;
+    const previous = sampleTrack(node.track, (now - node.at) / 1000);
+    for (const field of node.fields ?? []) Object.assign(pose, { [field]: previous[field as keyof PoseValues] });
+  }
+  return pose;
 }
 /** lado desenhado agora (1, -1 ou entre os dois); undefined = esta trilha nao vira o alvo */
 export const sideAt = ({ turn }: Run, now: number) =>
   turn && (turn.duration <= 0 ? turn.to : turn.from + (turn.to - turn.from) * easeAt(turn.ease, (now - turn.at) / 1000 / turn.duration));
 /** `track` comecando agora por cima do que corria: os campos dela partem de onde o alvo esta na tela */
 export function startRun(track: MotionTrack, now: number, [was, side]: [number, number], old?: Run): Run {
+  if (old && now >= runEnd(old)) old = undefined;
   const turn = was === side ? old?.turn
     : { from: old?.turn ? sideAt(old, now)! : was, to: side, at: now, duration: track.duration, ease: track.keys.at(-1)?.ease ?? 'smooth' };
   if (!old) return { track, at: now, turn };
   const live = Object.fromEntries(Object.entries(sampleRun(old, now)).filter(([field]) => has(track, field)));
-  return { track: { ...track, from: { ...track.from, ...live } }, at: now, turn, prev: old };
+  const run: Run = { track: { ...track, from: { ...track.from, ...live } }, at: now, turn };
+  let tail = run;
+  for (let node: Run | undefined = old; node; node = node.prev) {
+    if (now >= node.at + node.track.duration * 1000) continue;
+    const fields = (node.fields ?? Object.keys(node.track.from).filter(f => has(node.track, f))).filter(f => !has(track, f));
+    if (fields.length) tail = tail.prev = { track: node.track, at: node.at, fields };
+  }
+  return run;
 }
 const CAMERA = 'camera';
 const keyOf = (id: string) => `actor:${id}`;
@@ -55,6 +97,14 @@ export function useTracks({ frame, motion, cut, host, actors }: {
   actors: RefObject<Map<string, HTMLDivElement>>;
 }) {
   const runs = useRef(new Map<string, Run>());
+  const drivers = useRef<Record<Layer, LayerDriver>>({ light: {}, mask: {}, background: {}, particles: {} }).current;
+  const draw = (layer: Layer, pose?: PoseValues) => {
+    const driver = drivers[layer];
+    const run = runs.current.get(layer);
+    driver.sample = run ? now => sampleRun(run, now) : undefined;
+    driver.current = pose;
+    driver.paint?.(pose);
+  };
   const from = useRef<StageMotion | undefined>(undefined);
   const sides = useRef(new Map<string, number>());
   const raf = useRef<{ view: Window; id: number } | null>(null);
@@ -76,6 +126,11 @@ export function useTracks({ frame, motion, cut, host, actors }: {
   /** larga a trilha e poe o alvo onde o quadro manda */
   const stop = (key: string) => {
     if (!runs.current.delete(key)) return;
+    const layer = layers.find(l => l === key);
+    if (layer) {
+      drivers[layer].settle?.();
+      return draw(layer);
+    }
     if (key === CAMERA) return writeCamera(latest.current.camera);
     const c = latest.current.characters.find((x) => keyOf(x.characterId) === key);
     if (c) writeActor(c.characterId, poseOf(c), sideOf(c));
@@ -87,8 +142,11 @@ export function useTracks({ frame, motion, cut, host, actors }: {
         stop(key);
         continue;
       }
+      prune(run, now);
       const pose = sampleRun(run, now);
-      if (key === CAMERA) writeCamera(cameraOf(pose));
+      const layer = layers.find(l => l === key);
+      if (layer) draw(layer, pose);
+      else if (key === CAMERA) writeCamera(cameraOf(pose));
       else writeActor(key.slice(6), pose, sideAt(run, now) ?? sides.current.get(key.slice(6)) ?? 1);
     }
   };
@@ -102,7 +160,7 @@ export function useTracks({ frame, motion, cut, host, actors }: {
     if (cut) for (const key of [...runs.current.keys()]) stop(key);
     else if (motion && from.current !== motion) {
       const now = performance.now();
-      if (motion.reset) for (const key of [...runs.current.keys()]) stop(key);
+      for (const [key, run] of runs.current) if (motion.reset || run.track.wait) stop(key);
       for (const id of motion.entering) stop(keyOf(id)); // Mostrar poe no lugar na hora
       const start = (key: string, track: MotionTrack, side: [number, number]) => {
         const old = runs.current.get(key);
@@ -115,11 +173,24 @@ export function useTracks({ frame, motion, cut, host, actors }: {
         const side = sideOf(c);
         if (track) start(keyOf(c.characterId), track, [motion.entering.includes(c.characterId) ? side : sides.current.get(c.characterId) ?? side, side]);
       }
+      for (const layer of layers) {
+        if (motion[layer] !== undefined || !frame[layer]) stop(layer);
+        const track = motion.tracks?.[layer];
+        if (!track || !frame[layer]) continue;
+        const live = drivers[layer].take?.();
+        if (!live) start(layer, track, [1, 1]);
+        else {
+          // A transição cede também os campos sem chave. Eles terminam junto com a trilha.
+          const rest = Object.fromEntries(Object.entries(track.from).filter(([f]) => f in live && !has(track, f)));
+          const keys = [...track.keys, { ...rest, id: 'handoff', t: track.duration, ease: 'smooth' as const }];
+          start(layer, { ...track, keys, from: { ...track.from, ...live } }, [1, 1]);
+        }
+      }
       if (motion.tracks?.camera) start(CAMERA, motion.tracks.camera, [1, 1]);
     }
     from.current = motion;
     sides.current = new Map(frame.characters.map((c) => [c.characterId, sideOf(c)]));
-    for (const key of [...runs.current.keys()]) if (key !== CAMERA && !sides.current.has(key.slice(6))) runs.current.delete(key);
+    for (const key of [...runs.current.keys()]) if (key.startsWith('actor:') && !sides.current.has(key.slice(6))) runs.current.delete(key);
     // todo desenho do palco passa por aqui: o destino que o React escreveu nao chega a aparecer
     paint();
     loop();
@@ -140,5 +211,5 @@ export function useTracks({ frame, motion, cut, host, actors }: {
     return run && now < runEnd(run) ? { character: { ...c, ...(sampleRun(run, now) as Partial<StageCharacter>) }, side: sideAt(run, now) } : { character: c };
   };
 
-  return { live, stopActor: (id: string) => stop(keyOf(id)), stopCamera: () => stop(CAMERA) };
+  return { drivers, live, stopActor: (id: string) => stop(keyOf(id)), stopCamera: () => stop(CAMERA) };
 }

@@ -8,6 +8,7 @@ import {
   DEFAULT_SAVE_CONFIG,
 } from './systems/api';
 import { MASK_SHAPES } from './fx/rules';
+import { TARGETS } from './fx/targets';
 import { PARTICLE_PRESETS } from './fx/particles';
 import { CAMERA_LIMITS } from './fx/camera';
 import { ACT_OPTIONS, normalizeAct } from './fx/acts';
@@ -335,7 +336,12 @@ const DEFS: NodeDef[] = [
       { key: 'speed', label: 'Velocidade', type: 'number', min: 0.25, max: 3, step: 0.05, showIf: emitting },
       { key: 'wind', label: 'Vento', type: 'number', min: -1, max: 1, step: 0.05, showIf: emitting },
       { key: 'size', label: 'Tamanho', type: 'number', min: 0.5, max: 2, step: 0.05, showIf: emitting },
-      { key: 'color', label: 'Cor', type: 'color', showIf: emitting },
+      { key: 'assetId', label: 'Imagem', type: 'asset', assetKind: 'image', showIf: { key: 'kind', in: ['image'] } },
+      { key: 'opacity', label: 'Opacidade', type: 'number', min: 0, max: 1, step: 0.05, showIf: emitting },
+      { key: 'direction', label: 'Direção (graus)', type: 'number', min: -360, max: 360, step: 1, showIf: emitting },
+      { key: 'sway', label: 'Balanço', type: 'number', min: 0, max: 5, step: 0.1, showIf: emitting },
+      { key: 'spin', label: 'Giro (graus por segundo)', type: 'number', min: -720, max: 720, step: 5, showIf: emitting },
+      { key: 'color', label: 'Cor', type: 'color', showIf: { key: 'kind', in: emitting.in.filter(k => k !== 'image') } },
       { key: 'behind', label: 'Atrás dos personagens', type: 'bool', showIf: emitting },
       fadeField,
       { key: 'untilScene', label: 'Parar na próxima cena', type: 'bool', showIf: emitting },
@@ -373,10 +379,12 @@ const DEFS: NodeDef[] = [
       { key: 'assetId', label: 'Imagem', type: 'asset', assetKind: 'image', showIf: { key: 'shape', in: ['image'] } },
       { key: 'x', label: 'Posição horizontal (%)', type: 'number', min: 0, max: 100, step: 1, showIf: positioned },
       { key: 'y', label: 'Posição vertical (%)', type: 'number', min: 0, max: 100, step: 1, showIf: positioned },
-      { key: 'size', label: 'Altura de cada faixa (%)', type: 'number', min: 0, max: 50, step: 1, showIf: { key: 'shape', in: ['bars'] } },
+      ...Object.entries({ top: 'Cima', bottom: 'Baixo', left: 'Esquerda', right: 'Direita' }).map(([key, label]): FieldDef =>
+        ({ key, label: label + ' (%)', type: 'number', min: 0, max: 100, step: 1, showIf: { key: 'shape', in: ['bars'] } })),
+      moveFields[1]!,
       { key: 'size', label: 'Tamanho (% da altura)', type: 'number', min: 0, max: 200, step: 1, showIf: positioned },
       { key: 'color', label: 'Cor', type: 'color', showIf: masked },
-      { key: 'strength', label: 'Força', type: 'number', min: 0, max: 1, step: 0.05, showIf: masked },
+      { key: 'strength', label: 'Opacidade', type: 'number', min: 0, max: 1, step: 0.05, showIf: masked },
       fadeField,
       { key: 'untilScene', label: 'Tirar na próxima cena', type: 'bool', showIf: masked },
     ],
@@ -410,7 +418,7 @@ const DEFS: NodeDef[] = [
     inputs: flowIn,
     outputs: flowOut,
     fields: [
-      cardSelect('target', 'Alvo', { character: 'Personagem', camera: 'Câmera' }),
+      cardSelect('target', 'Alvo', Object.fromEntries(Object.entries(TARGETS).map(([id, spec]) => [id, spec.label]))),
       { key: 'characterId', label: 'Personagem', type: 'character', showIf: { key: 'target', in: ['character'] } },
       { key: 'keys', label: 'Chaves', type: 'keys' },
       { key: 'waitMove', label: 'Esperar a animação terminar', type: 'bool' },

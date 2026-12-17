@@ -2,7 +2,9 @@
 // A posicao de cada particula sai do indice, da semente e do tempo (core/fx/particles). Aqui so se desenha.
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { PARTICLE_PRESETS, particleAt, particleCount, type Particle } from '../core/fx/particles';
+import { loadImage, readyImage } from './imageGate';
+import type { LayerDriver } from './tracks';
+import { particleClock, travelAt, type ParticleClock, type Travel, PARTICLE_PRESETS, particleAt, type Particle } from '../core/fx/particles';
 import type { StageLight, StageParticles } from '../core/types';
 
 const VW = 1280;
@@ -15,6 +17,7 @@ export interface Turn<T> {
   key: number;
   /** comeco do relogio das particulas; a copia que sai continua no mesmo */
   since: number;
+  clock: ParticleClock;
   entering: boolean;
   /** quanto dura a entrada da atual */
   fadeIn: number;
@@ -24,6 +27,7 @@ export interface Turn<T> {
 interface Leaving<T> {
   key: number;
   since: number;
+  clock: ParticleClock;
   value: T;
   /** saiu antes de acabar de entrar: parte da opacidade em que estava */
   held?: Held;
@@ -32,7 +36,7 @@ interface Leaving<T> {
 /** entrada parada no meio: duracao dela e quanto ja tinha tocado (s) */
 export interface Held { duration: number; at: number }
 
-export const firstTurn = <T,>(): Turn<T> => ({ from: undefined, key: 0, since: Date.now(), entering: false, fadeIn: 0, outs: [] });
+export const firstTurn = <T,>(): Turn<T> => ({ from: undefined, key: 0, since: Date.now(), clock: particleClock(), entering: false, fadeIn: 0, outs: [] });
 
 /** Proximo passo num trecho novo. `cut`: restaurado, movimento reduzido ou atras de um cartao; nada entra nem sai aos poucos. */
 export function nextTurn<T extends { duration: number }>(
@@ -42,8 +46,9 @@ export function nextTurn<T extends { duration: number }>(
   if (!change || old.from === from) return old;
   const at = (Date.now() - old.since) / 1000;
   const held = old.entering && at < old.fadeIn ? { duration: old.fadeIn, at } : undefined;
-  const leaving = change.out && change.out.duration > 0 ? [{ key: old.key, since: old.since, value: change.out, ...(held && { held }) }] : [];
+  const leaving = change.out && change.out.duration > 0 ? [{ key: old.key, since: old.since, clock: old.clock, value: change.out, ...(held && { held }) }] : [];
   return {
+    clock: change.entering ? particleClock() : old.clock,
     from, key: change.entering ? key : old.key, since: change.entering ? Date.now() : old.since, entering: change.entering, fadeIn,
     outs: [...old.outs, ...leaving].slice(-4),
   };
@@ -66,22 +71,36 @@ function Fade({ className, phase, duration, held, onOut, children }: {
 }
 
 /** so o que muda o desenho: duas copias com o mesmo visual sao a mesma chuva */
-export const particlesKey = (p: StageParticles) => [p.kind, p.density, p.speed, p.wind, p.size, p.color, p.seed].join();
+export const particlesKey = (p: StageParticles) => [p.kind, p.assetId, p.color, p.seed, p.direction, p.spin, p.sway].join();
 
 const spot: Particle = { x: 0, y: 0, size: 0, angle: 0, alpha: 0, tail: 0 };
 
 /** Um quadro. `share`: parte da quantidade que o computador aguenta. */
-function draw(ctx: CanvasRenderingContext2D, p: StageParticles, seconds: number, share: number) {
+function draw(ctx: CanvasRenderingContext2D, p: StageParticles, seconds: number, share: number, travel: Travel, image?: HTMLImageElement | null) {
   const k = ctx.canvas.width / VW;
   ctx.setTransform(k, 0, 0, k, 0, 0);
   ctx.clearRect(0, 0, VW, VH);
   ctx.fillStyle = ctx.strokeStyle = p.color || PARTICLE_PRESETS[p.kind].color;
   ctx.lineCap = 'round';
-  const count = Math.max(1, Math.round(particleCount(p) * share));
+  const amount = PARTICLE_PRESETS[p.kind].max * p.density * share;
+  const count = Math.ceil(amount);
   for (let i = 0; i < count; i++) {
-    particleAt(p, i, seconds, spot);
+    particleAt(p, i, seconds, spot, travel);
+    spot.alpha *= Math.min(1, amount - i);
     const { x, y, size, angle, alpha, tail } = spot;
     ctx.globalAlpha = alpha;
+    if (p.kind === 'image') {
+      if (image) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        const factor = 2 * size / Math.max(image.naturalWidth, image.naturalHeight);
+        const w = image.naturalWidth * factor, h = image.naturalHeight * factor;
+        ctx.drawImage(image, -w / 2, -h / 2, w, h);
+        ctx.restore();
+      }
+      continue;
+    }
     ctx.beginPath();
     if (p.kind === 'rain') {
       ctx.lineWidth = size;
@@ -106,7 +125,10 @@ function draw(ctx: CanvasRenderingContext2D, p: StageParticles, seconds: number,
 const SAMPLE = 60;
 const SLOW = 24;
 
-export function ParticleLayer({ value, phase, held, since, scale, fixed, onOut }: {
+export function ParticleLayer({ driver, clock, url, value, phase, held, since, scale, fixed, onOut }: {
+  driver?: LayerDriver;
+  url?: string | null;
+  clock: ParticleClock;
   value: StageParticles;
   phase: LayerPhase;
   held?: Held;
@@ -120,7 +142,7 @@ export function ParticleLayer({ value, phase, held, since, scale, fixed, onOut }
   const ref = useRef<HTMLCanvasElement>(null);
   const latest = useRef(value);
   latest.current = value;
-  const look = particlesKey(value);
+  const look = fixed ? JSON.stringify(value) : particlesKey(value);
   useLayoutEffect(() => {
     const el = ref.current!;
     const view = el.ownerDocument.defaultView!;
@@ -130,9 +152,28 @@ export function ParticleLayer({ value, phase, held, since, scale, fixed, onOut }
     if (el.height !== height) el.height = height;
     const ctx = el.getContext('2d');
     if (!ctx) return;
-    const paint = (share: number) => draw(ctx, latest.current, fixed ? 0 : (Date.now() - since) / 1000, share);
+    const paint = (share: number) => {
+      const now = performance.now();
+      const origin = since - performance.timeOrigin;
+      const seconds = fixed ? 0 : Math.max(0, (now - origin) / 1000);
+      const p = latest.current;
+      const sample = driver?.sample;
+      const travel = fixed ? { time: 0, wind: 0 } : travelAt(clock, seconds, p, sample && (s => sample(origin + s * 1000)));
+      const live = sample && !fixed ? { ...p, ...sample(now) } : p;
+      draw(ctx, live, seconds, share, travel, url ? readyImage(url) : null);
+    };
+    // Feche o intervalo com a trilha anterior antes que o palco passe a usar o destino.
+    if (driver && !fixed) driver.settle = () => {
+      const sample = driver.sample;
+      if (!sample) return;
+      const origin = since - performance.timeOrigin;
+      const elapsed = Math.max(0, (performance.now() - origin) / 1000);
+      Object.assign(clock, travelAt(clock, elapsed, latest.current, s => sample(origin + s * 1000)), { elapsed });
+    };
+    let alive = true;
+    if (url && !readyImage(url)) void loadImage(url).done.then(() => { if (alive) paint(1); });
     paint(1);
-    if (fixed) return;
+    if (fixed) return () => { alive = false; };
     let share = 1;
     let shown = true;
     // o palco, nao a camada: no comeco da entrada a opacidade dela e 0
@@ -161,8 +202,12 @@ export function ParticleLayer({ value, phase, held, since, scale, fixed, onOut }
       frames++;
       if (shown) paint(share);
     });
-    return () => view.cancelAnimationFrame(raf);
-  }, [look, scale, since, fixed]);
+    return () => {
+      alive = false;
+      if (driver) delete driver.settle;
+      view.cancelAnimationFrame(raf);
+    };
+  }, [look, scale, since, fixed, url, driver, clock]);
   return (
     <Fade className={`stage-particles ${value.behind ? '' : 'in-front'}`} phase={fixed ? 'still' : phase} duration={value.duration} held={held} onOut={onOut}>
       <canvas ref={ref} />
@@ -170,10 +215,20 @@ export function ParticleLayer({ value, phase, held, since, scale, fixed, onOut }
   );
 }
 
-export function LightLayer({ value: l, phase, held, onOut }: { value: StageLight; phase: LayerPhase; held?: Held; onOut?: () => void }) {
+export function LightLayer({ driver, value: l, phase, held, onOut }: { driver?: LayerDriver; value: StageLight; phase: LayerPhase; held?: Held; onOut?: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!driver) return;
+    driver.paint = pose => {
+      const v = { ...l, ...pose };
+      Object.assign(ref.current!.style, { left: v.x + '%', top: v.y + '%', width: v.size + '%', opacity: String(v.intensity), color: v.color });
+    };
+    if (driver.current) driver.paint(driver.current);
+    return () => { delete driver.paint; };
+  });
   return (
     <Fade className="stage-light" phase={phase} duration={l.duration} held={held} onOut={onOut}>
-      <div className={`light-${l.kind}`} style={{ left: `${l.x}%`, top: `${l.y}%`, width: `${l.size}%`, opacity: l.intensity, color: l.color }} />
+      <div ref={ref} className={`light-${l.kind}`} style={{ left: `${l.x}%`, top: `${l.y}%`, width: `${l.size}%`, opacity: l.intensity, color: l.color }} />
     </Fade>
   );
 }

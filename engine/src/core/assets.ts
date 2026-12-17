@@ -25,6 +25,7 @@ export function assetUses(project: Project): AssetUse[] {
         if (field.type !== 'asset') continue;
         const assetId = node.data[field.key];
         if (typeof assetId !== 'string' || !assetId) continue;
+        if (node.type === 'particles' && node.data.kind !== 'image') continue;
         if (node.type === 'sceneMask' && node.data.shape !== 'image') continue; // sobra de quando era imagem
         const kind = field.key === 'bgAssetId' ? 'image' : field.assetKind;
         uses.push({
@@ -84,6 +85,7 @@ export function frameImages(project: Project, state: RunState): ID[] {
     && state.background?.assetId && ids.has(state.background.assetId) && frameOf(state).motion?.background !== undefined)
     add(t.ruleAssetId);
   add(state.mask?.assetId);
+  add(state.particles?.assetId);
   for (const actor of state.characters) {
     const ch = project.characters.find(c => c.id === actor.characterId);
     add(ch?.expressions.find(e => e.id === actor.expressionId)?.assetId);

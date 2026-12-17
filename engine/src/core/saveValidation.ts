@@ -4,6 +4,7 @@ import { isPlace, isReveal, validTexts } from './text/stageText';
 import { CARD_TYPES, validCard } from './cards';
 import { transitionOf } from './interpreter';
 import { stageMask } from './fx/rules';
+import { TARGETS, sides } from './fx/targets';
 import { stageLight, stageParticles } from './fx/particles';
 import { KEY_LIMITS } from './fx/keys';
 import { clampCamera } from './fx/camera';
@@ -65,6 +66,8 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
     const data: Record<string, unknown> = { ...value };
     const normalized = key === 'particles' ? stageParticles(data, source)
       : key === 'mask' ? stageMask(data, source) : stageLight(data, source);
+    const extra = key === 'mask' ? [...sides, 'ease'] : key === 'particles' ? ['assetId', 'direction', 'spin', 'sway', 'opacity'] : [];
+    if (normalized && extra.some(k => k in data && !(k in normalized))) return error;
     if (!normalized || Object.entries(normalized).some(([k, v]) => data[k] !== v)) return error;
   }
   if (state.camera !== undefined) {
@@ -95,6 +98,10 @@ export function validateSaveAgainstProject(save: SaveRecord, project: Project): 
         || !Number.isFinite(fx.intensity) || fx.intensity < 0 || fx.intensity > 1))
         return 'Contorno do save inválido.';
     }
+  }
+  if (state.background) for (const [field, spec] of Object.entries(TARGETS.background.fields)) {
+    const v = state.background[field as 'x' | 'y' | 'angle' | 'opacity' | 'zoom'];
+    if (v !== undefined && (!Number.isFinite(v) || v < spec.limits[0] || v > spec.limits[1])) return 'Fundo do save inválido.';
   }
   const transition = state.background?.transition;
   if (transition?.kind === 'rule') {

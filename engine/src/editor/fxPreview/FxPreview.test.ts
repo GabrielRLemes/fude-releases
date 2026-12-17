@@ -33,6 +33,15 @@ describe('amostras do editor', () => {
     expect(render('setVariable')).toBe('');
   });
 
+  it.each([
+    ['light', { color: '#123456' }, 'color:#123456'],
+    ['particles', { speed: 2 }, 'stage-particles'],
+    ['mask', { left: 25 }, 'mask-size:960px'],
+    ['background', { angle: 45 }, 'rotate(45deg)'],
+  ])('mostra o destino de Animar em %s', (target, pose, marker) => {
+    expect(render('animate', { target, keys: [{ t: 1, ...pose }] })).toContain(marker);
+  });
+
   it('usa glifos do jogador e áudio sem autoplay', () => {
     const line = render('dialogue');
     for (const tag of ['wave', 'shake', 'neon', 'rainbow', 'glow', 'bounce']) expect(line).toContain('g-' + tag);

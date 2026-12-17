@@ -229,6 +229,11 @@ export type RulePattern = 'diagonal' | 'clock' | 'blinds' | 'dots' | 'clouds' | 
 export type MaskShape = 'bars' | 'circle' | 'keyhole' | 'binoculars' | 'eye' | 'image';
 
 export interface StageMask {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+  ease?: MoveEase;
   shape: MaskShape;
   assetId: ID | null;
   x: number;
@@ -254,14 +259,24 @@ export interface Transition {
 }
 
 export interface StageBackground {
+  x?: number;
+  y?: number;
+  zoom?: number;
+  angle?: number;
+  opacity?: number;
   assetId: ID | null;
   name: string;
   transition: Transition;
 }
 
-export type ParticleKind = 'rain' | 'snow' | 'dust' | 'petals' | 'embers';
+export type ParticleKind = 'rain' | 'snow' | 'dust' | 'petals' | 'embers' | 'image';
 
 export interface StageParticles {
+  assetId?: ID;
+  opacity?: number;
+  direction?: number;
+  sway?: number;
+  spin?: number;
   kind: ParticleKind;
   density: number;
   speed: number;
@@ -307,9 +322,22 @@ export interface MotionKey {
   opacity?: number;
   angle?: number;
   zoom?: number;
+  color?: string;
+  intensity?: number;
+  size?: number;
+  speed?: number;
+  wind?: number;
+  density?: number;
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
 }
-export type PoseValues = Pick<MotionKey, 'x' | 'y' | 'scale' | 'opacity' | 'angle' | 'zoom'>;
+export type PoseValues = Omit<MotionKey, 'id' | 't' | 'ease'>;
+export type KeyTarget = 'character' | 'camera' | 'light' | 'particles' | 'mask' | 'background';
 export interface MotionTrack {
+  wait?: boolean;
+  target: KeyTarget;
   from: PoseValues;
   keys: MotionKey[];
   duration: number;

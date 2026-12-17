@@ -3,6 +3,7 @@
 // Gestos: arrastar no vazio seleciona (retangulo/laco), Ctrl+arrastar corta fios, fio solto no vazio abre a
 // busca de nodes compativeis, node solto sobre fio e inserido nele, botao direito abre menus.
 
+import { TARGETS, targetOf } from '../core/fx/targets';
 import {
   applyEdgeChanges,
   applyNodeChanges,
@@ -89,7 +90,7 @@ export function summarize(project: Project, node: GNode): string {
       return d.mode === 'reset' ? 'voltar ao normal' : `${d.mode === 'point' ? `${d.x}%, ${d.y}%` : charName(d.characterId)} · zoom ${d.zoom}`;
     case 'animate': {
       const keys = keysOf(d);
-      return `${d.target === 'camera' ? 'Câmera' : charName(d.characterId)} · ${keys.length} ${keys.length === 1 ? 'chave' : 'chaves'} · ${keys.at(-1)?.t ?? 0}s`;
+      return `${targetOf(d) === 'character' ? charName(d.characterId) : TARGETS[targetOf(d)].label} · ${keys.length} ${keys.length === 1 ? 'chave' : 'chaves'} · ${keys.at(-1)?.t ?? 0}s`;
     }
     case 'particles':
       return d.kind === 'stop' ? 'parar' : `${PARTICLE_PRESETS[d.kind as ParticleKind]?.label ?? '—'} · ${Math.round(Number(d.density) * 100)}%`;

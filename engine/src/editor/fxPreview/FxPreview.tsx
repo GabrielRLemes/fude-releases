@@ -22,6 +22,7 @@ import { Stage, type StageProps } from '../../preview/Stage';
 import { poseOf } from '../../preview/tracks';
 import { TypingText } from '../../preview/TypingText';
 import { isMissing, loadImage } from '../../preview/imageGate';
+import { TARGETS, targetOf } from '../../core/fx/targets';
 import { keysOf } from '../keys/keys';
 import './fxPreview.css';
 
@@ -89,7 +90,7 @@ export function FxPreview({ nodeType, data, width = 240, assetUrl, imageUrl, red
   const d = { ...getDef(nodeType)?.defaults(), ...data };
   const rule = nodeType === 'background' ? d.transition as Partial<Transition> | undefined : undefined;
   const pictures: Record<string, string> = rule?.kind === 'rule' ? { ...skies } : {};
-  const picture = rule?.kind === 'rule' && rule.rule === 'image' ? rule.ruleAssetId : nodeType === 'sceneMask' && d.shape === 'image' ? d.assetId : null;
+  const picture = rule?.kind === 'rule' && rule.rule === 'image' ? rule.ruleAssetId : (nodeType === 'sceneMask' && d.shape === 'image') || (nodeType === 'particles' && d.kind === 'image') ? d.assetId : null;
   const url = typeof picture === 'string' ? imageUrl?.(picture) : null;
   if (url) pictures[picture as string] = url;
   // o canvas da transicao so desenha imagem ja decodificada
@@ -129,8 +130,10 @@ const Sample = memo(function Sample({ type, d, reduced, pictures }: { type: stri
   } : null;
   // camera e mover alternam entre a partida e o destino no mesmo palco, como o clima
   const keys = type === 'animate' ? keysOf(d) : null;
-  const camera = type === 'camera' || (!!keys && d.target === 'camera');
-  const move = type === 'moveCharacter' || (!!keys && !camera);
+  const target = type === 'camera' ? 'camera' : keys ? targetOf(d) : 'character';
+  const camera = type === 'camera' || (!!keys && target === 'camera');
+  const layer = keys && target !== 'character' && target !== 'camera' ? target : null;
+  const move = type === 'moveCharacter' || (!!keys && target === 'character');
   // clima e luz ficam ligados; "parar" e "apagar" mostram a saida de uma chuva ou de um halo
   const here = { graphId: '', nodeId: 'amostra' };
   const ambient = type === 'particles' || type === 'light';
@@ -140,8 +143,8 @@ const Sample = memo(function Sample({ type, d, reduced, pictures }: { type: stri
   // mascara: entra e sai no mesmo palco; "tirar" parte das faixas
   const masks = type === 'sceneMask';
   const mask = masks ? stageMask(d.shape === 'stop' ? { ...d, shape: Object.keys(MASK_SHAPES)[0], size: 12 } : d, here) : undefined;
-  const toggles = !!look || camera || move || stops || masks;
-  const glide = camera || move ? { duration: keys ? keys.at(-1)?.t ?? 0 : Math.max(0, Number(d.duration) || 0), ease: (d.ease ?? 'smooth') as MoveEase } : null;
+  const toggles = !!layer || !!look || camera || move || stops || masks;
+  const glide = camera || move || layer ? { duration: keys ? keys.at(-1)?.t ?? 0 : Math.max(0, Number(d.duration) || 0), ease: (d.ease ?? 'smooth') as MoveEase } : null;
   const transition = d.transition ? transitionOf(d.transition, !bg) : still;
   const ruled = bg && transition.kind === 'rule';
   const sided = (show || hide) && (transition.kind === 'slide' || transition.kind === 'offscreen') && transition.duration > 0;
@@ -200,8 +203,8 @@ const Sample = memo(function Sample({ type, d, reduced, pictures }: { type: stri
     const goal = keys ? [...keys].reverse().find((k) => k.x !== undefined)?.x : Number(d.x);
     const aside = move && goal !== undefined && Math.abs(goal - 50) < 10 ? 20 : 50; // destino no meio: parte do lado
     // ida pela trilha do node, volta direta; a chave com o destino e a mesma que o jogo monta
-    const home: PoseValues = camera ? { x: 50, y: 50, zoom: 1 } : { x: aside, y: 100, scale: 1, opacity: 1, angle: 0 };
-    const end = keys && endOfTrack({ from: home, keys, duration: glide!.duration });
+    const home: PoseValues = layer ? TARGETS[layer].rest : camera ? { x: 50, y: 50, zoom: 1 } : { x: aside, y: 100, scale: 1, opacity: 1, angle: 0 };
+    const end = keys && endOfTrack({ target, from: home, keys, duration: glide!.duration });
     if (move && !there) character.x = aside;
     if (keys && move && there) Object.assign(character, end);
     const spot = d.mode === 'point' ? { x: Number(d.x), y: Number(d.y) } : frameCharacter(character,
@@ -209,14 +212,14 @@ const Sample = memo(function Sample({ type, d, reduced, pictures }: { type: stri
     // "voltar ao normal" parte de um close, para se ver a volta
     const lensOf = (there: boolean) => keys ? (camera && there ? cameraOf(end!) : undefined) : !camera || there === (d.mode === 'reset') ? undefined : clampCamera(spot.x, spot.y, d.mode === 'reset' ? 1.6 : Number(d.zoom));
     const lens = lensOf(there);
-    const track: MotionTrack | null = !glide ? null : keys && there ? { from: home, keys, duration: glide.duration } : (() => {
+    const track: MotionTrack | null = !glide ? null : keys && there ? { target, from: home, keys, duration: glide.duration } : (() => {
       const normal = { x: 50, y: 50, zoom: 1 };
       const duration = keys ? Math.min(0.6, glide.duration) : glide.duration;
-      const to = camera ? lens ?? normal : poseOf(character);
+      const to = layer ? home : camera ? lens ?? normal : poseOf(character);
       const from = keys ? end! : camera ? lensOf(!there) ?? normal : there ? home : {
         ...home, x: Number(d.x), y: Number(d.y), ...(d.changeScale === true && { scale: Number(d.scale) }),
       };
-      return { from, keys: [{ id: 'k1', t: duration, ease: glide.ease, ...to }], duration };
+      return { target, from, keys: [{ id: 'k1', t: duration, ease: glide.ease, ...to }], duration };
     })();
     const old = { assetId: ruled ? 'antes' : null, name: '', transition: still };
     const masked = !!mask && there === (d.shape !== 'stop');
@@ -240,7 +243,7 @@ const Sample = memo(function Sample({ type, d, reduced, pictures }: { type: stri
       motion: playing || toggles || screen.length > 0 || ((act || sided || ruled) && !before) ? {
         background: bg ? old : undefined, entering: show ? ['sample'] : [],
         ...(act && !before && { acting: [{ ...act, characterId: 'sample' }] }),
-        ...(track && playing && { tracks: camera ? { camera: track } : { actors: { sample: track } } }),
+        ...(track && playing && { tracks: layer ? { [layer]: track } : camera ? { camera: track } : { actors: { sample: track } } }),
         ...(fall && playing && { particles: stops && there ? { entering: false, out: fall } : { entering: !reduced || !stops } }),
         ...(glow && playing && { light: stops && there ? { entering: false, out: glow } : { entering: !reduced || !stops } }),
         ...(mask && playing && { mask: masked ? { entering: true } : { entering: false, out: mask } }),
@@ -250,10 +253,16 @@ const Sample = memo(function Sample({ type, d, reduced, pictures }: { type: stri
         exiting: hide && transition.kind !== 'none' && transition.duration > 0 ? [{ character, transition }] : [],
       } : undefined,
     };
+    if (layer) {
+      if (layer === 'light') frame.light = stageLight({ kind: 'halo' }, here);
+      if (layer === 'particles') frame.particles = stageParticles({ kind: 'rain' }, here);
+      if (layer === 'mask') frame.mask = stageMask({ shape: keys?.some(k => k.top != null || k.bottom != null || k.left != null || k.right != null) ? 'bars' : 'circle' }, here);
+      TARGETS[layer].write(frame, there && end ? end : home);
+    }
     return <div className={before ? 'fxp-before' : 'fxp-after'}>
       {/* reduzido: parado mostra um quadro congelado; o movimento so toca no clique (pedido explicito), flash nunca */}
       <Stage key={toggles ? `look${reduced && playing}` : cycle} project={project} frame={frame} animKey={cycle} effectsKey={cycle}
-        comfort={reduced && playing ? { reduceMotion: false, noFlashes: true } : ambient && !playing ? { reduceMotion: true, noFlashes: true } : undefined}
+        comfort={reduced && playing ? { reduceMotion: false, noFlashes: true } : (ambient || layer) && !playing ? { reduceMotion: true, noFlashes: true } : undefined}
         cardClock="run" screenEffects={before ? [] : screen} cps={0} ruleAt={playing ? undefined : 0.5} assetUrl={id => id === 'mascote' ? corpo : pictures[id ?? ''] && !isMissing(pictures[id!]!) ? pictures[id!]! : null}
         overlay={text && <div className="fxp-text">
           <TypingText text={line} cps={14} nodeSpeed={speed} style={type === 'textStyle' && !before ? d : null}

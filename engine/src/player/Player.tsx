@@ -757,6 +757,7 @@ export function Player(props: Props) {
             animKey={animKey}
             screenEffects={effects}
             effectsKey={effectsKey}
+            skip={skip}
             cps={skip ? 0 : settings.textSpeed}
             comfort={comfort}
             textScale={settings.textScale}

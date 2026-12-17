@@ -1,13 +1,9 @@
 import type { KeyEase, MotionKey, MotionTrack, PoseValues, StageCamera } from '../types';
-import { CAMERA_LIMITS, clampCamera } from './camera';
-
-export const KEY_LIMITS = {
-  time: CAMERA_LIMITS.duration, count: 40,
-  x: [-50, 150], y: [-50, 150], scale: [0.1, 4], opacity: [0, 1], angle: [-720, 720],
-  cameraX: [0, 100], cameraY: [0, 100], zoom: CAMERA_LIMITS.zoom,
-} as const;
-
-const fields = ['x', 'y', 'scale', 'opacity', 'angle', 'zoom'] as const;
+import { clampCamera } from './camera';
+import { isHexColor } from './transitions';
+import { fieldsOf, KEY_LIMITS, TARGETS } from './targets';
+import type { KeyTarget } from '../types';
+export { KEY_LIMITS, targetOf } from './targets';
 const clamp = (v: number, [lo, hi]: readonly [number, number]) => Math.max(lo, Math.min(hi, v));
 
 export function easeAt(ease: KeyEase, p: number): number {
@@ -31,25 +27,34 @@ export function easeAt(ease: KeyEase, p: number): number {
   return u * u * (3 - 2 * u);
 }
 
-function limitsOf(field: keyof PoseValues, camera: boolean) {
-  if (camera && field === 'x') return KEY_LIMITS.cameraX;
-  if (camera && field === 'y') return KEY_LIMITS.cameraY;
-  return KEY_LIMITS[field];
+export function fullColor(hex: string) {
+  return hex.length === 4 ? '#' + [...hex.slice(1)].map(c => c + c).join('') : hex;
+}
+function mixColor(a: string, b: string, p: number) {
+  const start = fullColor(a), end = fullColor(b);
+  return '#' + [1, 3, 5].map(i => {
+    const x = parseInt(start.slice(i, i + 2), 16);
+    const y = parseInt(end.slice(i, i + 2), 16);
+    return Math.round(clamp(x + (y - x) * p, [0, 255])).toString(16).padStart(2, '0');
+  }).join('');
 }
 
-export function normalizeKeys(raw: unknown, target: 'character' | 'camera'): MotionKey[] {
+export function normalizeKeys(raw: unknown, target: KeyTarget): MotionKey[] {
   if (!Array.isArray(raw)) return [];
   const times = new Map<number, MotionKey>();
-  const camera = target === 'camera';
+  const fields = fieldsOf(target);
   for (const item of raw.slice(0, KEY_LIMITS.count)) {
     if (!item || !Number.isFinite(item.t)) continue;
     const t = Math.round(clamp(item.t, KEY_LIMITS.time) * 100) / 100;
     const pose: PoseValues = {};
     for (const field of fields) {
-      if (camera ? !['x', 'y', 'zoom'].includes(field) : field === 'zoom') continue;
       const value = item[field];
+      if (field === 'color') {
+        if (isHexColor(value)) pose.color = value;
+        continue;
+      }
       if (!Number.isFinite(value)) continue;
-      pose[field] = clamp(value, limitsOf(field, camera));
+      pose[field] = clamp(value, TARGETS[target].fields[field]!.limits);
     }
     if (!Object.keys(pose).length) continue;
     const ease = ['linear', 'in', 'out', 'hold', 'back'].includes(item.ease) ? item.ease : 'smooth';
@@ -72,20 +77,22 @@ export function normalizeKeys(raw: unknown, target: 'character' | 'camera'): Mot
 export function sampleTrack(track: MotionTrack, t: number): PoseValues {
   const pose = { ...track.from };
   if (!(t >= 0)) return pose;
+  const fields = fieldsOf(track.target);
   for (const field of fields) {
     let start = 0;
     for (const key of track.keys) {
       const value = key[field];
       if (value === undefined) continue;
       if (key.t <= t) {
-        pose[field] = value;
+        Object.assign(pose, { [field]: value });
         start = key.t;
         continue;
       }
       const from = pose[field];
       if (from !== undefined) {
         const p = easeAt(key.ease, (t - start) / (key.t - start));
-        pose[field] = clamp(from + (value - from) * p, limitsOf(field, track.from.zoom !== undefined));
+        if (field === 'color') pose.color = mixColor(String(from), String(value), p);
+        else pose[field] = clamp(Number(from) + (Number(value) - Number(from)) * p, TARGETS[track.target].fields[field]!.limits);
       }
       break;
     }

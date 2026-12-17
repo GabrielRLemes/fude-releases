@@ -598,7 +598,8 @@ export function PreviewPanel() {
           assetUrl={shownUrl}
           editable
           hudMock
-          highlight={selected}
+          highlight={instant !== null && picked?.data.target === 'light' ? frame.light?.source
+            : instant !== null && picked?.data.target === 'mask' ? frame.mask?.source : selected}
           guides={guides}
           onCharacterMove={(source, to) => {
             const n = findNode(project, source)?.node;
@@ -611,8 +612,8 @@ export function PreviewPanel() {
           onTextMove={(source, x, y) => {
             if (findNode(project, source)?.node.type === 'showText') place(source, { x, y });
           }}
-          onLightMove={(source, x, y) => place(source, { x, y })}
-          onMaskMove={(source, x, y) => place(source, { x, y })}
+          onLightMove={(source, x, y) => instant !== null && ready ? pose(ready, { x, y }) : place(source, { x, y })}
+          onMaskMove={(source, x, y) => instant !== null && ready ? pose(ready, { x, y }) : place(source, { x, y })}
           onTextClick={(source) => select(source, true)}
           cardClock={ticking ? 'run' : 'hold'}
           onAdvance={() => tooSoon() || step({ kind: 'continue' })}

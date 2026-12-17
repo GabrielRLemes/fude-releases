@@ -3,31 +3,23 @@
 import { create } from 'zustand';
 import { KEY_LIMITS, normalizeKeys, sampleTrack } from '../../core/fx/keys';
 import { frameOf, type StageMotion } from '../../core/interpreter';
-import { cameraOf } from '../../core/fx/keys';
-import type { Frame, MotionKey, MotionTrack, PoseValues, RunState } from '../../core/types';
-
-export type KeyTarget = 'character' | 'camera';
-export const targetOf = (data: Record<string, unknown>): KeyTarget => (data.target === 'camera' ? 'camera' : 'character');
+import { fieldsOf, TARGETS, targetOf } from '../../core/fx/targets';
+import type { Frame, KeyTarget, MotionKey, MotionTrack, PoseValues, RunState } from '../../core/types';
+export { targetOf };
+export type { KeyTarget };
 
 /** o que se anima, uma faixa por linha */
 export interface Lane { id: string; label: string; fields: (keyof PoseValues)[] }
-export const LANES: Record<KeyTarget, Lane[]> = {
-  character: [
-    { id: 'pos', label: 'Posição', fields: ['x', 'y'] },
-    { id: 'scale', label: 'Tamanho', fields: ['scale'] },
-    { id: 'opacity', label: 'Opacidade', fields: ['opacity'] },
-    { id: 'angle', label: 'Giro', fields: ['angle'] },
-  ],
-  camera: [
-    { id: 'pos', label: 'Centro', fields: ['x', 'y'] },
-    { id: 'zoom', label: 'Zoom', fields: ['zoom'] },
-  ],
-};
-const REST: Record<KeyTarget, PoseValues> = { character: { x: 50, y: 100, scale: 1, opacity: 1, angle: 0 }, camera: { x: 50, y: 50, zoom: 1 } };
+function lanes(target: KeyTarget): Lane[] {
+  return fieldsOf(target).filter(f => f !== 'y').map(f => f === 'x'
+    ? { id: 'pos', label: target === 'camera' ? 'Centro' : 'Posição', fields: ['x', 'y'] }
+    : { id: f, label: TARGETS[target].fields[f]!.label, fields: [f] });
+}
+export const LANES = Object.fromEntries((Object.keys(TARGETS) as KeyTarget[]).map(t => [t, lanes(t)])) as Record<KeyTarget, Lane[]>;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 export const keyTime = (t: number) => round2(Math.min(KEY_LIMITS.time[1], Math.max(0, t)));
-const tidy = (p: PoseValues): PoseValues => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, k === 'x' || k === 'y' || k === 'angle' ? Math.round(v * 10) / 10 : round2(v)]));
+const tidy = (p: PoseValues): PoseValues => Object.fromEntries(Object.entries(p).map(([k, v]) => [k, typeof v === 'string' ? v : k === 'x' || k === 'y' || k === 'angle' ? Math.round(v * 10) / 10 : round2(v)]));
 
 export const keysOf = (data: Record<string, unknown>) => normalizeKeys(data.keys, targetOf(data));
 export const keyAt = (keys: MotionKey[], t: number) => keys.find((k) => Math.abs(k.t - t) < 0.005);
@@ -53,14 +45,14 @@ export function withPose(keys: MotionKey[], t: number, pose: PoseValues): { keys
 
 /** onde o alvo esta em `t`. Sem a trilha do jogo, parte do repouso */
 export function poseAt(keys: MotionKey[], target: KeyTarget, from: PoseValues | undefined, t: number): PoseValues {
-  return sampleTrack({ from: from ?? REST[target], keys, duration: keys.at(-1)?.t ?? 0 }, t);
+  return sampleTrack({ target, from: from ?? TARGETS[target].rest, keys, duration: keys.at(-1)?.t ?? 0 }, t);
 }
 
 /** chave nova no cursor sem mudar o movimento: so com os campos que ja se animam */
 export function insertKey(keys: MotionKey[], target: KeyTarget, from: PoseValues | undefined, t: number) {
   const used = LANES[target].flatMap((l) => l.fields).filter((f) => keys.some((k) => k[f] !== undefined));
   const now = poseAt(keys, target, from, t);
-  return withPose(keys, t, Object.fromEntries((used.length ? used : ['x', 'y'] as const).map((f) => [f, now[f]])));
+  return withPose(keys, t, Object.fromEntries((used.length ? used : fieldsOf(target)).map((f) => [f, now[f]])));
 }
 
 /** instante livre mais perto de `t`: duas chaves no mesmo instante virariam uma so */
@@ -76,11 +68,11 @@ export const moveKey = (keys: MotionKey[], id: string, t: number) =>
   keys.map((k) => (k.id === id ? { ...k, t: freeTime(keys, id, t) } : k)).sort((a, b) => a.t - b.t);
 
 /** trocar o alvo do node: chave de personagem nao serve para a camera, e vice-versa */
-export function retarget(data: Record<string, unknown>, target: KeyTarget): MotionKey[] | null {
+export function retarget(data: Record<string, unknown>, target: KeyTarget, pose?: PoseValues): MotionKey[] | null {
   const keys = keysOf(data);
-  if (keys.some((k) => k.zoom !== undefined) === (target === 'camera')) return null;
+  if (targetOf(data) === target && !pose) return null;
   const t = keys.at(-1)?.t || 1;
-  return [{ id: 'k1', t, ease: 'smooth', ...(target === 'camera' ? { x: 50, y: 50, zoom: 1.6 } : { x: 50, y: 100 }) }];
+  return [{ id: 'k1', t, ease: 'smooth', ...(pose ?? TARGETS[target].rest) }];
 }
 
 // ------------------------------------------------------------------ cursor e previa
@@ -99,7 +91,8 @@ type Shown = Frame & { motion?: StageMotion };
 /** trilha que o node tocou neste estado */
 export function trackIn(run: RunState, data: Record<string, unknown>): MotionTrack | undefined {
   const tracks = frameOf(run).motion?.tracks;
-  return targetOf(data) === 'camera' ? tracks?.camera : tracks?.actors?.[String(data.characterId ?? '')];
+  const target = targetOf(data);
+  return target === 'character' ? tracks?.actors?.[String(data.characterId ?? '')] : tracks?.[target];
 }
 
 /** o quadro do jogo no instante `t` da trilha, parado */
@@ -108,10 +101,7 @@ export function frameAt(run: RunState, data: Record<string, unknown>, t: number)
   const track = trackIn(run, data);
   if (!track) return frame;
   const pose = sampleTrack(track, t);
-  if (targetOf(data) === 'camera') {
-    const { camera: __, ...rest } = frame;
-    const camera = cameraOf(pose);
-    return { ...rest, ...(camera && { camera }) };
-  }
-  return { ...frame, characters: frame.characters.map((c) => (c.characterId === data.characterId ? { ...c, ...(pose as Partial<typeof c>) } : c)) };
+  const copy = { ...frame, characters: frame.characters.map(c => ({ ...c })) };
+  TARGETS[track.target].write(copy, pose, data.characterId);
+  return copy;
 }

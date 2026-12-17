@@ -222,6 +222,8 @@ it('máscara cobre o mundo e o clima da frente, e fica por baixo dos textos e da
   expect(html.indexOf('class="dialogue')).toBeGreaterThan(html.indexOf('stage-mask'));
   const bars = draw({ ...frame, mask: { ...hole, shape: 'bars', size: 10 } });
   expect(bars).toContain('mask-size:1280px 576px');
+  const window = draw({ ...frame, mask: { ...hole, shape: 'bars', top: 0, bottom: 10, left: 25, right: 0 } });
+  expect(window).toContain('mask-size:960px 648px, 100% 100%;mask-position:320px 0px');
   expect(draw(frame)).not.toContain('stage-mask');
 });
 

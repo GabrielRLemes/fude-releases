@@ -3,6 +3,7 @@ import type { MotionKey, MotionTrack, PoseValues } from '../core/types';
 import { bodyTransform, runEnd, sampleRun, sideAt, startRun } from './tracks';
 
 const track = (from: PoseValues, ...keys: Partial<MotionKey>[]): MotionTrack => ({
+  target: 'character',
   from, keys: keys.map((k, i) => ({ id: `k${i}`, t: 1, ease: 'linear', ...k })), duration: keys.at(-1)!.t ?? 1,
 });
 
@@ -36,6 +37,15 @@ it('virada em curso segue quando a trilha nova nao muda o lado, e volta de onde 
   const d = startRun(track({ x: 100 }, { t: 0, x: 0 }), 1000, [-1, 1], a);
   expect(sideAt(d, 1000)).toBe(1);
   expect(sideAt(startRun(track({ x: 0 }, { x: 1 }), 0, [1, 1]), 0)).toBeUndefined();
+});
+
+it('remove elos encerrados sem reativar propriedades substituídas', () => {
+  const a = startRun(track({ x: 0, opacity: 1 }, { t: 5, x: 100, opacity: 0 }), 0, [1, 1]);
+  const b = startRun(track({ x: 100, opacity: 0 }, { t: 1, x: 30 }), 1000, [1, 1], a);
+  const c = startRun(track({ x: 30, opacity: 0, angle: 0 }, { angle: 90 }), 2500, [1, 1], b);
+  expect(c.prev?.track).toBe(a.track);
+  expect(sampleRun(c, 3000)).toMatchObject({ x: 30, opacity: 0.4, angle: 45 });
+  expect(startRun(a.track, 5100, [1, 1], c).prev).toBeUndefined();
 });
 
 it('giro pelo meio do corpo; sem giro, a mesma transformacao de antes', () => {

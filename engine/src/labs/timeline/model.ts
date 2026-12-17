@@ -3,7 +3,7 @@
 import { MASK_SHAPES } from '../../core/fx/rules';
 import { PARTICLE_PRESETS } from '../../core/fx/particles';
 import { getDef } from '../../core/catalog';
-import { normalizeKeys } from '../../core/fx/keys';
+import { normalizeKeys, targetOf } from '../../core/fx/keys';
 import { laneOf, timingOf, type Timing } from '../../core/timing';
 import { refKey } from '../../core/types';
 import { parseMarkup, stripMarkup, typingDuration } from '../../core/text/markup';
@@ -125,7 +125,7 @@ export function buildTimeline(walk: Walk, project: Project): Timeline {
       const edit = timingOf(node) ?? undefined;
       const label = lane === 'fx' ? String(type === 'scene' ? data.enterFx : data.kind) : getDef(type)?.label ?? type;
       const clip: Clip = { ref, visit, start: t, end: t + (edit?.seconds ?? 0), label, shot: shot.index, kind: lane, edit };
-      if (type === 'animate') clip.keys = normalizeKeys(data.keys, data.target === 'camera' ? 'camera' : 'character');
+      if (type === 'animate') clip.keys = normalizeKeys(data.keys, targetOf(data));
       if (lane.startsWith('ch:')) {
         const id = lane.slice(3);
         if (!chars.has(id)) chars.set(id, []);

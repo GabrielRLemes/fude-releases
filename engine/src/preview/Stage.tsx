@@ -17,7 +17,7 @@ import { CardLayer, cardCovers, cardMoves, cardOfBlocker, type CardClock } from 
 import { MaskLayer } from './MaskLayer';
 import { RuleLayer, rulePlan } from './RuleLayer';
 import { StageTextBox, useReadingFit } from './TextLayer';
-import { bodyTransform, cameraTransform, useTracks } from './tracks';
+import { backgroundStyle, bodyTransform, cameraTransform, useTracks } from './tracks';
 import { TypingText } from './TypingText';
 import { firstTurn, LightLayer, nextTurn, ParticleLayer, particlesKey, PointHandle, type LayerPhase, type Turn } from './WeatherLayer';
 import './stage.css';
@@ -43,6 +43,7 @@ export interface StageProps {
   assetUrl: (assetId: string | null | undefined) => string | null;
   editable?: boolean;
   still?: boolean;
+  skip?: boolean;
   /** conforto do jogador (etapa 6): movimento reduzido e sem flashes. Ausente = completo. */
   comfort?: Comfort;
   /** tamanho de leitura do jogador (etapa 11). Ausente = 1, o tamanho do autor */
@@ -303,8 +304,8 @@ export function Stage(props: StageProps) {
     // nova partida: nada do que ainda saia da anterior continua em cena
     const reset = !!motion?.reset;
     // Uma fala curta nao interrompe a saida. Reaparecer ou restaurar cancela a copia.
-    if (drop || reset || motion.background !== undefined) {
-      setBackdrop(!drop && !covered && motion.background !== undefined ? { key: props.animKey, under: motion.background } : null);
+    if (drop || reset || motion.background !== undefined || motion.tracks?.background) {
+      setBackdrop(!drop && !covered && !motion.tracks?.background && motion.background !== undefined ? { key: props.animKey, under: motion.background } : null);
     }
     if (drop) {
       cardCut.current = motion;
@@ -588,8 +589,21 @@ export function Stage(props: StageProps) {
   const { world: worldLook, background: backLook } = frame.look ?? {};
   // Movimento de camera e de ator: so no trecho que o pediu. Um que ja corre atravessa os trechos seguintes;
   // voltar, carregar e reduzir movimento cortam.
-  const cut = calm || !fresh || cardCovers(motion?.card?.out);
+  const cut = !!props.skip || calm || !fresh || cardCovers(motion?.card?.out);
   const tracks = useTracks({ frame, motion, host: world, actors, cut });
+  const bgPose = useRef<HTMLDivElement>(null);
+  tracks.drivers.background.take = () => {
+    const outer = bgPose.current?.parentElement;
+    if (!outer || !outer.getAnimations().some(a => a.playState === 'running')) return;
+    const style = getComputedStyle(outer);
+    const matrix = new DOMMatrix(style.transform === 'none' ? undefined : style.transform);
+    const opacity = Number(style.opacity);
+    outer.getAnimations().forEach(a => a.cancel());
+    return { x: matrix.e / VW * 100, y: matrix.f / VH * 100, zoom: matrix.a, opacity };
+  };
+  tracks.drivers.background.paint = pose => {
+    if (bgPose.current && background) Object.assign(bgPose.current.style, backgroundStyle(pose ?? background));
+  };
   // Fundo e atores levam a mesma transformacao em camadas separadas: a vinheta do fundo fica entre eles, presa a tela.
   const cameraStyle: React.CSSProperties = { transform: cameraTransform(camera) };
   // O desfoque e sempre so do fundo. Cada vaga tem a sua camada e o seu tempo: trocar uma nao arrasta a outra.
@@ -623,11 +637,11 @@ export function Stage(props: StageProps) {
   // inverter a animacao de entrada no mesmo elemento nao a toca de novo.
   const turns = <T,>(turn: Turn<T>, now: T | undefined) => [
     ...(calm ? [] : turn.outs.map(o => ({ ...o, held: o.held, phase: 'out' as LayerPhase }))),
-    ...(now ? [{ key: turn.key, since: turn.since, value: now, held: undefined, phase: (turn.entering && !calm ? 'in' : 'still') as LayerPhase }] : []),
+    ...(now ? [{ key: turn.key, since: turn.since, clock: turn.clock, value: now, held: undefined, phase: (turn.entering && !calm ? 'in' : 'still') as LayerPhase }] : []),
   ];
   const particles = turns(fall, frame.particles);
   const particleLayers = (behind: boolean) => particles.filter(p => p.value.behind === behind).map(p => (
-    <ParticleLayer key={`${p.key}:${p.phase === 'out'}:${particlesKey(p.value)}`} value={p.value} phase={p.phase} held={p.held} since={p.since} scale={scale} fixed={calm}
+    <ParticleLayer clock={p.clock} driver={p.phase === 'out' ? undefined : tracks.drivers.particles} url={assetUrl(p.value.assetId)} key={`${p.key}:${p.phase === 'out'}:${particlesKey(p.value)}`} value={p.value} phase={p.phase} held={p.held} since={p.since} scale={scale} fixed={calm}
       onOut={p.phase === 'out' ? () => setFall(old => ({ ...old, outs: old.outs.filter(o => o.key !== p.key) })) : undefined} />
   ));
   const behind = particleLayers(true);
@@ -649,7 +663,9 @@ export function Stage(props: StageProps) {
           if (e.target === e.currentTarget) setBackdrop(old => old && { ...old, under: null, done: true });
         }}
       >
-        {url ? <img src={url} alt={under ? '' : project.assets.find(a => a.id === bg.assetId)?.alt ?? ''} draggable={false} decoding="sync" /> : <div className="bg-placeholder">{under ? '' : bg.name || 'Fundo'}</div>}
+        <div ref={under ? undefined : bgPose} style={{ position: 'absolute', inset: 0, ...backgroundStyle(bg) }}>
+          {url ? <img src={url} alt={under ? '' : project.assets.find(a => a.id === bg.assetId)?.alt ?? ''} draggable={false} decoding="sync" /> : <div className="bg-placeholder">{under ? '' : bg.name || 'Fundo'}</div>}
+        </div>
       </div>
     );
   };
@@ -765,7 +781,7 @@ export function Stage(props: StageProps) {
           {lights.length > 0 && (
             <div className="stage-camera stage-lights" style={cameraStyle}>
               {lights.map(l => (
-                <LightLayer key={`${l.key}:${l.phase === 'out'}`} value={l.value} phase={l.phase} held={l.held}
+                <LightLayer driver={l.phase === 'out' ? undefined : tracks.drivers.light} key={`${l.key}:${l.phase === 'out'}`} value={l.value} phase={l.phase} held={l.held}
                   onOut={l.phase === 'out' ? () => setGlow(old => ({ ...old, outs: old.outs.filter(o => o.key !== l.key) })) : undefined} />
               ))}
             </div>
@@ -775,7 +791,7 @@ export function Stage(props: StageProps) {
           {lookUsed.current && <div className="look-world"><LookLayers value={worldLook} time={lookTime('world')} /></div>}
           </div>
 
-          <MaskLayer mask={mask} motion={motion} cut={cut} assetUrl={assetUrl} />
+          <MaskLayer driver={tracks.drivers.mask} mask={mask} motion={motion} cut={cut} assetUrl={assetUrl} />
 
           {(still ? frame.texts ?? [] : [...(frame.texts ?? []), ...textExits]).map((item) => {
             const exit = 'key' in item ? item : null;
