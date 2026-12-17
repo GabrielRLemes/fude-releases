@@ -356,8 +356,11 @@ export const useEditor = create<EditorState>((set, get) => {
     pasteFragment(f, at) {
       const { project, activeGraphId: graphId } = get();
       if (!project || !graphId) return [];
-      const { nodes, edges, frames, skipped } = placeFragment(project, graphId, f, at);
-      if (skipped.length) get().setStatus(`Ignorados por serem únicos: ${skipped.join(', ')}.`);
+      const { nodes, edges, frames, skipped, misplaced } = placeFragment(project, graphId, f, at);
+      const where = graphOf(project, graphId)?.kind === 'system' ? 'no Sistema' : 'num capítulo de história';
+      const notes = [skipped.length && `Ignorados por serem únicos: ${skipped.join(', ')}.`,
+        misplaced.length && `Não funcionam ${where}: ${misplaced.join(', ')}.`].filter(Boolean);
+      if (notes.length) get().setStatus(notes.join(' '));
       if (!nodes.length && !frames.length) return [];
       get().commit('Colar', p => {
         const g = graphOf(p, graphId)!;

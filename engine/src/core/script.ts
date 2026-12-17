@@ -2,10 +2,11 @@ import { getDef } from './catalog';
 import { graphById } from './graph';
 import type { GNode, Graph, GraphRef, ID, Project } from './types';
 import { refKey } from './types';
+import { MAX_TEXT } from './text/markup';
 export { splitLine } from './text/markup';
 
 export type DraftSpeaker = { kind: 'narrator' } | { kind: 'known'; id: ID } | { kind: 'new'; name: string };
-export interface DraftLine { speaker: DraftSpeaker; text: string }
+export interface DraftLine { speaker: DraftSpeaker; text: string; /** passou de MAX_TEXT e foi cortada */ long?: true }
 export const MAX_DRAFT = 2000;
 const fold = (s: string) => s.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
@@ -45,7 +46,8 @@ export function speakerPrefix(project: Project, text: string): { speakerId: ID |
   return { speakerId: p.speaker.kind === 'known' ? p.speaker.id : null, rest: p.rest };
 }
 
-export function parseScript(project: Project, text: string): { lines: DraftLine[]; cut: number } {
+/** `long`: falas que passavam de MAX_TEXT letras e foram cortadas (o campo da fala não aceita mais que isso). */
+export function parseScript(project: Project, text: string): { lines: DraftLine[]; cut: number; long: number } {
   const { names } = speakers(project);
   const lines: DraftLine[] = [];
   let cut = 0;
@@ -64,7 +66,19 @@ export function parseScript(project: Project, text: string): { lines: DraftLine[
     const p = prefix(names, raw);
     lines.push(p ? { speaker: p.speaker, text: p.rest } : { speaker: { kind: 'narrator' }, text: raw });
   }
-  return { lines, cut };
+  let long = 0;
+  for (const line of lines) if (line.text.length > MAX_TEXT) {
+    line.text = line.text.slice(0, MAX_TEXT);
+    line.long = true;
+    long++;
+  }
+  return { lines, cut, long };
+}
+
+/** Texto final da fala. `asNarration`: o nome desconhecido volta para dentro do texto e o limite vale para o todo. */
+export function draftText(line: DraftLine, asNarration: boolean): { text: string; long: boolean } {
+  const full = asNarration && line.speaker.kind === 'new' ? `${line.speaker.name}: ${line.text}` : line.text;
+  return { text: full.slice(0, MAX_TEXT), long: !!line.long || full.length > MAX_TEXT };
 }
 
 // Segue a ordem das portas, sem recursão nem repetição nas convergências e nos ciclos.

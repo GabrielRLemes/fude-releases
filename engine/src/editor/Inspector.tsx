@@ -8,7 +8,7 @@ import { fxDef } from '../core/fx/registry';
 import { stateAtNode } from '../core/replay';
 import { condOf, findNode, incoming, refTargets, variableById } from '../core/graph';
 import { newId } from '../core/ids';
-import { wrapSelection } from '../core/text/markup';
+import { MAX_TEXT, wrapSelection } from '../core/text/markup';
 import type { Clause, Cond, GraphRef, Project, ValidationIssue, VarType } from '../core/types';
 import { OPS_BY_TYPE, refKey } from '../core/types';
 import { usePreviewSession } from '../preview/previewSession';
@@ -287,6 +287,7 @@ function RichTextEditor({ project, value, onChange }: { project: Project; value:
       <textarea
         ref={ta}
         rows={4}
+        maxLength={MAX_TEXT}
         value={text}
         onChange={(e) => {
           onChange(e.target.value);
@@ -322,7 +323,7 @@ function Field({ f, data, set, project }: { f: FieldDef; data: Data; set: (patch
     case 'text':
       return <input type="text" value={String(v ?? '')} onChange={(e) => put(e.target.value)} />;
     case 'longtext':
-      return <textarea rows={3} value={String(v ?? '')} onChange={(e) => put(e.target.value)} />;
+      return <textarea rows={3} maxLength={MAX_TEXT} value={String(v ?? '')} onChange={(e) => put(e.target.value)} />;
     case 'richtext':
       return <RichTextEditor project={project} value={v} onChange={put} />;
     case 'number':

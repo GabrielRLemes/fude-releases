@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { createEmptyProject } from './demo';
-import { MAX_DRAFT, parseScript, scriptText, speakerPrefix, splitLine, textUnits } from './script';
+import { draftText, MAX_DRAFT, parseScript, scriptText, speakerPrefix, splitLine, textUnits } from './script';
+import { MAX_TEXT } from './text/markup';
 
 const character = (name: string, id: string) => ({ name, id, color: '#ffffff', defaultExpressionId: null, expressions: [] });
 
@@ -41,7 +42,7 @@ it('copia na ordem do fluxo, com homônimos, nome reservado, recuos e falas vazi
     source = id;
   });
   g.edges.push({ id: 'loop', source, sourceHandle: 'out', target: '0', targetHandle: 'in' });
-  expect(parseScript(p, scriptText(p, g.id))).toEqual({ lines: expected, cut: 0 });
+  expect(parseScript(p, scriptText(p, g.id))).toEqual({ lines: expected, cut: 0, long: 0 });
 });
 
 it('equilibra spans válidos e preserva escapes, variáveis, pausa e grafemas', () => {
@@ -74,4 +75,22 @@ it('IDs usam campo e item estáveis, sem campos de controle ou texto vazio', () 
 it('texto todo recuado não vira uma fala só', () => {
   const p = createEmptyProject();
   expect(parseScript(p, '\n    Um\n    Dois\n      mais\n\n    Três').lines.map(l => l.text)).toEqual(['Um', 'Dois\nmais', 'Três']);
+});
+
+it('fala colada maior que o campo é cortada e contada', () => {
+  const p = createEmptyProject();
+  const big = parseScript(p, 'Narrador: ' + 'a'.repeat(30000) + '\n  continua');
+  expect(big.long).toBe(1);
+  expect(big.lines[0]!.text).toHaveLength(MAX_TEXT);
+});
+
+it('nome desconhecido que vira narração entra no limite da fala', () => {
+  const p = createEmptyProject();
+  const [line] = parseScript(p, 'Vento: ' + 'a'.repeat(MAX_TEXT - 3)).lines;
+  expect(line!.long).toBeUndefined();
+  expect(draftText(line!, false)).toEqual({ text: line!.text, long: false });
+  const told = draftText(line!, true);
+  expect(told.text).toHaveLength(MAX_TEXT);
+  expect(told.text.startsWith('Vento: ')).toBe(true);
+  expect(told.long).toBe(true);
 });

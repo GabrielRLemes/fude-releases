@@ -76,11 +76,15 @@ const Glyphs = memo(function Glyphs({ parsed, words, only = 0 }: { parsed: Parse
   return <>{out}</>;
 });
 
+/** Uma letra = um elemento. Acima disto (texto colado por engano, arquivo enorme) o editor travava: mostra inteiro, sem animar. */
+export const MAX_ANIMATED = 5000;
+
 export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onDone, reveal = 'type', seconds, progress, only }: Props) {
   const root = useRef<HTMLSpanElement>(null);
   const parsed = useMemo(() => parseMarkup(text), [text]);
-  const words = useMemo(() => wordSpans(parsed.glyphs), [parsed]);
-  const atOnce = only === undefined && (complete || (seconds === undefined ? cps <= 0 : seconds <= 0));
+  const huge = parsed.glyphs.length > MAX_ANIMATED;
+  const words = useMemo(() => huge ? [] : wordSpans(parsed.glyphs), [parsed, huge]);
+  const atOnce = only === undefined && (huge || complete || (seconds === undefined ? cps <= 0 : seconds <= 0));
   /** tudo de uma vez, sem a animacao das letras. Terminar sozinho nao liga isto: cortaria as ultimas letras no meio */
   const [whole, setWhole] = useState(atOnce);
   const doneRef = useRef(onDone);
@@ -142,7 +146,8 @@ export function TypingText({ text, cps, nodeSpeed, style, playKey, complete, onD
 
   return (
     <span ref={root} className={`typing typing-${reveal} ${whole ? 'typing-whole' : ''}`} style={box}>
-      <Glyphs parsed={parsed} words={words} only={only} />
+      {huge ? <span style={{ whiteSpace: 'pre-wrap' }}>{parsed.glyphs.map(g => g.ch).join('')}</span>
+        : <Glyphs parsed={parsed} words={words} only={only} />}
     </span>
   );
 }

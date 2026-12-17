@@ -54,6 +54,16 @@ it('pula singletons por grafo e projeto, descartando também seus fios', () => {
   expect(placeFragment(p, g.id, f).nodes).toHaveLength(0);
 });
 
+it('não cola no grafo um tipo de node que ele não roda', () => {
+  const p = createEmptyProject();
+  const [story, system] = p.graphs as [typeof p.graphs[0], typeof p.graphs[0]];
+  const talk = makeFragment(p, story.id, story.nodes.filter(n => n.type === 'dialogue').map(n => n.id), []);
+  const pasted = placeFragment(p, system.id, talk);
+  expect(pasted.nodes).toHaveLength(0);
+  expect(pasted.misplaced).toEqual(['Fala']);
+  expect(placeFragment(p, story.id, talk).nodes).toHaveLength(1);
+});
+
 it('aceita o catálogo inteiro, ambas as partes da demo e uma moldura isolada', () => {
   const p = createDemoProject();
   for (const graph of p.graphs) {

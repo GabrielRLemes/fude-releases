@@ -244,6 +244,9 @@ export function splitLine(text: string, at: number): [string, string] {
   return [text.slice(0, at) + close, open + text.slice(at)];
 }
 
+/** Teto dos campos de texto do editor. Uma fala comum tem centenas de letras; colar milhões travava a tela. */
+export const MAX_TEXT = 20000;
+
 export function parseMarkup(input: string): ParsedText {
   const glyphs: Glyph[] = [];
   const stack: Frame[] = [];

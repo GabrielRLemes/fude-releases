@@ -755,7 +755,10 @@ function execNode(project: Project, graph: Graph, node: GNode, state: RunState, 
       if (def.type === 'bool') value = op === 'toggle' ? !cur : coerce('bool', d.value);
       else if (def.type === 'number') {
         const v = Number(coerce('number', d.value));
-        value = op === 'add' ? Number(cur) + v : op === 'sub' ? Number(cur) - v : v;
+        // save antigo com outro tipo vira 0; somar sem fim para no maior número (Infinity e NaN viram null no save)
+        const base = Number.isFinite(Number(cur)) ? Number(cur) : 0;
+        const sum = op === 'add' ? base + v : op === 'sub' ? base - v : v;
+        value = Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, sum));
       } else value = coerce('string', d.value);
       if (step && cur !== value) step.changes = [{ varId: def.id, name: def.name, from: cur, to: value }];
       state.vars[def.id] = value;
@@ -999,7 +1002,7 @@ function execute(project: Project, prev: RunState, input: AdvanceInput, opts: Ad
         return { state, events, path, stopped: false, beforeTarget, steps };
     }
     if (steps >= maxSteps) {
-      const msg = `Mais de ${maxSteps} nodes sem pausa: provável loop sem fala/escolha.`;
+      const msg = `A história passou por mais de ${maxSteps} nodes sem parar: deve haver um ciclo sem fala nem escolha.`;
       events.push({ type: 'error', ref: cursor, message: msg });
       state.blocker = errorBlocker(cursor, msg);
       state.cursor = cursor;

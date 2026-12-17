@@ -7,7 +7,7 @@ import { create } from 'zustand';
 import { getDef } from '../../core/catalog';
 import { findNode } from '../../core/graph';
 import { scriptText, speakerPrefix, textUnits } from '../../core/script';
-import { stripMarkup } from '../../core/text/markup';
+import { MAX_TEXT, stripMarkup } from '../../core/text/markup';
 import { refKey, type Character, type GNode, type Graph, type GraphRef, type Project } from '../../core/types';
 import { summarize } from '../Canvas';
 import { FudeEmpty } from '../fude';
@@ -409,7 +409,7 @@ const WriteRow = memo(function WriteRow({ people, nodeId, text, who, whoId, dept
       <span className="what">
         {branch && '➤ '}
         {!edit ? <span className={`raw ${text ? '' : 'empty'}`}>{text || (branch ? 'opção sem texto' : 'fala vazia')}</span> : (
-          <textarea ref={ta} rows={1} value={text} aria-label={branch ? 'Texto da opção' : 'Texto da fala'} placeholder={branch ? 'Texto da opção' : 'Escreva a fala…'} onKeyDown={key}
+          <textarea ref={ta} rows={1} maxLength={MAX_TEXT} value={text} aria-label={branch ? 'Texto da opção' : 'Texto da fala'} placeholder={branch ? 'Texto da opção' : 'Escreva a fala…'} onKeyDown={key}
             onChange={(e) => {
               const { value, selectionStart } = e.target;
               if (optionId) return act.option(nodeId, optionId, value);

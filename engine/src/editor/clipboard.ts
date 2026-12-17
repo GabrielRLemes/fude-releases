@@ -44,6 +44,8 @@ export function remapRefs(data: GNode['data'], from: string, to: string, ids: Ma
 export function placeFragment(project: Project, graphId: string, f: Fragment, at?: XY) {
   const graph = graphById(project, graphId);
   const skipped: string[] = [];
+  /** Fala colada no Sistema, menu colado na História: o grafo não roda esse tipo. */
+  const misplaced: string[] = [];
   const ids = new Map<string, string>();
   const used = new Set(graph?.nodes.map(n => n.type));
   for (const g of project.graphs) {
@@ -51,6 +53,10 @@ export function placeFragment(project: Project, graphId: string, f: Fragment, at
   }
   const accepted = f.nodes.filter(n => {
     const def = getDef(n.type);
+    if (def && graph && !def.graphKinds.includes(graph.kind)) {
+      if (!misplaced.includes(def.label)) misplaced.push(def.label);
+      return false;
+    }
     if (!def || (def.singleton && used.has(n.type))) {
       skipped.push(def?.label ?? n.type);
       return false;
@@ -71,7 +77,7 @@ export function placeFragment(project: Project, graphId: string, f: Fragment, at
     ...(e.points && { points: edgePoints(e).map(shift) }),
   }));
   const frames = f.frames.map(frame => ({ ...frame, ...shift(frame), id: newId('f') }));
-  return { nodes, edges, frames, skipped };
+  return { nodes, edges, frames, skipped, misplaced };
 }
 
 export const serializeFragment = (f: Fragment): string => JSON.stringify(f);

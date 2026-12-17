@@ -67,13 +67,32 @@ export function flowOrder(project: Project) {
     return seen;
   }
 
+  // A estrutura não muda durante uma execução. Sem isto, 30 nodes ligados entre si
+  // refaziam o alcance a cada passo e o jogo congelava ~30 s antes do aviso de loop.
+  // Teto de memória: numa cadeia longa com outra frente pendente, cada passo guardaria o resto da cadeia (n²).
+  const reached = new Map<string, Set<string>>();
+  let held = 0;
+  function reachOf(ref: GraphRef, key: string) {
+    let path = reached.get(key);
+    if (!path) {
+      path = reach(ref);
+      if (held + path.size > 200_000) {
+        reached.clear();
+        held = 0;
+      }
+      reached.set(key, path);
+      held += path.size;
+    }
+    return path;
+  }
+
   function choose(queue: GraphRef[], blocks: (ref: GraphRef) => boolean) {
     const keys = queue.map(refKey);
-    const paths = queue.map(ref => reach(ref));
+    const path = (i: number) => reachOf(queue[i]!, keys[i]!);
     let first = -1;
     for (const [i, ref] of queue.entries()) {
       // Na mesma componente cíclica não há precedência entre duas frentes.
-      if (paths.some((path, j) => path.has(keys[i]!) && !paths[i]!.has(keys[j]!))) continue;
+      if (queue.some((_, j) => j !== i && path(j).has(keys[i]!) && !path(i).has(keys[j]!))) continue;
       if (!blocks(ref)) return i;
       if (first < 0) first = i;
     }

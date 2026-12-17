@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { newId } from '../../core/ids';
-import { MAX_DRAFT, parseScript } from '../../core/script';
+import { draftText, MAX_DRAFT, parseScript } from '../../core/script';
+import { MAX_TEXT } from '../../core/text/markup';
 import type { Character, GraphRef } from '../../core/types';
 import { useModal } from '../layout/uiStore';
 import { useEditor } from '../store';
@@ -39,7 +40,9 @@ export function PasteDialog({ at, onClose }: { at: PasteAt; onClose: (last?: Gra
   const nameOf = (l: (typeof lines)[number]) =>
     l.speaker.kind === 'known' ? (project.characters.find((c) => c.id === (l.speaker as { id: string }).id)?.name ?? '?')
     : l.speaker.kind === 'new' && !narration.has(l.speaker.name) ? l.speaker.name : '';
-  const textOf = (l: (typeof lines)[number]) => (l.speaker.kind === 'new' && narration.has(l.speaker.name) ? `${l.speaker.name}: ${l.text}` : l.text);
+  const draftOf = (l: (typeof lines)[number]) => draftText(l, l.speaker.kind === 'new' && narration.has(l.speaker.name));
+  const textOf = (l: (typeof lines)[number]) => draftOf(l).text;
+  const long = lines.filter((l) => draftOf(l).long).length;
 
   const confirm = () => {
     const ids = new Map<string, string>();
@@ -92,6 +95,7 @@ export function PasteDialog({ at, onClose }: { at: PasteAt; onClose: (last?: Gra
             {lines.length > SHOWN && <div className="muted">… e mais {plural(lines.length - SHOWN, 'fala', 'falas')}</div>}
           </div>
         )}
+        {long > 0 && <p className="warn">{plural(long, 'fala passa', 'falas passam')} de {MAX_TEXT.toLocaleString('pt-BR')} letras e {long === 1 ? 'foi cortada' : 'foram cortadas'}.</p>}
         {cut > 0 && <p className="warn">Só cabem {MAX_DRAFT} falas por vez: {plural(cut, 'fica', 'ficam')} de fora.</p>}
         <div className="dialog-actions">
           <button onClick={() => onClose()}>Cancelar</button>

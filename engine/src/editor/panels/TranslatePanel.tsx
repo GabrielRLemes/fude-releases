@@ -5,6 +5,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } 
 import { CheckIcon, DotsThreeIcon, TranslateIcon } from '@phosphor-icons/react';
 import { decodeCsv, exportCsv } from '../../core/i18n/csv';
 import { suggestions, unitRows, type UnitRow } from '../../core/i18n/units';
+import { MAX_TEXT } from '../../core/text/markup';
 import { refKey, type Language, type Project } from '../../core/types';
 import { notify } from '../dialogs';
 import { FudeEmpty } from '../fude';
@@ -264,7 +265,7 @@ const Row = memo(function Row({ row, who, on, open, stop, lang, known, around, a
       <span className="tr-from">{unit.text}</span>
       <div className="tr-to">
         {open ? (
-          <textarea ref={ta} rows={1} lang={lang} spellCheck={false} value={text} aria-label={`Tradução de: ${unit.text}`} placeholder={known ?? 'Escreva a tradução…'} onKeyDown={key} onChange={(e) => act.write(row, e.target.value)} />
+          <textarea ref={ta} rows={1} maxLength={MAX_TEXT} lang={lang} spellCheck={false} value={text} aria-label={`Tradução de: ${unit.text}`} placeholder={known ?? 'Escreva a tradução…'} onKeyDown={key} onChange={(e) => act.write(row, e.target.value)} />
         ) : <span className={`raw ${text ? '' : 'empty'} ${entry ? '' : 'ready'}`}>{text || 'falta'}</span>}
         {status === 'stale' && !open && <small className="warn">O original mudou.</small>}
         {open && old !== null && old !== unit.text && (

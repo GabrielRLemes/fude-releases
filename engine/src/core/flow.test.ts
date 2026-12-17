@@ -229,6 +229,33 @@ describe('vários fios', () => {
     expect(startGame(p).state.blocker).toMatchObject({ kind: 'error', message: expect.stringContaining('Início do jogo') });
   });
 
+  it('30 nodes instantâneos ligados entre si avisam do ciclo sem congelar', () => {
+    const p = createDemoProject();
+    const g = new GraphBuilder('g', 'Cena', 'story');
+    p.graphs = [g.graph];
+    p.variables = [{ id: 'n', name: 'pontos', type: 'number', default: 0, isMemory: false }];
+    const start = g.node('start');
+    const all = Array.from({ length: 30 }, () => g.node('setVariable', { varId: 'n', op: 'add', value: 1 }));
+    for (const a of all) { g.link(start, a); for (const b of all) if (b !== a) g.link(a, b); }
+    const t0 = performance.now();
+    const r = advance(p, newRunState(p, { graphId: 'g', nodeId: start }), { kind: 'continue' });
+    expect(performance.now() - t0).toBeLessThan(3000); // antes: ~30 s
+    expect(r.state.blocker).toMatchObject({ kind: 'error', message: expect.stringContaining('ciclo sem fala') });
+  });
+
+  it('variável numérica nunca vira Infinity nem NaN', () => {
+    const p = createDemoProject();
+    const g = new GraphBuilder('g', 'Cena', 'story');
+    p.graphs = [g.graph];
+    p.variables = [{ id: 'n', name: 'pontos', type: 'number', default: 0, isMemory: false }];
+    const start = g.node('start'), talk = g.node('dialogue');
+    g.chain(start, g.node('setVariable', { varId: 'n', op: 'add', value: 1e308 }), g.node('setVariable', { varId: 'n', op: 'add', value: 1e308 }), talk);
+    const state = newRunState(p, { graphId: 'g', nodeId: start });
+    expect(advance(p, state, { kind: 'continue' }).state.vars.n).toBe(Number.MAX_VALUE);
+    const old = { ...newRunState(p, { graphId: 'g', nodeId: start }), vars: { n: 'texto de um save antigo' } };
+    expect(advance(p, old, { kind: 'continue' }).state.vars.n).toBe(Number.MAX_VALUE);
+  });
+
   it('Fim e Novo jogo descartam os outros caminhos', () => {
     const { p, g, ref, start, run } = story();
     g.link(start, g.node('end'));
